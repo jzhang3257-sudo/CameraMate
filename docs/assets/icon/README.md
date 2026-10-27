@@ -21,3 +21,5 @@ This file is separate from the launcher icons the app uses on a device, which ar
 ## Source Files
 
 Keep your icon's source files in this folder as well, for example the foreground, background, and monochrome layers (`.svg` or your design file).
+
+Current editable source: [`cameramate-logo.svg`](./cameramate-logo.svg).
