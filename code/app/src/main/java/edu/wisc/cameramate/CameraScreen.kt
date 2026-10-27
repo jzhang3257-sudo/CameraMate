@@ -2,35 +2,104 @@
 package edu.wisc.cameramate
 
 import android.content.Context
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.ViewConfiguration
+import android.view.animation.Animation
+import android.view.animation.TranslateAnimation
 import android.widget.*
 import androidx.camera.view.PreviewView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.util.Locale
 
 class CameraScreen(context: Context) : LinearLayout(context) {
     val preview = PreviewView(context).apply {
-        scaleType = PreviewView.ScaleType.FIT_CENTER
+        scaleType = PreviewView.ScaleType.FILL_CENTER
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         contentDescription = "Live camera preview"
     }
     val photo = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
     private val heading = label("CameraMate", 23).apply { setTypeface(typeface, Typeface.BOLD) }
     private val badge = label("", 12)
-    private val suggestion = label("", 15).apply {
+    private val scoreTitle = label("", 10).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val scoreValue = label("", 24).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val scoreBand = label("", 12)
+    private val scoreDimensions = label("", 12)
+    private val scorePriority = label("", 13)
+    private val scoreDisclosure = label("", 11)
+    private val scoreToggle = label("", 12)
+    private var scoreDetailsExpanded = false
+    private val scoreDetails = LinearLayout(context).apply {
+        orientation = VERTICAL
+        addView(scorePriority, LayoutParams(-1, -2))
+        addView(scoreDisclosure, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+    }
+    private val scoreCard = LinearLayout(context).apply {
+        orientation = VERTICAL
+        setPadding(dp(10), dp(8), dp(10), dp(8))
         background = GradientDrawable().apply {
-            setColor(Color.rgb(35, 44, 50))
+            setColor(Color.argb(140, 14, 20, 24))
+            setStroke(dp(1), Color.argb(45, 229, 237, 240))
             cornerRadius = dp(12).toFloat()
         }
+        val header = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(scoreValue, LayoutParams(-2, -2))
+            addView(
+                LinearLayout(context).apply {
+                    orientation = VERTICAL
+                    addView(scoreTitle, LayoutParams(-1, -2))
+                    addView(scoreBand, LayoutParams(-1, -2))
+                },
+                LayoutParams(0, -2, 1f).apply {
+                    leftMargin = dp(8)
+                    rightMargin = dp(8)
+                }
+            )
+            addView(scoreToggle, LayoutParams(-2, -2))
+        }
+        addView(header, LayoutParams(-1, -2))
+        addView(scoreDimensions, LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        addView(scoreDetails, LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        listOf(scoreTitle, scoreValue, scoreBand, scoreDimensions, scorePriority, scoreDisclosure, scoreToggle).forEach {
+            it.setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.BLACK)
+        }
+        isFocusable = true
+        setOnClickListener {
+            scoreDetailsExpanded = !scoreDetailsExpanded
+            renderScoreDetails()
+        }
     }
-    private val message = label("", 13)
-    private val actions = LinearLayout(context).apply { orientation = VERTICAL }
+    private var statusDetails = ""
+    private var statusSummary = ""
+    private val message = label("", 12).apply {
+        setOnClickListener {
+            AlertDialog.Builder(context)
+                .setTitle(R.string.camera_status_title)
+                .setMessage(statusDetails)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+    }
+    private val actionPages = label("", 11).apply { gravity = Gravity.CENTER }
+    private val actionPager = SwipeActionPager(context).apply {
+        onPageChanged = { updateActionPages() }
+    }
+    private val actionRow = LinearLayout(context).apply {
+        orientation = VERTICAL
+        addView(actionPager, LayoutParams(-1, dp(48)))
+        addView(actionPages, LayoutParams(-1, dp(18)))
+    }
+    private var actionMode = ""
+    private val guidanceModes = LinearLayout(context)
     private val tabs = LinearLayout(context)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
     private val body = LinearLayout(context)
@@ -79,15 +148,24 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         setBackgroundColor(Color.rgb(14, 20, 24))
         ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(dp(16) + safe.left, dp(8) + safe.top, dp(16) + safe.right, dp(8) + safe.bottom)
+            view.setPadding(dp(8) + safe.left, dp(4) + safe.top, dp(8) + safe.right, dp(4) + safe.bottom)
             insets
         }
-        addView(heading, LayoutParams(-1, dp(42)))
-        addView(badge, LayoutParams(-1, dp(24)))
+        addView(heading, LayoutParams(-1, dp(36)))
+        addView(badge, LayoutParams(-1, dp(20)))
+        addView(guidanceModes, LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
         frame.setBackgroundColor(Color.BLACK)
         frame.addView(preview, FrameLayout.LayoutParams(-1, -1))
         frame.addView(photo, FrameLayout.LayoutParams(-1, -1))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(
+            scoreCard,
+            FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+                leftMargin = dp(8)
+                topMargin = dp(8)
+                rightMargin = dp(8)
+            }
+        )
         frame.addView(cameraControls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         preview.setOnTouchListener { _, event ->
             if (gesturesEnabled) {
@@ -99,13 +177,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             true
         }
         footer.addView(progress, LayoutParams(-1, dp(3)))
-        footer.addView(actions, LayoutParams(-1, -2))
-        val advice = LinearLayout(context).apply {
-            orientation = VERTICAL
-            addView(suggestion, LayoutParams(-1, -2))
-            addView(message, LayoutParams(-1, -2))
-        }
-        footer.addView(ScrollView(context).apply { addView(advice) }, LayoutParams(-1, 0, 1f))
+        footer.addView(actionRow, LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        footer.addView(message, LayoutParams(-1, dp(28)))
         rail.addView(tabs, LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
         rail.addView(footer, LayoutParams(-1, 0, 1f))
         body.addView(frame)
@@ -122,13 +195,22 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun updateLayout(wide: Boolean) {
         body.orientation = if (wide) HORIZONTAL else VERTICAL
         frame.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(-1, 0, 1f)
-        rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(264))
+        val railHeight = 104 + (if (tabs.visibility == VISIBLE) 56 else 0)
+        rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
     }
 
     fun render(model: SessionModel, busy: Boolean, ready: Boolean, events: Events) {
         val hasPhoto = model.original != null
         val hasEdit = model.adjusted != null
         val live = !hasPhoto || model.liveResult
+        val nextActionMode = when {
+            busy -> "busy-$live"
+            !hasPhoto -> "camera"
+            live -> "camera-with-photo"
+            else -> "photo"
+        }
+        val previousPage = if (actionMode == nextActionMode) actionPager.displayedChild else 0
+        actionMode = nextActionMode
         currentEvents = events
         gesturesEnabled = live && ready && !busy
         zoomAtGesture = model.desiredCamera.zoomRatio
@@ -136,81 +218,190 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         cameraControls.render(model, gesturesEnabled, events)
         overlay.visibility = if (live) VISIBLE else GONE
         overlay.grid = model.grid
-        renderPresentation(model, busy, ready, hasPhoto, hasEdit, live)
-        renderTabs(model, busy, ready, events, hasPhoto, hasEdit, live)
-        actions.removeAllViews()
+        renderPresentation(model, busy, ready, hasEdit, live)
+        renderSampleScore(model.sampleScore)
+        renderGuidanceModes(model, busy, events, live)
+        renderTabs(model, busy, events, hasPhoto, hasEdit, live)
+        updateLayout(body.orientation == HORIZONTAL)
+        actionPager.removeAllViews()
         when {
             busy -> busyActions(model, live, events)
             !hasPhoto -> {
                 action(if (ready) "Take photo" else "Enable camera", true, events.capture)
+                guidanceAction(model, ready, events)
                 action("AI compose", false, events.compose).isEnabled = ready
                 action("Choose photo", false, events.choose)
                 if (model.hasRecentPhoto) action("Resume last photo", false, events.resume)
             }
             live -> {
                 action(if (ready) "Take photo" else "Start camera", true, events.capture)
+                guidanceAction(model, ready, events)
                 action("AI compose", false, events.compose).isEnabled = ready
                 action("Back to photo", false) { events.compare(model.showAdjusted) }
             }
             else -> resultActions(model, hasEdit, events)
         }
+        actionPager.selectPage(previousPage)
+        updateActionPages()
     }
 
     private fun busyActions(model: SessionModel, live: Boolean, events: Events) {
-        if (live) action("AI compose · Working...", false, events.compose).isEnabled = false
-        action(if (model.saving) "Saving..." else "Cancel", false, events.cancel).isEnabled = !model.saving
+        action(if (model.saving) "Saving..." else "Cancel", live, events.cancel).isEnabled = !model.saving
     }
 
-    private fun renderPresentation(model: SessionModel, busy: Boolean, ready: Boolean, hasPhoto: Boolean, hasEdit: Boolean, live: Boolean) {
-        heading.text = if (hasPhoto) "Your photo" else "CameraMate"
+    private fun updateActionPages() {
+        actionPages.text = (0 until actionPager.childCount).joinToString("  ") {
+            if (it == actionPager.displayedChild) "●" else "○"
+        }
+        actionPager.contentDescription = context.getString(
+            R.string.camera_action_pages, actionPager.displayedChild + 1, actionPager.childCount
+        )
+        message.text = context.getString(
+            R.string.camera_status_summary, actionPager.currentView?.tag as? String ?: statusSummary
+        )
+    }
+
+    private fun renderPresentation(model: SessionModel, busy: Boolean, ready: Boolean, hasEdit: Boolean, live: Boolean) {
+        heading.text = if (live) "CameraMate" else "Your photo"
         photo.visibility = if (live) GONE else VISIBLE
         // Keep the preview surface laid out while hidden so controls can complete before showing it.
         preview.alpha = if (live) 1f else 0f
         badge.text = when {
             live && !ready -> "Camera unavailable  ·  Choose a photo or enable camera"
-            live -> "Live camera  ·  ${"%.1f".format(model.desiredCamera.zoomRatio)}x  ·  ${"%+.1f".format(model.desiredCamera.exposureEv)} EV"
+            live -> context.getString(
+                R.string.guidance_camera_badge,
+                context.getString(if (model.liveGuidance) R.string.guidance_live else R.string.guidance_manual),
+                model.desiredCamera.zoomRatio,
+                model.desiredCamera.exposureEv
+            )
             model.showAdjusted && hasEdit -> "Enhanced photo"
-            else -> "Original photo"
+            else -> context.getString(R.string.photo_original)
         }
-        suggestion.text = if (live) model.composeAdvice else model.suggestion
-        suggestion.visibility = if (suggestion.text.isBlank()) GONE else VISIBLE
-        suggestion.setPadding(dp(12), dp(10), dp(12), dp(10))
-        message.text = if (live) "${model.focusStatus}\n${model.message}" else model.message
-        message.setPadding(dp(4), dp(6), dp(4), dp(8))
+        statusDetails = listOf(
+            if (live) model.focusStatus else "",
+            model.message,
+            if (live) model.composeAdvice else model.suggestion
+        ).filter { it.isNotBlank() }.joinToString("\n\n")
+        message.maxLines = 1
+        message.ellipsize = TextUtils.TruncateAt.END
+        statusSummary = when {
+            busy || live && !ready -> model.message
+            live && model.liveGuidancePaused && model.liveGuidance -> context.getString(R.string.guidance_paused_status)
+            live && model.liveGuidance -> context.getString(R.string.guidance_live_demo_status)
+            model.message == context.getString(R.string.sample_score_generated_message) -> context.getString(R.string.camera_sample_status)
+            !live && model.suggestion.isNotBlank() -> model.suggestion
+            !live && model.message.startsWith("Original saved to Photos.") -> context.getString(R.string.photo_saved_status)
+            !live && model.message.startsWith("Ready to enhance.") -> context.getString(R.string.photo_ready_status)
+            live && model.composeAdvice.isNotBlank() -> model.composeAdvice
+            model.message.startsWith("Camera ready.") || model.message == "Find your next frame." -> context.getString(R.string.camera_ready_status)
+            else -> model.message
+        }
+        message.setPadding(dp(4), dp(2), dp(4), dp(2))
         progress.visibility = if (busy) VISIBLE else GONE
     }
 
-    private fun renderTabs(model: SessionModel, busy: Boolean, ready: Boolean, events: Events, hasPhoto: Boolean, hasEdit: Boolean, live: Boolean) {
+    private fun renderSampleScore(score: SampleScore?) {
+        scoreCard.visibility = if (score == null) GONE else VISIBLE
+        if (score == null) {
+            scoreDetailsExpanded = false
+            return
+        }
+        scoreTitle.text = context.getString(
+            if (score.forPhoto) R.string.sample_photo_score_title else R.string.sample_view_score_title
+        )
+        scoreValue.text = String.format(Locale.US, context.getString(R.string.sample_score_value), score.overall)
+        scoreBand.text = when {
+            score.overall < 4.0 -> context.getString(R.string.sample_score_major_issue)
+            score.overall < 7.0 -> context.getString(R.string.sample_score_needs_improvement)
+            score.overall < 9.0 -> context.getString(R.string.sample_score_good)
+            else -> context.getString(R.string.sample_score_strong)
+        }
+        scoreDimensions.text = String.format(
+            Locale.US,
+            context.getString(R.string.sample_score_dimensions),
+            score.lighting,
+            score.composition,
+            score.framing
+        )
+        scorePriority.text = context.getString(R.string.sample_score_start_here, score.priority, score.advice)
+        scoreDisclosure.text = context.getString(R.string.sample_score_disclosure)
+        renderScoreDetails()
+    }
+
+    private fun renderScoreDetails() {
+        scoreDetails.visibility = if (scoreDetailsExpanded) VISIBLE else GONE
+        scoreToggle.text = context.getString(
+            if (scoreDetailsExpanded) R.string.sample_score_less else R.string.sample_score_details
+        )
+    }
+
+    private fun renderGuidanceModes(model: SessionModel, busy: Boolean, events: Events, live: Boolean) {
+        guidanceModes.removeAllViews()
+        guidanceModes.visibility = if (live) VISIBLE else GONE
+        if (!live) return
+        listOf(false, true).forEach { liveMode ->
+            guidanceModes.addView(
+                button(
+                    context.getString(if (liveMode) R.string.guidance_live else R.string.guidance_manual),
+                    model.liveGuidance == liveMode
+                ) { events.mode(liveMode) }.apply {
+                    isEnabled = !busy
+                    isSelected = model.liveGuidance == liveMode
+                },
+                LayoutParams(0, -1, 1f).apply {
+                    if (liveMode) leftMargin = dp(4) else rightMargin = dp(4)
+                }
+            )
+        }
+    }
+
+    private fun guidanceAction(model: SessionModel, ready: Boolean, events: Events) {
+        val label = when {
+            model.liveGuidancePaused && model.liveGuidance -> R.string.guidance_resume
+            model.liveGuidance -> R.string.guidance_pause
+            model.sampleScore?.forPhoto == false -> R.string.guidance_score_again
+            else -> R.string.guidance_score_view
+        }
+        val click = if (model.liveGuidance) events.pauseGuidance else events.score
+        action(context.getString(label), false, click).isEnabled = ready
+    }
+
+    private fun renderTabs(model: SessionModel, busy: Boolean, events: Events, hasPhoto: Boolean, hasEdit: Boolean, live: Boolean) {
         tabs.removeAllViews()
         tabs.visibility = if (hasPhoto) VISIBLE else GONE
         if (hasPhoto) {
-            tab("Original", !live && !model.showAdjusted, busy) { events.compare(false) }
-            if (hasEdit) tab("Enhanced", !live && model.showAdjusted, busy) { events.compare(true) }
-            if (!model.imported) tab(if (ready) "Live camera" else "Start camera", live, busy, events.live)
+            tab(context.getString(R.string.photo_original), !live && !model.showAdjusted, busy) { events.compare(false) }
+            if (hasEdit) tab(context.getString(R.string.photo_enhanced), !live && model.showAdjusted, busy) { events.compare(true) }
+            tab(context.getString(R.string.photo_live_camera), live, busy, events.live)
         }
     }
 
     private fun resultActions(model: SessionModel, hasEdit: Boolean, events: Events) {
+        action(
+            context.getString(
+                if (model.sampleScore?.forPhoto == true) R.string.sample_score_new_action
+                else R.string.guidance_score_photo
+            ),
+            false,
+            events.score
+        )
         if (!hasEdit) {
-            action("Enhance photo", true, events.enhance)
-            actions.addView(label("Enhance sends this photo for AI editing. Your original stays safe.", 11))
+            action("Enhance photo", true, events.enhance).tag = context.getString(R.string.photo_enhance_notice)
         } else {
             val selected = if (model.showAdjusted) "enhanced" else "original"
             val saved = if (model.showAdjusted) model.savedEnhanced else model.savedOriginal
             val savedLabel = if (model.imported && !model.showAdjusted) "Original file kept" else "Saved to Photos"
             action(if (saved) savedLabel else "Save $selected", true, events.save).isEnabled = !saved
         }
-        val row = LinearLayout(context)
-        row.addView(button(if (model.imported) "Choose another" else "Take another", false, events.next), LayoutParams(0, dp(48), 1f))
-        if (!hasEdit && !model.savedOriginal) row.addView(button("Save original", false, events.save), LayoutParams(0, dp(48), 1f))
-        actions.addView(row)
+        action(if (model.imported) "Choose another" else "Take another", false, events.next)
+        if (!hasEdit && !model.savedOriginal) action("Save original", false, events.save)
     }
 
     private fun tab(text: String, selected: Boolean, busy: Boolean, click: () -> Unit) {
         tabs.addView(button(text, selected, click).apply { isEnabled = !busy }, LayoutParams(0, -1, 1f))
     }
     private fun action(text: String, primary: Boolean, click: () -> Unit) = button(text, primary, click).also {
-        actions.addView(it, LayoutParams(-1, dp(48)).apply { bottomMargin = dp(4) })
+        actionPager.addView(it, FrameLayout.LayoutParams(-1, -1))
     }
     private fun button(text: String, primary: Boolean, click: () -> Unit) = Button(context).apply {
         this.text = text
@@ -234,6 +425,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     data class Events(
         val capture: () -> Unit,
         val compose: () -> Unit,
+        val score: () -> Unit,
+        val mode: (Boolean) -> Unit,
+        val pauseGuidance: () -> Unit,
         val zoom: (Double) -> Unit,
         val exposure: (Double) -> Unit,
         val focus: (FocusPoint) -> Unit,
@@ -250,4 +444,54 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val cancel: () -> Unit,
         val reset: () -> Unit
     )
+}
+
+/* Generated with the assistance of OpenAI Codex */
+private class SwipeActionPager(context: Context) : ViewFlipper(context) {
+    var onPageChanged: () -> Unit = {}
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = kotlin.math.abs(event.x - downX)
+                return childCount > 1 && dx > touchSlop && dx > kotlin.math.abs(event.y - downY)
+            }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            val distance = event.x - downX
+            if (kotlin.math.abs(distance) > touchSlop * 2) {
+                val direction = if (distance < 0) 1 else -1
+                val next = (displayedChild + direction).coerceIn(0, (childCount - 1).coerceAtLeast(0))
+                if (next != displayedChild) {
+                    inAnimation = slide(direction.toFloat(), 0f)
+                    outAnimation = slide(0f, -direction.toFloat())
+                    displayedChild = next
+                    onPageChanged()
+                }
+            }
+        }
+        return true
+    }
+
+    fun selectPage(page: Int) {
+        inAnimation = null
+        outAnimation = null
+        displayedChild = page.coerceIn(0, (childCount - 1).coerceAtLeast(0))
+    }
+
+    private fun slide(from: Float, to: Float) = TranslateAnimation(
+        Animation.RELATIVE_TO_PARENT, from, Animation.RELATIVE_TO_PARENT, to,
+        Animation.RELATIVE_TO_PARENT, 0f, Animation.RELATIVE_TO_PARENT, 0f
+    ).apply { duration = 160 }
 }

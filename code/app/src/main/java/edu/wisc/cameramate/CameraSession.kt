@@ -3,6 +3,7 @@ package edu.wisc.cameramate
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
+import android.util.Rational
 import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -144,9 +145,12 @@ class CameraSession(private val context: Context) {
             )
     }
 
-    suspend fun takePhoto(file: File, rotation: Int) {
+    /* Generated with the assistance of OpenAI Codex */
+    suspend fun takePhoto(file: File, view: PreviewView) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
-        useCase.targetRotation = rotation
+        useCase.targetRotation = view.display?.rotation ?: Surface.ROTATION_0
+        check(view.width > 0 && view.height > 0) { "Viewfinder is not laid out." }
+        useCase.setCropAspectRatio(Rational(view.width, view.height))
         suspendCancellableCoroutine { continuation ->
             useCase.takePicture(
                 ImageCapture.OutputFileOptions.Builder(file).build(),
@@ -218,6 +222,10 @@ class CameraSession(private val context: Context) {
     private fun canMeter(view: PreviewView): Boolean = view.previewStreamState.value == PreviewView.StreamState.STREAMING && view.width > 0 && view.height > 0
 
     private fun insidePreview(view: PreviewView, point: FocusPoint): Boolean {
+        /* Generated with the assistance of OpenAI Codex */
+        if (view.scaleType == PreviewView.ScaleType.FILL_CENTER) {
+            return point.x in 0.0..1.0 && point.y in 0.0..1.0
+        }
         val info = previewUseCase?.resolutionInfo ?: return false
         val swapped = info.rotationDegrees % 180 != 0
         val width = if (swapped) info.cropRect.height() else info.cropRect.width()

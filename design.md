@@ -11,7 +11,7 @@
 
 ## 1. Architecture Overview
 
-The following diagram preserves the planned course architecture from T-04. T-05 imports a working camera prototype using native Android Views, CameraX and external AI calls; it does not implement the planned scoring or Manual/Live guidance system. The planned Compose architecture below is not a description of the imported implementation. See Current architecture and Current prototype differences below for the actual code and remaining gaps.
+The following diagram preserves the planned course architecture from T-04. The current app uses native Android Views, CameraX and external AI calls for composition and enhancement. T-06 adds a local sample-scoring UI with Manual/Live mode controls; real scoring and shared analysis adapters remain unimplemented. The planned Compose architecture below is not a description of the current implementation. See Current architecture and Current prototype differences below for the actual code and remaining gaps.
 
 ```mermaid
 flowchart LR
@@ -46,7 +46,9 @@ flowchart LR
 | S11 Camera permission unavailable | Offer device settings, photo selection, or retry | AC-02 |
 | S12 Guidance unavailable | Clear the failed score; offer retry, return to the source, or continue without guidance | AC-12 |
 
-The table above describes the approved wireframe target, not a claim that all screens are implemented. The imported prototype provides camera preview, capture, photo selection and enhancement with a different flow; the scoring screens and Manual/Live guidance remain unimplemented.
+The table above describes the approved wireframe target, not a claim that all screens are implemented. The current app provides camera preview, capture, photo selection, optional enhancement, and T-06 sample-score presentation. Manual requests one randomized result; Live refreshes sample values about every three seconds and can pause/resume. These demonstrate the UI rather than actual image analysis. Setup, settings/help, asynchronous scoring and full recovery flows remain incomplete.
+
+In the current UI, Manual/Live controls appear above the camera preview before capture. Original/Enhanced/Live camera controls select the photo or camera source after a photo exists; they do not select the scoring mode. Camera and photo action buttons share a swipe pager that displays one full button at a time and preserves the selected page during score refreshes. A compact translucent score card shows the overall and dimension values, with Start here advice available through Details. Status occupies one line; tapping Info opens the full message. The preview uses FILL_CENTER, camera controls use a translucent gradient, capture uses the viewfinder aspect ratio, and tap focus maps through PreviewView for the filled frame.
 
 **Navigation:**
 
@@ -109,8 +111,8 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 
 | State Holder (e.g., ViewModel) | UI State It Exposes | Events It Handles |
 |--------------------------------|---------------------|-------------------|
-| `MainActivity` and `SessionModel` (imported prototype) | Preview readiness, active operation, camera controls, source photo, enhancement result and retained choices | Capture, AI Compose, enhance, cancel, reset, import and export |
-| Planned camera screen state holder (not implemented) | Permission, preview readiness, Manual/Live mode, score, analysis status, supported camera values, and current photo source | Score, cancel, capture, switch mode, pause/resume, apply/reset, choose photo |
+| `MainActivity` and `SessionModel` (current implementation) | Preview readiness, active operation, camera controls, source photo, enhancement result, sample score, Manual/Live selection and pause state | Capture, AI Compose, enhance, cancel, reset, import/export, request sample score, switch guidance mode, pause/resume and return to camera |
+| Planned camera screen state holder (separate component not implemented) | Real analysis state, validated score and supported guidance; current sample UI state is held in SessionModel | Coordinate real score requests, cancellation, capture, mode changes, pause/resume and applying supported suggestions |
 | Planned analysis coordinator (not implemented) | Loading, validated scoring result, cancellation, or recoverable error | Score current view/photo, start/stop Live sampling, cancel or retry analysis |
 
 ## 4. Storage and Data
@@ -123,6 +125,8 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 | Image source (planned) | Camera frame or selected photo URI; captured original and save state | Camera preview, Android system photo picker, or capture action | Selected source held for the active workflow; captured original saved to gallery only after Save |
 | Camera settings (planned) | Supported zoom and exposure values and device-confirmed result | Current Android camera | In-memory camera state; no preference persistence is implemented |
 
+The current `SampleScore` contains overall, lighting, composition and framing values, priority, advice and a photo/camera source flag. Each dimension is randomized between 6.0 and 10.0 on the 0-10 scale; the overall is their mean rounded to one decimal place, and the lowest dimension selects a fixed sample suggestion. Scores are held in memory and cleared when changing source or guidance mode; they do not analyze, upload or modify an image. Manual/Live selection and pause state use SavedStateHandle for activity-state restoration. The demo timer runs only while the activity is resumed, the camera is ready and streaming, Live is selected and unpaused, and no photo view or other operation is active. Captured originals are currently saved automatically; changing this to the planned explicit Save flow remains outstanding.
+
 Planned course requirements: before the first analysis, disclose whether the image leaves the device and whether a service retains it. Exact wording depends on the selected scoring route. Do not automatically upload a photo merely because the camera or picker is opened. Post-shot feedback advises how to improve a future shot; it does not edit the selected image.
 
 **External APIs:**
@@ -134,16 +138,16 @@ Planned course requirements: before the first analysis, disclose whether the ima
 
 ## 5. Tech Stack
 
-The table below describes the imported implementation. The wireframe scoring architecture above remains a planned target. Setup requirements are listed in the [README](./README.md#setup).
+The table below describes the current implementation, including the T-06 sample UI. The wireframe scoring architecture above remains a planned target. Setup requirements are listed in the [README](./README.md#setup).
 
 | Purpose | Technology |
 |---------|------------|
-| UI | Kotlin and native Android Views; no Compose UI in the imported prototype |
-| Navigation | Activity-coordinated camera and photo workflows; S01-S12 remain target wireframe states |
-| State | AndroidX ViewModel, lifecycle-aware coroutines and retained SessionModel state |
+| UI | Kotlin 2.2.21 and native Android Views, including a ViewFlipper-based swipe pager; no Compose UI in the current app |
+| Navigation | Activity-coordinated camera/photo sources and Manual/Live sample modes; S01-S12 remain target wireframe states |
+| State | AndroidX ViewModel, SavedStateHandle, lifecycle-aware coroutines and an in-memory SampleScore |
 | Local storage | App-private working files and Android media storage for exports |
 | Networking | OkHttp, OpenRouter/Gemini 2.5 Flash for composition and enhancement; optional Python backend |
-| Camera and build | CameraX; minSdk 29, compile/target SDK 36, JDK 17 |
+| Camera and build | CameraX 1.5.3; minSdk 29, compile/target SDK 36, Gradle 8.13; Java/Kotlin target 17, Gradle JDK 21 verified locally |
 
 ## 6. Design Decisions
 
@@ -166,7 +170,7 @@ These are planned course product decisions retained from T-04. Some differ from 
 
 The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-aware coroutines. It does not use the course starter's Jetpack Compose UI.
 
-`MainActivity` coordinates user actions; `SessionModel` retains working state. `CameraSession` binds the camera and applies supported controls. `CameraScreen`, `CameraControls` and `ViewfinderOverlay` render preview and controls.
+`MainActivity` coordinates user actions and the lifecycle-bound sample-score timer; `SessionModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. `CameraScreen`, `CameraControls` and `ViewfinderOverlay` render the filled preview, translucent scoring overlay, source/mode controls and swipe actions. Sample scoring is local and separate from the external AI workflows below.
 
 AI Compose samples the preview, sends a compressed image and device capabilities through `EnhancementClient`, validates a `ComposePlan`, and applies zoom, mapped subject focus and EV. Requests can be cancelled, and stale results are rejected. The app cannot physically move the phone or guarantee optical lens switching.
 
@@ -176,7 +180,7 @@ Photo import and enhancement use `PhotoImport`, `ImagePipeline` and `PhotoStorag
 
 For the classroom debug demo, the phone calls OpenRouter over HTTPS using `google/gemini-2.5-flash`. This avoids dependence on a laptop-hosted server. A credential is injected from local configuration during the build and is recoverable from the resulting demo APK; this is a classroom configuration, not a production credential design.
 
-Images submitted for analysis leave the phone. Provider-side retention has not been independently verified and must not be described as zero retention. The final first-use privacy disclosure remains outstanding.
+Images submitted through AI Compose or photo enhancement leave the phone; randomized sample scoring sends no image or model request. Provider-side retention has not been independently verified and must not be described as zero retention. The final first-use privacy disclosure remains outstanding.
 
 An optional Python backend, JSON schemas and contract tests are included. Release builds omit the embedded demo credential and use a configured HTTPS backend. No public backend deployment is claimed. The current prototype uses an external model; a custom model remains a possible future alternative, not an implemented component.
 
@@ -184,8 +188,8 @@ An optional Python backend, JSON schemas and contract tests are included. Releas
 
 | Planned course behavior | Imported prototype |
 |---|---|
-| Overall and dimension scores | Not implemented; development deferred |
-| Manual/Live scoring guidance | Not implemented |
+| Overall and dimension scores | Randomized sample UI implemented in T-06; real scoring and calibration remain pending |
+| Manual/Live scoring guidance | Mode selection, three-second sample refresh and pause/resume demonstrated; no real Live image analysis |
 | Separate apply action after guidance | AI Compose automatically applies supported changes |
 | Unsaved capture preview before saving | Capture saves the original |
 | Post-shot advice without editing | Prototype includes optional photo enhancement |
@@ -195,10 +199,10 @@ The specification remains the planned target. Importing the prototype does not m
 
 ## Build and assets
 
-The imported engineering baseline retains `edu.wisc.cameramate`, minSdk 29, SDK 36, JDK 17 and the matching Gradle configuration. The starter used a different package and build configuration; the two configurations should not be combined.
+The current engineering baseline retains `edu.wisc.cameramate`, minSdk 29, SDK 36 and Java/Kotlin target 17. Gradle 8.13 builds and Android Studio synchronization were verified locally using Gradle JDK 21. The starter used a different package and build configuration; the two configurations should not be combined.
 
 The course logo source remains in `docs/assets/icon`. T-05 retains the course launcher resources and references them in the imported manifest; launcher rendering has not been retested. Third-party notices and license files remain with the code.
 
 ## Verification status
 
-Historical prototype testing includes OnePlus 13R. This migration has not been rebuilt or retested. Other devices and the complete course specification are not claimed as verified.
+Historical prototype testing includes OnePlus 13R. On 2026-10-27, the T-06 debug build and installation passed on the Medium Phone API 36 emulator using JDK 21. Selected scoring-UI, mode-switching, pause/resume, source-navigation, focus and capture checks are recorded in [docs/TESTING.md](./docs/TESTING.md). Automated tests and lint have not been rerun for T-06; real scoring, enhanced-image comparison and complete course acceptance coverage are not claimed as verified.

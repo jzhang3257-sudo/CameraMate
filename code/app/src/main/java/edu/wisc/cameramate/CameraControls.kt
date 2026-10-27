@@ -3,6 +3,7 @@ package edu.wisc.cameramate
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.widget.Button
 import android.widget.LinearLayout
 import androidx.camera.core.ImageCapture
@@ -12,7 +13,10 @@ import java.util.Locale
 class CameraControls(context: Context) : LinearLayout(context) {
     init {
         orientation = VERTICAL
-        setBackgroundColor(Color.argb(190, 14, 20, 24))
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.TRANSPARENT, Color.argb(135, 14, 20, 24))
+        )
     }
 
     fun render(model: SessionModel, enabled: Boolean, events: CameraScreen.Events) {
