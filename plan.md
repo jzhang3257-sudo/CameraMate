@@ -22,8 +22,8 @@
 Keep this list short. Each team member should have no more than [one or two] active tasks.
 
 | ID | Task | Implements | Owner | Issue / Branch |
-|----|------|------------|-------|----------------|
-| T-01 | [task] | [e.g., AC-01] | [name] | [e.g., #12, `feature/T-01-save-task`] |
+|----|------|------|-------|----------------|
+| T-01 | Create initial Android app project | None | Bowen Zheng | `feature/T-01-create-app-project` |
 
 ## Next
 
