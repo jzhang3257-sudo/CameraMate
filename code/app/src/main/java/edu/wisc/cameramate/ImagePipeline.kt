@@ -1,0 +1,73 @@
+/* Generated with the assistance of OpenAI Codex */
+package edu.wisc.cameramate
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** Bounded, EXIF-oriented decoding and local image adjustment. Original files stay untouched. */
+object ImagePipeline {
+    fun decode(file: File, maxEdge: Int = 2048): Bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        decoder.setTargetColorSpace(android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
+        val scale = minOf(1.0, maxEdge.toDouble() / max(info.size.width, info.size.height))
+        decoder.setTargetSize(max(1, (info.size.width * scale).roundToInt()), max(1, (info.size.height * scale).roundToInt()))
+    }
+
+    fun uploadJpeg(file: File): ByteArray {
+        val bitmap = decode(file, 1280)
+        return try {
+            ByteArrayOutputStream().use { output ->
+                check(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) { "Could not prepare image." }
+                output.toByteArray()
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    fun matrix(values: ImageAdjustments): ColorMatrix {
+        val saturation = ColorMatrix().apply { setSaturation(values.saturation.toFloat()) }
+        val contrast = values.contrast.toFloat()
+        val offset = 128f * (1f - contrast) + values.brightness.toFloat() * 255f
+        val warmth = values.warmth.toFloat() * 30f
+        val tones = ColorMatrix(
+            floatArrayOf(
+                contrast, 0f, 0f, 0f, offset + warmth,
+                0f, contrast, 0f, 0f, offset,
+                0f, 0f, contrast, 0f, offset - warmth,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        tones.preConcat(saturation)
+        return tones
+    }
+
+    fun adjust(source: File, destination: File, values: ImageAdjustments) {
+        val original = decode(source)
+        val adjusted = Bitmap.createBitmap(original.width, original.height, Bitmap.Config.ARGB_8888)
+        try {
+            Canvas(adjusted).drawBitmap(
+                original,
+                0f,
+                0f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    colorFilter = ColorMatrixColorFilter(matrix(values))
+                }
+            )
+            destination.outputStream().use {
+                check(adjusted.compress(Bitmap.CompressFormat.JPEG, 93, it)) { "Could not save adjusted image." }
+            }
+        } finally {
+            original.recycle()
+            adjusted.recycle()
+        }
+    }
+}

@@ -1,0 +1,46 @@
+{
+  "id": "gen-1792295699-0payGlLEYmRPDsYFNHW2",
+  "object": "chat.completion",
+  "created": 1792295699,
+  "model": "google/gemini-2.5-flash-lite",
+  "provider": "Google",
+  "system_fingerprint": null,
+  "service_tier": "default",
+  "choices": [
+    {
+      "index": 0,
+      "logprobs": null,
+      "finish_reason": "stop",
+      "native_finish_reason": "STOP",
+      "message": {
+        "role": "assistant",
+        "content": "{\n  \"version\": 1,\n  \"camera\": {\n    \"zoomRatio\": 1,\n    \"exposureEv\": 3,\n    \"focusDistanceDiopters\": null\n  },\n  \"image\": {\n    \"saturation\": 1,\n    \"contrast\": 1,\n    \"brightness\": 0.05,\n    \"warmth\": 0\n  },\n  \"reason\": \"The image is dark and lacks detail. Increasing brightness slightly and exposure will improve visibility without over-saturating or distorting colors. Neutral saturation, contrast, and warmth are maintained.\"\n}",
+        "refusal": null,
+        "reasoning": null
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 1490,
+    "completion_tokens": 134,
+    "total_tokens": 1624,
+    "cost": 0.0002026,
+    "is_byok": false,
+    "prompt_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 0,
+      "audio_tokens": 0,
+      "video_tokens": 0
+    },
+    "cost_details": {
+      "upstream_inference_cost": 0.0002026,
+      "upstream_inference_prompt_cost": 0.000149,
+      "upstream_inference_completions_cost": 5.36E-05
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0,
+      "image_tokens": 0,
+      "audio_tokens": 0
+    }
+  }
+}

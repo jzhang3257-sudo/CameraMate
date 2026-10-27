@@ -1,0 +1,482 @@
+package edu.wisc.cameramate
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Surface
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.camera.core.CameraSelector
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : ComponentActivity() {
+    private val session: SessionModel by viewModels()
+    private lateinit var camera: CameraSession
+    private lateinit var screen: CameraScreen
+    private var ready = false
+    private var busy = false
+    private var work: Job? = null
+    private var binding: Job? = null
+    private lateinit var photoPreview: PhotoPreview
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            lifecycleScope.launch {
+                lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+                importPhoto(uri)
+            }
+        }
+    }
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) {
+            startCamera()
+        } else {
+            session.message = "Camera access is off. You can still choose a photo. Tap Enable camera to open settings."
+            render()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        camera = CameraSession(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        screen = CameraScreen(this)
+        photoPreview = PhotoPreview(screen.photo, lifecycleScope)
+        setContentView(screen)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { session.savingState.collect { render() } }
+        }
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    when {
+                        session.saving -> Unit
+                        busy -> cancelWork()
+                        session.original != null -> nextPhoto(false)
+                        else -> finish()
+                    }
+                }
+            }
+        )
+        render()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!session.imported && hasPermission()) startCamera() else render()
+    }
+
+    override fun onStop() {
+        val cameraWasReady = ready
+        ready = false
+        if (busy) session.message = "Paused. Your photo and previous edit are safe. Try again when ready."
+        work?.cancel()
+        binding?.cancel()
+        photoPreview.clear()
+        if (cameraWasReady && !session.imported) session.desiredCamera = camera.effective
+        camera.close()
+        super.onStop()
+    }
+
+    private fun hasPermission() = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun startCamera() {
+        if (session.imported || binding?.isActive == true) return
+        session.message = "Starting camera..."
+        render()
+        binding = lifecycleScope.launch {
+            try {
+                val desired = session.desiredCamera
+                camera.bind(this@MainActivity, screen.preview, session.lensFacing, session.flashMode)
+                if (desired != CameraAdjustments(1.0, 0.0, null)) {
+                    val results = camera.apply(desired)
+                    if (hasControlFailure(results)) session.message = "Some camera adjustments could not be restored. You can still take a photo."
+                }
+                kotlin.coroutines.coroutineContext.ensureActive()
+                check(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+                updateCameraState()
+                ready = true
+                if (session.message == "Starting camera...") session.message = "Camera ready. Find your frame."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                session.message = "Camera isn't available. Close other camera apps, or choose a photo."
+                ready = false
+            } finally {
+                render()
+            }
+        }
+    }
+
+    private fun render() {
+        if (!::screen.isInitialized) return
+        if (lifecycle.currentState == Lifecycle.State.DESTROYED) return
+        screen.render(
+            session,
+            busy || session.saving,
+            ready,
+            CameraScreen.Events(
+                capture = ::requestCapture, compose = ::compose,
+                zoom = { value ->
+                    cameraAction("Changing framing...") {
+                        camera.cancelFocus()
+                        camera.setZoom(value)
+                        session.focusStatus = "Continuous autofocus"
+                        screen.overlay.showFocus(null, "")
+                    }
+                },
+                exposure = { delta -> cameraAction("Changing exposure...") { camera.setExposure(camera.effective.exposureEv + delta) } },
+                focus = { point ->
+                    cameraAction("Focusing...") {
+                        session.focusStatus = "Tap focus: ${camera.focus(screen.preview, point).replace('_', ' ')}"
+                        screen.overlay.showFocus(point, session.focusStatus)
+                    }
+                },
+                flip = ::flipCamera,
+                flash = {
+                    if (ready && !busy) {
+                        session.flashMode = camera.setFlash((session.flashMode + 1) % 3)
+                        render()
+                    }
+                },
+                grid = {
+                    session.grid = !session.grid
+                    render()
+                },
+                choose = { pickPhoto.launch("image/*") }, enhance = ::enhance,
+                compare = { adjusted ->
+                    session.showAdjusted = adjusted
+                    session.liveResult = false
+                    render()
+                },
+                live = {
+                    session.liveResult = true
+                    if (!ready) startCamera()
+                    render()
+                }, save = ::savePhoto,
+                next = { nextPhoto(session.imported) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera
+            )
+        )
+        val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
+        if (file != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showPhoto(file)
+    }
+
+    private fun requestCapture() {
+        when {
+            ready -> capture()
+            hasPermission() -> startCamera()
+            getPreferences(MODE_PRIVATE).getBoolean("cameraRequested", false) && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) ->
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            else -> {
+                getPreferences(MODE_PRIVATE).edit().putBoolean("cameraRequested", true).apply()
+                permission.launch(Manifest.permission.CAMERA)
+            }
+        }
+    }
+
+    private fun capture() = runWork("Taking your photo...") {
+        val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
+        camera.takePhoto(directory.resolve("original.jpg"), screen.preview.display?.rotation ?: Surface.ROTATION_0)
+        selectPhoto(directory, false)
+        publishPhoto(checkNotNull(session.original), false)
+        session.message = "Original saved to Photos. Enhance it with one tap."
+    }
+
+    private fun importPhoto(uri: Uri) = runWork("Opening your photo...") {
+        val file = PhotoImport.copy(this@MainActivity, uri, filesDir)
+        binding?.cancel()
+        session.desiredCamera = camera.effective
+        camera.close()
+        ready = false
+        selectPhoto(checkNotNull(file.parentFile), true)
+    }
+
+    private fun selectPhoto(directory: File, imported: Boolean) {
+        session.rememberPhoto()
+        session.shotPath = directory.absolutePath
+        session.resultPath = null
+        session.imported = imported
+        session.showAdjusted = false
+        session.liveResult = false
+        session.suggestion = ""
+        session.cameraSummary = ""
+        session.savedOriginal = imported
+        session.savedEnhanced = false
+        session.message = "Ready to enhance. Your original will stay untouched."
+        photoPreview.clear()
+    }
+
+    private fun enhance() = runWork("Improving this photo's light and color...") {
+        /* Generated with the assistance of OpenAI Codex */
+        val source = checkNotNull(session.original)
+        val jpeg = withContext(Dispatchers.IO) { ImagePipeline.uploadJpeg(source) }
+        val plan = EnhancementClient().analyze(jpeg, JSONObject(), true)
+        val result = PhotoStorage.prepare(source, plan)
+        try {
+            PhotoStorage.finish(result, plan, JSONArray())
+            kotlin.coroutines.coroutineContext.ensureActive()
+            session.resultPath = result.absolutePath
+            session.showAdjusted = true
+            session.liveResult = false
+            session.savedEnhanced = false
+            session.suggestion = plan.reason
+            session.cameraSummary = ""
+            session.message = "Photo enhanced. Compare and save your favorite. Camera settings are unchanged."
+            photoPreview.clear()
+        } catch (e: Exception) {
+            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { result.deleteRecursively() }
+            throw e
+        }
+    }
+
+    private fun updateCameraState() {
+        session.desiredCamera = camera.effective
+        val caps = camera.capabilities()
+        session.zoomMin = caps.getDouble("zoomMin")
+        session.zoomMax = caps.getDouble("zoomMax")
+        session.exposureMin = caps.getDouble("exposureMinEv")
+        session.exposureMax = caps.getDouble("exposureMaxEv")
+        session.exposureStep = caps.getDouble("exposureStepEv")
+        session.hasFlash = camera.hasFlash()
+        session.flashMode = camera.flashMode
+        session.canFlip = camera.hasCamera(if (session.lensFacing == CameraSelector.LENS_FACING_BACK) 0 else 1)
+    }
+
+    private fun cameraAction(message: String, action: suspend () -> Unit) {
+        if (!ready) return
+        runWork(message) {
+            val generation = camera.generation
+            try {
+                action()
+            } finally {
+                if (ready && camera.generation == generation) updateCameraState()
+            }
+            if (camera.generation != generation) return@runWork
+            session.message = "Camera ready. Settings apply to your next shot."
+        }
+    }
+
+    private fun flipCamera() {
+        if (!ready || busy || session.saving) return
+        val target = if (session.lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+        if (!camera.hasCamera(target)) return
+        camera.close()
+        ready = false
+        session.lensFacing = target
+        session.desiredCamera = CameraAdjustments(1.0, 0.0, null)
+        session.composeAdvice = ""
+        session.focusStatus = "Continuous autofocus"
+        screen.overlay.showFocus(null, "")
+        startCamera()
+    }
+
+    private fun compose() = runWork("Hold your frame steady. AI is choosing focus, framing and exposure...") {
+        /* Generated with the assistance of OpenAI Codex */
+        check(ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING)
+        val snapshot = checkNotNull(screen.preview.bitmap)
+        val width = screen.preview.width
+        val height = screen.preview.height
+        val rotation = screen.preview.display?.rotation
+        val generation = camera.generation
+        val before = camera.effective
+        val caps = camera.capabilities()
+        val started = SystemClock.elapsedRealtime()
+        val jpeg = withContext(Dispatchers.Default) {
+            try {
+                val scale = minOf(1.0, 1280.0 / maxOf(snapshot.width, snapshot.height))
+                val scaled = Bitmap.createScaledBitmap(
+                    snapshot,
+                    (snapshot.width * scale).toInt().coerceAtLeast(1),
+                    (snapshot.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                try {
+                    ByteArrayOutputStream().use {
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 80, it)
+                        it.toByteArray()
+                    }
+                } finally {
+                    if (scaled !== snapshot) scaled.recycle()
+                }
+            } finally {
+                snapshot.recycle()
+            }
+        }
+        val plan = EnhancementClient().compose(jpeg, caps)
+        check(
+            ready && generation == camera.generation && camera.effective == before &&
+                width == screen.preview.width && height == screen.preview.height && rotation == screen.preview.display?.rotation &&
+                SystemClock.elapsedRealtime() - started < 60000
+        ) { "The viewfinder changed. Compose again." }
+        session.message = "Applying focus, framing and exposure..."
+        render()
+        try {
+            val results = camera.applyComposition(plan, screen.preview)
+            kotlin.coroutines.coroutineContext.ensureActive()
+            updateCameraState()
+            session.composeAdvice = plan.reason
+            val focus = results.getJSONObject(0).optString("focusStatus", "unconfirmed")
+            session.focusStatus = "AI subject focus: ${focus.replace('_', ' ')}"
+            screen.overlay.showFocus(CompositionGeometry.remap(plan.focusPoint, before.zoomRatio, camera.effective.zoomRatio), "AI: ${focus.replace('_', ' ')}")
+            val partial = (0 until results.length()).any {
+                results.getJSONObject(it).optString("status") !in listOf("focused", "applied", "clamped_or_quantized")
+            }
+            session.message = if (partial) {
+                "Some controls were not confirmed. Check the viewfinder; you can still take a photo."
+            } else {
+                "AI camera settings applied. Take your photo when ready."
+            }
+            withContext(Dispatchers.IO) {
+                File(filesDir, "composition-last.json").writeText(
+                    plan.toJson().put("results", results)
+                        .put("actualZoom", camera.effective.zoomRatio).put("actualEv", camera.effective.exposureEv).toString(2)
+                )
+            }
+        } catch (e: Exception) {
+            if (camera.generation == generation) restoreAfterFailure(before)
+            throw e
+        }
+    }
+
+    private suspend fun restoreAfterFailure(previous: CameraAdjustments) = withContext(kotlinx.coroutines.NonCancellable) {
+        session.desiredCamera = previous
+        if (ready && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            try {
+                kotlinx.coroutines.withTimeout(3000) { camera.apply(previous) }
+            } catch (_: Exception) {
+                session.message = "Your photo is safe. Camera settings will be restored when the camera restarts."
+            }
+        }
+    }
+
+    private fun hasControlFailure(controls: JSONArray) = (0 until controls.length()).any {
+        controls.getJSONObject(it).optString("status") !in listOf("applied", "clamped_or_quantized")
+    }
+
+    private fun resetCamera() = runWork("Restoring camera settings...") {
+        check(ready) { "Camera isn't ready yet. Please try again." }
+        val results = camera.apply(CameraAdjustments(1.0, 0.0, null))
+        session.desiredCamera = camera.effective
+        session.liveResult = true
+        session.cameraSummary = ""
+        session.composeAdvice = ""
+        session.focusStatus = "Continuous autofocus"
+        screen.overlay.showFocus(null, "")
+        session.message = if (hasControlFailure(results)) "Some camera settings could not be restored." else "Camera restored. Your photo edit is kept."
+    }
+
+    private fun savePhoto() = runWork("Saving to Photos...") {
+        val enhanced = session.showAdjusted && session.adjusted != null
+        val source = checkNotNull(if (enhanced) session.adjusted else session.original)
+        publishPhoto(source, enhanced)
+    }
+
+    private suspend fun publishPhoto(source: File, enhanced: Boolean) = withContext(kotlinx.coroutines.NonCancellable) {
+        session.saving = true
+        render()
+        try {
+            PhotoStorage.save(applicationContext, source, enhanced)
+            if (enhanced) session.savedEnhanced = true else session.savedOriginal = true
+            session.message = "Saved to Photos in the CameraMate album."
+        } finally {
+            session.saving = false
+        }
+    }
+
+    private fun nextPhoto(choose: Boolean) {
+        if (busy || session.saving) return
+        if (choose) {
+            pickPhoto.launch("image/*")
+            return
+        }
+        session.rememberPhoto()
+        photoPreview.clear()
+        session.imported = false
+        session.shotPath = null
+        session.resultPath = null
+        session.suggestion = ""
+        session.cameraSummary = ""
+        session.savedOriginal = false
+        session.savedEnhanced = false
+        session.showAdjusted = false
+        session.liveResult = false
+        screen.photo.setImageDrawable(null)
+        session.message = "Find your next frame."
+        if (!ready && hasPermission()) startCamera()
+        render()
+    }
+
+    private fun resumePhoto() {
+        if (busy || session.saving) return
+        session.restorePhoto()
+        if (session.imported) {
+            binding?.cancel()
+            camera.close()
+            ready = false
+        }
+        photoPreview.clear()
+        render()
+    }
+
+    private fun runWork(message: String, operation: suspend () -> Unit) {
+        if (busy || session.saving || work?.isCompleted == false) return
+        busy = true
+        session.message = message
+        render()
+        work = lifecycleScope.launch {
+            try {
+                operation()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: java.io.IOException) {
+                session.message = "The service or photo storage is unavailable right now. Please try again. Your photo is safe."
+            } catch (_: Exception) {
+                session.message = "Couldn't finish. Check the viewfinder or selected photo and try again. Your previous photo edit is safe."
+            } finally {
+                busy = false
+                render()
+            }
+        }
+    }
+
+    private fun cancelWork() {
+        work?.cancel()
+        session.desiredCamera = camera.effective
+        session.message = "Cancelled. Your photo and previous edit are safe."
+    }
+
+    private fun showPhoto(file: File) {
+        photoPreview.show(file, session.showAdjusted) {
+            session.message = "Couldn't display this photo. Choose another photo to continue."
+            render()
+        }
+    }
+}

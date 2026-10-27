@@ -1,5 +1,9 @@
 # Testing
 
+## T-05 migration status
+
+No fresh build, automated tests or device checks were performed for this migration. Historical prototype verification is recorded in [code/README.md](../code/README.md#validation-and-limits); it does not establish that the migrated branch passes. The template examples below are not actual test results.
+
 **Owns:** how each acceptance criterion is verified, and the latest results.
 **Does not own:** the criteria themselves (see [spec.md](../spec.md)) or test commands (see [README](../README.md#checks)).
 
@@ -19,7 +23,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | *AC-03 (example)* | *Manual* | *Save two tasks, force-stop the app, enable airplane mode, relaunch; confirm both tasks appear.* | *Pass* | *[date]* |
 | AC-[xx] | [Unit / UI / Manual] | [test name or steps] | [Pass / Fail] | [date] |
 
-*Method:* Unit · UI (automated) · Manual. Name the test framework in each test entry or in [design.md](../design.md#5-tech-stack).
+*Method:* Unit · UI (automated) · Manual. Name the test framework in each test entry or in [design.md](./design.md#5-tech-stack).
 
 ## Quality Requirements Verification
 

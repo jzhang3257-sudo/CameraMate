@@ -1,7 +1,9 @@
 # Specification
 
+The imported prototype does not yet implement all planned behavior. See [current prototype differences](./docs/design.md#current-prototype-differences).
+
 **Owns:** what the app should do and what counts as success.
-**Does not own:** technologies, storage, or class names (see [design.md](./design.md)); tasks and schedule (see [plan.md](./plan.md)).
+**Does not own:** technologies, storage, or class names (see [design.md](./docs/design.md)); tasks and schedule (see [plan.md](./plan.md)).
 
 **Due:** M1 (initial draft of all sections) - M2 (complete) - Update whenever required behavior changes, before changing the code.
 
