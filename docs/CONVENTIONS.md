@@ -18,9 +18,9 @@
 
 ## Team Communication
 
-- **Channel:** [Where the team coordinates day to day, e.g., a Microsoft Teams channel, Slack, or Discord]
-- **Meetings:** [Regular day, time, and location]
-- **Response time:** [e.g., Reply to teammates within 24 hours on weekdays]
+- **Channel:** WeChat group, online meetings, and in-person meetings.
+- **Meetings:** Online meetings on Saturday or Sunday evenings, scheduled through the WeChat group.
+- **Response time:** Reply to teammates within 12 hours on weekdays and within 6 hours on weekends and holidays.
 
 ## Git Workflow
 
@@ -38,11 +38,11 @@ Write short, imperative messages that describe the change: `Add task detail scre
 
 ## Code Style
 
-- Follow the official style guide for your language: [e.g., [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conventions.html) or [Effective Dart](https://dart.dev/effective-dart/style)].
-- [Naming rules, e.g., `PascalCase` for classes and UI components; `camelCase` for functions and variables.]
+- Follow the [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conventions.html) and the [Jetpack Compose API guidelines](https://developer.android.com/develop/ui/compose/api-guidelines).
+- Use `PascalCase` for classes, interfaces, ViewModels, screens, and `@Composable` functions; use `camelCase` for functions, properties, and variables; use `UPPER_SNAKE_CASE` for constants; use lowercase names without underscores for packages.
 - Keep business logic out of UI code; place it in state holders (e.g., ViewModels) or repositories.
-- Keep user-facing text in resource files [e.g., `strings.xml`], not hard-coded in UI code.
-- [Add any team-specific conventions.]
+- Keep user-facing text in resource files (e.g., `strings.xml`), not hard-coded in UI code.
+- No additional team-specific conventions at this time.
 
 ## Working with AI Assistants
 
