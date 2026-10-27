@@ -1,7 +1,7 @@
 # Plan
 
 **Owns:** the current task and what comes next.
-**Does not own:** required behavior (see [spec.md](./spec.md)); how the app is built (see [design.md](./docs/design.md)).
+**Does not own:** required behavior (see [spec.md](./spec.md)); how the app is built (see [design.md](./design.md)).
 
 **Only this file activates work.** A task may be started, by a teammate or an AI assistant, only when it appears under **Active Tasks**.
 
@@ -23,6 +23,7 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
+| T-04 | Document the current UI, state, camera, scoring, image-handling, and technology design from the approved specification and wireframes; keep the source PDF local and ignored | `design.md` | Junkai Zhang | `docs/T-04-design-documentation` |
 | T-05 | Import camera prototype and document integration gaps | Partial AC-02, AC-03, AC-07, AC-09, AC-10 | Jingqi Xu | [#1](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/1) / `feature/T-05-import-camera-prototype` |
 
 T-05 uses OpenAI Codex assistance for prototype development, migration and documentation. It remains active pending teammate review and merge. No fresh migration build or device test has been performed.

@@ -11,7 +11,7 @@ Start here, then read only the files relevant to your task.
 | [README](./README.md) | What is this project? How do I run and check it? | Set up the project or run checks | M1 |
 | [INDEX](./INDEX.md) | Where should I look for the information I need? | Start any task | M1 |
 | [spec](./spec.md) | What should the app do? What counts as success? | Plan or build a feature | M1 |
-| [design](./docs/design.md) | How do the UI, state, and storage work together? | Write or review code | M2 |
+| [design](./design.md) | How do the UI, state, and storage work together? | Write or review code | M2 |
 | [plan](./plan.md) | What is the current task? What comes next? | Start or finish work | M1 |
 
 ## Supporting Documents

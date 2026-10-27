@@ -23,7 +23,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | *AC-03 (example)* | *Manual* | *Save two tasks, force-stop the app, enable airplane mode, relaunch; confirm both tasks appear.* | *Pass* | *[date]* |
 | AC-[xx] | [Unit / UI / Manual] | [test name or steps] | [Pass / Fail] | [date] |
 
-*Method:* Unit · UI (automated) · Manual. Name the test framework in each test entry or in [design.md](./design.md#5-tech-stack).
+*Method:* Unit · UI (automated) · Manual. Name the test framework in each test entry or in [design.md](../design.md#5-tech-stack).
 
 ## Quality Requirements Verification
 

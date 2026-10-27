@@ -11,7 +11,7 @@ CameraMate is an Android photography assistant for beginner photographers. The c
 | Jingqi Xu | jxu744@wisc.edu |
 | Junkai Zhang | jzhang3257@wisc.edu |
 
-See [INDEX](INDEX.md), [roles](docs/ROLES.md), [plan](plan.md), and [design](docs/design.md).
+See [INDEX](INDEX.md), [roles](docs/ROLES.md), [plan](plan.md), and [design](design.md).
 
 ## Current prototype
 

@@ -80,4 +80,4 @@ No video, RAW capture, manual ISO/shutter controls, continuous AI streaming or p
 
 Camera-control patterns were adapted from Google's Jetpack Camera App and arindamxd/camerax-android,
 both Apache-2.0. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [license text](licenses/Apache-2.0.txt).
-See the course specification and docs/design.md in the parent course project for scope and architecture.
+See the course specification and design.md in the parent course project for scope and architecture.
