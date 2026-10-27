@@ -23,6 +23,7 @@ Keep this list short. Each team member should have no more than [one or two] act
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
+| T-04 | Document the current UI, state, camera, scoring, image-handling, and technology design from the approved specification and wireframes; keep the source PDF local and ignored | `design.md` | Junkai Zhang | `docs/T-04-design-documentation` |
 
 ## Next
 
