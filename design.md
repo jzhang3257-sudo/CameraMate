@@ -11,7 +11,7 @@
 
 ## 1. Architecture Overview
 
-Current code status: code/app contains the starter MainActivity Compose Scaffold and Greeting, plus the app theme. Camera preview, app navigation, scoring, a ViewModel, network/model adapters, and photo persistence are not implemented. The diagram shows the planned boundaries; the screen and model components are not present in code yet.
+The following diagram preserves the planned course architecture from T-04. T-05 imports a working camera prototype using native Android Views, CameraX and external AI calls; it does not implement the planned scoring or Manual/Live guidance system. The planned Compose architecture below is not a description of the imported implementation. See Current architecture and Current prototype differences below for the actual code and remaining gaps.
 
 ```mermaid
 flowchart LR
@@ -46,7 +46,7 @@ flowchart LR
 | S11 Camera permission unavailable | Offer device settings, photo selection, or retry | AC-02 |
 | S12 Guidance unavailable | Clear the failed score; offer retry, return to the source, or continue without guidance | AC-12 |
 
-All screens above are wireframes; none are implemented in the current code.
+The table above describes the approved wireframe target, not a claim that all screens are implemented. The imported prototype provides camera preview, capture, photo selection and enhancement with a different flow; the scoring screens and Manual/Live guidance remain unimplemented.
 
 **Navigation:**
 
@@ -81,7 +81,7 @@ flowchart LR
     S09 --> S02
 ```
 
-Settings returns to the camera state and mode from which it was opened. Capture cancels an in-flight manual score. Pausing Live or leaving the camera stops analysis. Permission and analysis failures preserve a path back to the camera or source photo.
+In the planned workflow, settings returns to the camera state and mode from which it was opened. Capture cancels an in-flight manual score. Pausing Live or leaving the camera stops analysis. Permission and analysis failures preserve a path back to the camera or source photo.
 
 **Wireframes:** Local copy of the submitted wireframe and milestone PDF: [CameraMate_Wireframes_Milestones_Submission.pdf](./docs/wireframes/CameraMate_Wireframes_Milestones_Submission.pdf). This local reference is Git-ignored per team request and will not be available in a fresh clone.
 
@@ -109,7 +109,7 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 
 | State Holder (e.g., ViewModel) | UI State It Exposes | Events It Handles |
 |--------------------------------|---------------------|-------------------|
-| `MainActivity` (implemented starter) | Compose theme and sample Greeting only | Android activity creation and `setContent`; no project workflow events yet |
+| `MainActivity` and `SessionModel` (imported prototype) | Preview readiness, active operation, camera controls, source photo, enhancement result and retained choices | Capture, AI Compose, enhance, cancel, reset, import and export |
 | Planned camera screen state holder (not implemented) | Permission, preview readiness, Manual/Live mode, score, analysis status, supported camera values, and current photo source | Score, cancel, capture, switch mode, pause/resume, apply/reset, choose photo |
 | Planned analysis coordinator (not implemented) | Loading, validated scoring result, cancellation, or recoverable error | Score current view/photo, start/stop Live sampling, cancel or retry analysis |
 
@@ -123,31 +123,31 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 | Image source (planned) | Camera frame or selected photo URI; captured original and save state | Camera preview, Android system photo picker, or capture action | Selected source held for the active workflow; captured original saved to gallery only after Save |
 | Camera settings (planned) | Supported zoom and exposure values and device-confirmed result | Current Android camera | In-memory camera state; no preference persistence is implemented |
 
-Before the first analysis, disclose whether the image leaves the device and whether a service retains it. Exact wording depends on the selected scoring route. Do not automatically upload a photo merely because the camera or picker is opened. Post-shot feedback advises how to improve a future shot; it does not edit the selected image.
+Planned course requirements: before the first analysis, disclose whether the image leaves the device and whether a service retains it. Exact wording depends on the selected scoring route. Do not automatically upload a photo merely because the camera or picker is opened. Post-shot feedback advises how to improve a future shot; it does not edit the selected image.
 
 **External APIs:**
 
 | API | Purpose | Notes |
 |-----|---------|-------|
-| External visual AI API adapter (planned) | Score a sampled camera view or user-selected photo | Route, endpoint, authentication, cost limits, and image-retention behavior are undecided; no API configuration is in the current code |
+| External visual AI API adapter (planned) | Score a sampled camera view or user-selected photo | Final scoring route and cost limits remain undecided; the prototype uses OpenRouter for composition and enhancement, not scoring |
 | Team-model adapter (planned) | Provide the same scoring result using the team's model | Feasibility and local-vs-remote deployment are undecided; no model integration is in the current code |
 
 ## 5. Tech Stack
 
-Libraries and frameworks the app uses. Development tools, language, and SDK versions are listed in the [README](./README.md#setup).
+The table below describes the imported implementation. The wireframe scoring architecture above remains a planned target. Setup requirements are listed in the [README](./README.md#setup).
 
 | Purpose | Technology |
 |---------|------------|
-| UI | Kotlin 2.2.10, Jetpack Compose, Material 3 |
-| Navigation | No navigation library or project routes implemented; S01-S12 are wireframe states |
-| State | AndroidX Activity Compose and Lifecycle Runtime KTX are present; project ViewModel/state holder not implemented |
-| Local storage | No app data store implemented; planned capture saving uses Android MediaStore |
-| Networking | No networking library or scoring endpoint implemented |
-| Other SDKs | Android SDK (minSdk 29, compile SDK 37); camera library not selected or added |
+| UI | Kotlin and native Android Views; no Compose UI in the imported prototype |
+| Navigation | Activity-coordinated camera and photo workflows; S01-S12 remain target wireframe states |
+| State | AndroidX ViewModel, lifecycle-aware coroutines and retained SessionModel state |
+| Local storage | App-private working files and Android media storage for exports |
+| Networking | OkHttp, OpenRouter/Gemini 2.5 Flash for composition and enhancement; optional Python backend |
+| Camera and build | CameraX; minSdk 29, compile/target SDK 36, JDK 17 |
 
 ## 6. Design Decisions
 
-Record significant choices so teammates and reviewers understand why the app is built this way.
+These are planned course product decisions retained from T-04. Some differ from the imported prototype; the explicit gap table below records those differences without silently changing the specification.
 
 | Decision | Alternatives Considered | Reason |
 |----------|-------------------------|--------|
@@ -158,3 +158,47 @@ Record significant choices so teammates and reviewers understand why the app is 
 | Use the system photo picker and save captures only after explicit Save | Broad photo-library access or automatic upload/save | Expose only a selected image and preserve user control over image handling |
 | Keep post-shot evaluation as future-shot guidance, not photo editing | Add an automatic retouching workflow | Matches the project specification and keeps pre-shot guidance as the primary feature |
 | Overall score aggregation and model route | Rounded mean, calibrated weights; external API or team model | The PDF shows a rounded-mean example, but scoring weights, calibration, route, and deployment remain open decisions |
+
+
+## Imported prototype implementation (T-05)
+
+## Current architecture
+
+The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-aware coroutines. It does not use the course starter's Jetpack Compose UI.
+
+`MainActivity` coordinates user actions; `SessionModel` retains working state. `CameraSession` binds the camera and applies supported controls. `CameraScreen`, `CameraControls` and `ViewfinderOverlay` render preview and controls.
+
+AI Compose samples the preview, sends a compressed image and device capabilities through `EnhancementClient`, validates a `ComposePlan`, and applies zoom, mapped subject focus and EV. Requests can be cancelled, and stale results are rejected. The app cannot physically move the phone or guarantee optical lens switching.
+
+Photo import and enhancement use `PhotoImport`, `ImagePipeline` and `PhotoStorage`. Originals are preserved; users can compare and export results. Working files remain in app-private storage; exported photos use Android media storage.
+
+## Analysis service decision
+
+For the classroom debug demo, the phone calls OpenRouter over HTTPS using `google/gemini-2.5-flash`. This avoids dependence on a laptop-hosted server. A credential is injected from local configuration during the build and is recoverable from the resulting demo APK; this is a classroom configuration, not a production credential design.
+
+Images submitted for analysis leave the phone. Provider-side retention has not been independently verified and must not be described as zero retention. The final first-use privacy disclosure remains outstanding.
+
+An optional Python backend, JSON schemas and contract tests are included. Release builds omit the embedded demo credential and use a configured HTTPS backend. No public backend deployment is claimed. The current prototype uses an external model; a custom model remains a possible future alternative, not an implemented component.
+
+## Current prototype differences
+
+| Planned course behavior | Imported prototype |
+|---|---|
+| Overall and dimension scores | Not implemented; development deferred |
+| Manual/Live scoring guidance | Not implemented |
+| Separate apply action after guidance | AI Compose automatically applies supported changes |
+| Unsaved capture preview before saving | Capture saves the original |
+| Post-shot advice without editing | Prototype includes optional photo enhancement |
+| First-use analysis privacy explanation | Not yet completed to the specified acceptance criterion |
+
+The specification remains the planned target. Importing the prototype does not mark these criteria complete or silently revise the final scope. Product decisions and follow-up tasks must resolve the differences.
+
+## Build and assets
+
+The imported engineering baseline retains `edu.wisc.cameramate`, minSdk 29, SDK 36, JDK 17 and the matching Gradle configuration. The starter used a different package and build configuration; the two configurations should not be combined.
+
+The course logo source remains in `docs/assets/icon`. T-05 retains the course launcher resources and references them in the imported manifest; launcher rendering has not been retested. Third-party notices and license files remain with the code.
+
+## Verification status
+
+Historical prototype testing includes OnePlus 13R. This migration has not been rebuilt or retested. Other devices and the complete course specification are not claimed as verified.

@@ -1,5 +1,9 @@
 # Testing
 
+## T-05 migration status
+
+No fresh build, automated tests or device checks were performed for this migration. Historical prototype verification is recorded in [code/README.md](../code/README.md#validation-and-limits); it does not establish that the migrated branch passes. The template examples below are not actual test results.
+
 **Owns:** how each acceptance criterion is verified, and the latest results.
 **Does not own:** the criteria themselves (see [spec.md](../spec.md)) or test commands (see [README](../README.md#checks)).
 

@@ -1,0 +1,20 @@
+complexity:
+  LongMethod:
+    threshold: 100
+  LongParameterList:
+    functionThreshold: 10
+  TooManyFunctions:
+    thresholdInClasses: 30
+    thresholdInFiles: 30
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    maxLineLength: 160
+  ReturnCount:
+    max: 6
+  WildcardImport:
+    active: false
+exceptions:
+  TooGenericExceptionCaught:
+    active: false

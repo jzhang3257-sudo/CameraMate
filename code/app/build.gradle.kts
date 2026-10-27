@@ -1,54 +1,73 @@
+import java.util.Properties
+
 plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.compose)
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jlleitschuh.gradle.ktlint")
+    id("io.gitlab.arturbosch.detekt")
 }
-
 android {
-    namespace = "com.cs407.cameramate"
-    compileSdk {
-        version = release(37)
-    }
-
+    namespace = "edu.wisc.cameramate"
+    compileSdk = 36
     defaultConfig {
-        applicationId = "com.cs407.cameramate"
+        applicationId = "edu.wisc.cameramate"
         minSdk = 29
-        targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
-
+        targetSdk = 36
+        versionCode = 4
+        versionName = "0.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { buildConfig = true }
     buildTypes {
-        release {
-            optimization {
-                enable = false
+        debug {
+            val serviceUrl = providers.gradleProperty("cameraMateDebugServiceUrl").orElse("https://openrouter.ai/api/v1/").get()
+            require(serviceUrl.matches(Regex("https?://[A-Za-z0-9./:_-]+/"))) { "Invalid debug service URL" }
+            buildConfigField("String", "SERVICE_URL", "\"$serviceUrl\"")
+            val secrets = Properties().apply {
+                val file = rootProject.file("backend/.env")
+                if (file.exists()) file.inputStream().use { load(it) }
             }
+            val demoKey = providers.environmentVariable("OPENROUTER_API_KEY").orNull
+                ?: secrets.getProperty("OPENROUTER_API_KEY", "").trim().trim('\"', '\'')
+            require(demoKey.isEmpty() || demoKey.matches(Regex("[A-Za-z0-9_-]+"))) { "Invalid demo credential format" }
+            buildConfigField("String", "DEMO_API_KEY", "\"$demoKey\"")
+        }
+        release {
+            buildConfigField("String", "DEMO_API_KEY", "\"\"")
+            val serviceUrl = providers.gradleProperty("cameraMateServiceUrl").orElse("").get()
+            require(serviceUrl.isEmpty() || serviceUrl.matches(Regex("https://[A-Za-z0-9./:_-]+/"))) {
+                "cameraMateServiceUrl must be an HTTPS base URL ending in /"
+            }
+            buildConfigField("String", "SERVICE_URL", "\"$serviceUrl\"")
         }
     }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-    buildFeatures {
-        compose = true
-    }
+    lint { abortOnError = true }
 }
-
 dependencies {
-    implementation(platform(libs.androidx.compose.bom))
-    implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.core.ktx)
-    implementation(libs.androidx.lifecycle.runtime.ktx)
-    testImplementation(libs.junit)
-    androidTestImplementation(platform(libs.androidx.compose.bom))
-    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.junit)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
-    debugImplementation(libs.androidx.compose.ui.tooling)
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.1")
+    implementation("androidx.camera:camera-camera2:1.5.3")
+    implementation("androidx.camera:camera-lifecycle:1.5.3")
+    implementation("androidx.camera:camera-view:1.5.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.code.gson:gson:2.11.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}
+detekt {
+    buildUponDefaultConfig = true
+    config.setFrom(files("$rootDir/config/detekt.yml"))
 }

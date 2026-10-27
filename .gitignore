@@ -1,2 +1,19 @@
+**/.gradle/
+**/.idea/
+**/.kotlin/
+**/build/
+**/local.properties
+**/.env
+**/.env.*
+!**/.env.example
+**/__pycache__/
+*.pyc
+*.apk
+*.jks
+*.keystore
+review-drafts/
+*.[zZ][hH]-[cC][nN].md
+*.[cC][nN].md
+
 # Local copy of the submitted wireframes; keep the source PDF out of commits.
 /docs/wireframes/CameraMate_Wireframes_Milestones_Submission.pdf

@@ -19,16 +19,21 @@
 
 ## Active Tasks
 
-Keep this list short. Each team member should have no more than [one or two] active tasks.
+Keep this list short. Each team member should have no more than one or two active tasks.
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
 | T-04 | Document the current UI, state, camera, scoring, image-handling, and technology design from the approved specification and wireframes; keep the source PDF local and ignored | `design.md` | Junkai Zhang | `docs/T-04-design-documentation` |
+| T-05 | Import camera prototype and document integration gaps | Partial AC-02, AC-03, AC-07, AC-09, AC-10 | Jingqi Xu | [#1](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/1) / `feature/T-05-import-camera-prototype` |
+
+T-05 uses OpenAI Codex assistance for prototype development, migration and documentation. It remains active pending teammate review and merge. No fresh migration build or device test has been performed.
 
 ## Next
 
 | ID | Task | Implements | Owner |
 |----|------|------------|-------|
+
+Scoring development is deferred and remains unimplemented; follow-up ownership and scheduling are not yet confirmed.
 
 ## Blocked
 
@@ -54,6 +59,6 @@ Move tasks here when they are merged. Record AI assistance for each task as requ
 
 | ID | Task | Completed | Merge Request | AI Assistance    |
 |----|------|-----------|---------------|------------------|
-| T-01 | Create initial Android app project | 2026-10-26 | !2 | No AI Assistance | 
+| T-01 | Create initial Android app project | 2026-10-26 | !2 | No AI Assistance |
 | T-02 | Complete README, specification, milestone roles, and team conventions | 2026-10-26 | !3 | No AI Assistance |
 | T-03 | Add CameraMate app logo | 2026-10-26 | !4 | No AI Assistance |

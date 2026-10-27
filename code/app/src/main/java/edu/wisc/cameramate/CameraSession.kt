@@ -1,0 +1,394 @@
+package edu.wisc.cameramate
+
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.view.Surface
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import java.io.File
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+
+private const val FOCUS_TIMEOUT_MILLIS = 5000L
+private const val FOCUS_AUTO_CANCEL_SECONDS = 15L
+private const val FOCUS_RELEASE_TIMEOUT_MILLIS = 1500L
+
+/**
+ * CameraX controls use a logical camera selected by lens facing and runtime capability discovery.
+ *
+ * Focus metering (normalized point mapping through `PreviewView.meteringPointFactory`, AF/AE flags,
+ * capability check, awaited result, cancellation) follows Google Jetpack Camera App's
+ * `core/camera/src/main/java/com/google/jetpackcamera/core/camera/FocusMetering.kt`
+ * (Apache-2.0, Copyright (C) 2025 The Android Open Source Project); see THIRD_PARTY_NOTICES.md.
+ * CameraMate modifications: normalized [FocusPoint] input, bounded timeout, string status result,
+ * and composition plans applied without clearing an active focus lock.
+ */
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+class CameraSession(private val context: Context) {
+    private var provider: ProcessCameraProvider? = null
+    private var camera: Camera? = null
+    private var capture: ImageCapture? = null
+    private var previewUseCase: Preview? = null
+
+    /** Bumped on every successful [bind] and every [close]; lets the host drop stale results. */
+    var generation: Int = 0
+        private set
+
+    var lensFacing: Int = CameraSelector.LENS_FACING_BACK
+        private set
+
+    /** Flash mode actually accepted by the bound [ImageCapture] use case. */
+    var flashMode: Int = ImageCapture.FLASH_MODE_OFF
+        private set
+
+    var effective = CameraAdjustments(1.0, 0.0, null)
+        private set
+
+    suspend fun bind(
+        owner: LifecycleOwner,
+        view: PreviewView,
+        lensFacing: Int = CameraSelector.LENS_FACING_BACK,
+        flashMode: Int = ImageCapture.FLASH_MODE_OFF
+    ) {
+        val cameraProvider = ProcessCameraProvider.getInstance(context).await()
+        provider = cameraProvider
+        this.lensFacing = lensFacing
+        val preview = Preview.Builder().setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0)
+            .build().also { it.surfaceProvider = view.surfaceProvider }
+        val imageCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0).build()
+        cameraProvider.unbindAll()
+        camera = cameraProvider.bindToLifecycle(owner, selectorFor(lensFacing), preview, imageCapture)
+        capture = imageCapture
+        previewUseCase = preview
+        effective = CameraAdjustments(1.0, 0.0, null)
+        setFlash(flashMode)
+        generation++
+    }
+
+    fun close() {
+        provider?.unbindAll()
+        camera = null
+        capture = null
+        previewUseCase = null
+        generation++
+    }
+
+    fun hasFlash(): Boolean = camera?.cameraInfo?.hasFlashUnit() == true
+
+    /** True when the provider reports a camera for [lensFacing], without binding it. */
+    fun hasCamera(lensFacing: Int): Boolean {
+        val cameraProvider = provider ?: return false
+        return runCatching {
+            cameraProvider.hasCamera(CameraSelector.Builder().requireLensFacing(lensFacing).build())
+        }.getOrDefault(false)
+    }
+
+    /** Falls back to flash off if the mode or hardware is unsupported. */
+    fun setFlash(mode: Int): Int {
+        val actual = if (mode in SUPPORTED_FLASH_MODES && hasFlash()) mode else ImageCapture.FLASH_MODE_OFF
+        capture?.flashMode = actual
+        flashMode = actual
+        return actual
+    }
+
+    fun capabilities(): JSONObject {
+        val active = checkNotNull(camera) { "Camera is not ready." }
+        val info = active.cameraInfo
+        val zoom = info.zoomState.value
+        val exposure = info.exposureState
+        val focus = manualFocusLimit(active)
+        return JSONObject().put("zoomMin", zoom?.minZoomRatio ?: 1f)
+            .put("zoomMax", zoom?.maxZoomRatio ?: 1f)
+            .put("zoomCurrent", zoom?.zoomRatio ?: 1f)
+            .put("exposureSupported", exposure.isExposureCompensationSupported)
+            .put("exposureMinEv", exposure.exposureCompensationRange.lower * exposure.exposureCompensationStep.toDouble())
+            .put("exposureMaxEv", exposure.exposureCompensationRange.upper * exposure.exposureCompensationStep.toDouble())
+            .put("exposureCurrentEv", exposure.exposureCompensationIndex * exposure.exposureCompensationStep.toDouble())
+            .put("exposureStepEv", exposure.exposureCompensationStep.toDouble())
+            .put("manualFocusSupported", focus != null)
+            .put("focusMaxDiopters", focus ?: JSONObject.NULL)
+            .put("hasFlash", hasFlash())
+            .put("flashMode", flashMode)
+            .put("lensFacing", lensFacing)
+            .put(
+                "focalLengthsMm",
+                JSONArray(
+                    Camera2CameraInfo.from(info)
+                        .getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.map { it.toDouble() }.orEmpty()
+                )
+            )
+    }
+
+    suspend fun takePhoto(file: File, rotation: Int) {
+        val useCase = checkNotNull(capture) { "Camera is not ready." }
+        useCase.targetRotation = rotation
+        suspendCancellableCoroutine { continuation ->
+            useCase.takePicture(
+                ImageCapture.OutputFileOptions.Builder(file).build(),
+                ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                        if (continuation.isActive) continuation.resume(Unit)
+                    }
+                    override fun onError(exception: ImageCaptureException) {
+                        if (continuation.isActive) continuation.resumeWithException(exception)
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Focuses at normalized view coordinates. Letterbox points return `unsupported`;
+     * an unavailable preview or timeout returns `unconfirmed`. Metering expires after 15 seconds.
+     */
+    suspend fun focus(view: PreviewView, point: FocusPoint): String {
+        val active = camera ?: return "unconfirmed"
+        if (!listOf(point.x, point.y).all { it.isFinite() && it in 0.0..1.0 }) return "unsupported"
+        if (!canMeter(view)) return "unconfirmed"
+        val width = view.width
+        val height = view.height
+        // The captured bitmap and the preview share the same view coordinates, so the point is
+        // mapped once. PreviewView already mirrors the front preview; no extra mirroring here.
+        val meteringPoint = view.meteringPointFactory
+            .createPoint((point.x * width).toFloat(), (point.y * height).toFloat())
+        if (!insidePreview(view, point)) return "unsupported"
+        val action = FocusMeteringAction.Builder(
+            meteringPoint,
+            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+        ).setAutoCancelDuration(FOCUS_AUTO_CANCEL_SECONDS, TimeUnit.SECONDS).build()
+        if (!active.cameraInfo.isFocusMeteringSupported(action)) return "unsupported"
+        return try {
+            val outcome = withTimeout(FOCUS_TIMEOUT_MILLIS) {
+                active.cameraControl.startFocusAndMetering(action).await()
+            }
+            if (outcome.isFocusSuccessful) "focused" else "not_focused"
+        } catch (_: TimeoutCancellationException) {
+            // Drop the still-running request so a late result cannot lock focus unexpectedly.
+            releaseMetering(active)
+            "unconfirmed"
+        } catch (e: CancellationException) {
+            // Release the focus lock before propagating, otherwise the next capture inherits it.
+            releaseMetering(active)
+            throw e
+        } catch (_: Exception) {
+            "not_focused"
+        }
+    }
+
+    /** Releases AF/AE metering with a timeout. */
+    suspend fun cancelFocus() {
+        val active = camera ?: return
+        releaseMetering(active)
+    }
+
+    private suspend fun releaseMetering(active: Camera) = withContext(NonCancellable) {
+        try {
+            withTimeout(FOCUS_RELEASE_TIMEOUT_MILLIS) { active.cameraControl.cancelFocusAndMetering().await() }
+        } catch (_: Exception) {
+            // The session may already be closed. Never block cancellation indefinitely.
+        }
+    }
+
+    private fun canMeter(view: PreviewView): Boolean = view.previewStreamState.value == PreviewView.StreamState.STREAMING && view.width > 0 && view.height > 0
+
+    private fun insidePreview(view: PreviewView, point: FocusPoint): Boolean {
+        val info = previewUseCase?.resolutionInfo ?: return false
+        val swapped = info.rotationDegrees % 180 != 0
+        val width = if (swapped) info.cropRect.height() else info.cropRect.width()
+        val height = if (swapped) info.cropRect.width() else info.cropRect.height()
+        return CompositionGeometry.insideFitCenter(point, width, height, view.width, view.height)
+    }
+
+    /**
+     * Changes zoom, maps the chosen subject around the centered viewport, then focuses and applies EV.
+     * The current PreviewView must retain the submitted frame geometry. The focus entry uses control `focusPoint`.
+     */
+    suspend fun applyComposition(plan: ComposePlan, view: PreviewView): JSONArray {
+        /* Generated with the assistance of OpenAI Codex */
+        val beforeZoom = effective.zoomRatio
+        cancelFocus()
+        val zoomResults = setZoom(plan.zoomRatio)
+        val mapped = CompositionGeometry.remap(plan.focusPoint, beforeZoom, effective.zoomRatio)
+        val status = if (mapped == null) "outside_frame" else focus(view, mapped)
+        val results = JSONArray().put(focusResult(mapped ?: plan.focusPoint, status, "Focus evaluated after framing changed."))
+        for (index in 0 until zoomResults.length()) results.put(zoomResults.get(index))
+        val exposureResults = setExposure(plan.exposureEv)
+        for (index in 0 until exposureResults.length()) results.put(exposureResults.get(index))
+        return results
+    }
+
+    /** Applies one zoom ratio, leaving an active focus/metering request untouched. */
+    suspend fun setZoom(value: Double): JSONArray = only("zoomRatio", apply(effective.copy(zoomRatio = value), resetFocus = false))
+
+    /** Applies one exposure value, leaving an active focus/metering request untouched. */
+    suspend fun setExposure(value: Double): JSONArray = only("exposureEv", apply(effective.copy(exposureEv = value), resetFocus = false))
+
+    /**
+     * Each result distinguishes requested, device-limited, and device-confirmed values.
+     *
+     * @param resetFocus when false, a null [CameraAdjustments.focusDistanceDiopters] leaves the
+     * running focus/metering request alone instead of clearing capture request options.
+     */
+    suspend fun apply(values: CameraAdjustments, resetFocus: Boolean = true): JSONArray {
+        val active = checkNotNull(camera) { "Camera is not ready." }
+        val results = JSONArray()
+        val zoom = active.cameraInfo.zoomState.value
+        if (zoom == null || zoom.minZoomRatio == zoom.maxZoomRatio) {
+            results.put(result("zoomRatio", values.zoomRatio, null, "unsupported"))
+        } else {
+            val target = values.zoomRatio.toFloat().coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
+            results.put(
+                attempt("zoomRatio", values.zoomRatio, target.toDouble()) {
+                    active.cameraControl.setZoomRatio(target).await()
+                    // The future completes only when the repeating capture result contains this ratio.
+                    val actual = target.toDouble()
+                    effective = effective.copy(zoomRatio = actual)
+                    actual
+                }
+            )
+        }
+        val exposure = active.cameraInfo.exposureState
+        val step = exposure.exposureCompensationStep.toDouble()
+        if (!exposure.isExposureCompensationSupported || step <= 0) {
+            results.put(result("exposureEv", values.exposureEv, null, "unsupported"))
+        } else {
+            val index = (values.exposureEv / step).roundToInt().coerceIn(
+                exposure.exposureCompensationRange.lower,
+                exposure.exposureCompensationRange.upper
+            )
+            results.put(
+                attempt("exposureEv", values.exposureEv, index * step) {
+                    val actualIndex = active.cameraControl.setExposureCompensationIndex(index).await()
+                    effective = effective.copy(exposureEv = actualIndex * step)
+                    actualIndex * step
+                }
+            )
+        }
+        val focus = values.focusDistanceDiopters
+        val maxFocus = manualFocusLimit(active)
+        if (focus == null && !resetFocus) {
+            // Composition path: keep the AF/AE lock established by focus().
+            return results
+        }
+        if (focus == null) {
+            results.put(
+                attempt("focusDistanceDiopters", null, null) {
+                    active.cameraControl.cancelFocusAndMetering().await()
+                    Camera2CameraControl.from(active.cameraControl).clearCaptureRequestOptions().await()
+                    effective = effective.copy(focusDistanceDiopters = null)
+                    null
+                }
+            )
+        } else if (maxFocus == null) {
+            results.put(result("focusDistanceDiopters", focus, null, "unsupported"))
+        } else {
+            val target = focus.coerceIn(0.0, maxFocus.toDouble())
+            val focusResult = attempt("focusDistanceDiopters", focus, target) {
+                Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(
+                    CaptureRequestOptions.Builder().setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                        .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, target.toFloat()).build()
+                ).await()
+                effective = effective.copy(focusDistanceDiopters = target)
+                target
+            }
+            if (focusResult.getString("status") in listOf("applied", "clamped_or_quantized")) {
+                focusResult.put("status", "submitted").put("submitted", target).put("actual", JSONObject.NULL)
+                    .put("detail", "Request acknowledged; physical lens distance is not measured by this app.")
+            }
+            results.put(focusResult)
+        }
+        return results
+    }
+
+    @Suppress("SwallowedException")
+    private suspend fun attempt(name: String, requested: Double?, target: Double?, apply: suspend () -> Double?): JSONObject = try {
+        val actual = withTimeout(7000) { apply() }
+        val adjusted = requested != null && target != null && kotlin.math.abs(requested - target) > 0.0001
+        result(name, requested, actual, if (adjusted) "clamped_or_quantized" else "applied")
+    } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+        result(name, requested, null, "unconfirmed", "Device did not confirm within 7 seconds.")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        result(name, requested, null, "failed", "Device rejected this control; image adjustments remain available.")
+    }
+
+    private fun result(name: String, requested: Double?, actual: Double?, status: String, detail: String = ""): JSONObject =
+        JSONObject().put("control", name).put("requested", requested ?: JSONObject.NULL)
+            .put("actual", actual ?: JSONObject.NULL).put("status", status).put("detail", detail)
+
+    private fun focusResult(point: FocusPoint, status: String, detail: String): JSONObject {
+        val coordinates = JSONObject().put("x", point.x).put("y", point.y)
+        return JSONObject().put("control", "focusPoint")
+            .put("requested", coordinates)
+            .put("actual", if (status == "focused") coordinates else JSONObject.NULL)
+            .put("status", if (status == "focused") "focused" else "failed")
+            .put("focusStatus", status)
+            .put("detail", detail)
+    }
+
+    private fun only(name: String, results: JSONArray): JSONArray {
+        val filtered = JSONArray()
+        for (index in 0 until results.length()) {
+            val entry = results.optJSONObject(index) ?: continue
+            if (entry.optString("control") == name) filtered.put(entry)
+        }
+        return filtered
+    }
+
+    private fun selectorFor(lensFacing: Int): CameraSelector {
+        val facing = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
+            CameraSelector.LENS_FACING_FRONT
+        } else {
+            CameraSelector.LENS_FACING_BACK
+        }
+        return CameraSelector.Builder().requireLensFacing(facing).build()
+    }
+
+    private fun manualFocusLimit(active: Camera): Float? {
+        val info = Camera2CameraInfo.from(active.cameraInfo)
+        val modes = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: intArrayOf()
+        val capabilities = info.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: intArrayOf()
+        val minimum = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: return null
+        val calibration = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION)
+        return minimum.takeIf {
+            it > 0 && CaptureRequest.CONTROL_AF_MODE_OFF in modes &&
+                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in capabilities &&
+                calibration != null && calibration != CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED
+        }
+    }
+
+    private companion object {
+        val SUPPORTED_FLASH_MODES = setOf(
+            ImageCapture.FLASH_MODE_OFF,
+            ImageCapture.FLASH_MODE_ON,
+            ImageCapture.FLASH_MODE_AUTO
+        )
+    }
+}
