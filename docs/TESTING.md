@@ -4,6 +4,16 @@
 
 No fresh build, automated tests or device checks were performed for this migration. Historical prototype verification is recorded in [code/README.md](../code/README.md#validation-and-limits); it does not establish that the migrated branch passes. The template examples below are not actual test results.
 
+## T-06 UI checks — 2026-10-27
+
+Checked on the Medium Phone API 36 emulator with JDK 21. The debug build and installation succeeded in Android Studio.
+
+- Mock AC-05 presentation: randomized scores render in the translucent card; Details expands and collapses. No real analysis was verified.
+- AC-03 presentation subset: only one live-camera action button is visible per page; left/right swipes work and generating a score preserves its action page. The filled preview has no letterbox bars, camera controls use a translucent gradient, and status fits on one line with full details available by tapping it. Near-top tap focus reported `focused`.
+- AC-09 regression subset: capture saved an image using the viewfinder aspect ratio, and Take another returned to the live preview. This does not verify the complete AC-09 save/retake specification.
+- Camera-mode demonstration: Manual/Live controls appear before capture. Manual generates one sample score when requested. Live updates randomized sample scores about every three seconds; Pause retained all four displayed values across a wait longer than two update intervals, and Resume generated a fresh result. These are UI demonstrations, not real inference or completed AC-08 coverage.
+- Source navigation: capturing from Live opens Original with Live camera available separately from the guidance modes. A requested photo score stayed unchanged across a Live update interval. Returning through Live camera restored the selected Live mode; switching to Manual cleared the camera score and enabled Score this view. Photo operations remain separate swipe pages, and the enhancement page displays its AI upload notice. Enhanced-image comparison was not exercised.
+
 **Owns:** how each acceptance criterion is verified, and the latest results.
 **Does not own:** the criteria themselves (see [spec.md](../spec.md)) or test commands (see [README](../README.md#checks)).
 

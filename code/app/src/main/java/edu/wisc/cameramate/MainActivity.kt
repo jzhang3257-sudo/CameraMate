@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
-import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,9 +22,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToInt
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -73,6 +75,20 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { session.savingState.collect { render() } }
         }
+        /* Generated with the assistance of OpenAI Codex */
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(3000)
+                    if (session.liveGuidance && !session.liveGuidancePaused && ready && !busy &&
+                        !session.saving && (session.original == null || session.liveResult) &&
+                        screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING
+                    ) {
+                        previewSampleScore()
+                    }
+                }
+            }
+        }
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -91,7 +107,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (!session.imported && hasPermission()) startCamera() else render()
+        if ((!session.imported || session.liveResult) && hasPermission()) startCamera() else render()
     }
 
     override fun onStop() {
@@ -101,7 +117,7 @@ class MainActivity : ComponentActivity() {
         work?.cancel()
         binding?.cancel()
         photoPreview.clear()
-        if (cameraWasReady && !session.imported) session.desiredCamera = camera.effective
+        if (cameraWasReady) session.desiredCamera = camera.effective
         camera.close()
         super.onStop()
     }
@@ -109,7 +125,7 @@ class MainActivity : ComponentActivity() {
     private fun hasPermission() = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     private fun startCamera() {
-        if (session.imported || binding?.isActive == true) return
+        if ((session.imported && !session.liveResult) || binding?.isActive == true) return
         session.message = "Starting camera..."
         render()
         binding = lifecycleScope.launch {
@@ -144,7 +160,9 @@ class MainActivity : ComponentActivity() {
             busy || session.saving,
             ready,
             CameraScreen.Events(
-                capture = ::requestCapture, compose = ::compose,
+                capture = ::requestCapture, compose = ::compose, score = ::previewSampleScore,
+                mode = ::selectGuidanceMode,
+                pauseGuidance = ::toggleLiveGuidance,
                 zoom = { value ->
                     cameraAction("Changing framing...") {
                         camera.cancelFocus()
@@ -173,15 +191,12 @@ class MainActivity : ComponentActivity() {
                 },
                 choose = { pickPhoto.launch("image/*") }, enhance = ::enhance,
                 compare = { adjusted ->
+                    if (session.liveResult || session.showAdjusted != adjusted) session.sampleScore = null
                     session.showAdjusted = adjusted
                     session.liveResult = false
                     render()
                 },
-                live = {
-                    session.liveResult = true
-                    if (!ready) startCamera()
-                    render()
-                }, save = ::savePhoto,
+                live = ::returnToCamera, save = ::savePhoto,
                 next = { nextPhoto(session.imported) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera
             )
         )
@@ -202,9 +217,63 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /* Generated with the assistance of OpenAI Codex */
+    private fun selectGuidanceMode(live: Boolean) {
+        if (busy || session.saving || session.liveGuidance == live) return
+        session.liveGuidance = live
+        session.liveGuidancePaused = false
+        session.sampleScore = null
+        session.message = getString(if (live) R.string.guidance_live_demo_status else R.string.guidance_manual_demo_status)
+        if (live && ready) previewSampleScore() else render()
+    }
+
+    private fun toggleLiveGuidance() {
+        if (busy || session.saving || !session.liveGuidance) return
+        session.liveGuidancePaused = !session.liveGuidancePaused
+        session.message = getString(
+            if (session.liveGuidancePaused) R.string.guidance_paused_status else R.string.guidance_live_demo_status
+        )
+        if (!session.liveGuidancePaused && ready) previewSampleScore() else render()
+    }
+
+    private fun returnToCamera() {
+        if (busy || session.saving) return
+        session.liveResult = true
+        session.sampleScore = null
+        session.message = getString(if (session.liveGuidance) R.string.guidance_live_demo_status else R.string.guidance_manual_demo_status)
+        if (!ready && hasPermission()) startCamera() else render()
+    }
+
+    /* Generated with the assistance of OpenAI Codex */
+    private fun previewSampleScore() {
+        if (busy || session.saving) return
+        val forPhoto = session.original != null && !session.liveResult
+        if (!forPhoto && !ready) return
+
+        val lighting = sampleDimensionScore()
+        val composition = sampleDimensionScore()
+        val framing = sampleDimensionScore()
+        val priority = listOf(
+            getString(R.string.sample_score_lighting) to lighting,
+            getString(R.string.sample_score_composition) to composition,
+            getString(R.string.sample_score_framing) to framing
+        ).minBy { it.second }.first
+        val advice = when (priority) {
+            getString(R.string.sample_score_lighting) -> getString(R.string.sample_advice_lighting)
+            getString(R.string.sample_score_composition) -> getString(R.string.sample_advice_composition)
+            else -> getString(R.string.sample_advice_framing)
+        }
+        val overall = ((lighting + composition + framing) / 3.0 * 10.0).roundToInt() / 10.0
+        session.sampleScore = SampleScore(overall, lighting, composition, framing, priority, advice, forPhoto)
+        session.message = getString(R.string.sample_score_generated_message)
+        render()
+    }
+
+    private fun sampleDimensionScore(): Double = (Random.nextDouble(6.0, 10.01) * 10.0).roundToInt() / 10.0
+
     private fun capture() = runWork("Taking your photo...") {
         val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
-        camera.takePhoto(directory.resolve("original.jpg"), screen.preview.display?.rotation ?: Surface.ROTATION_0)
+        camera.takePhoto(directory.resolve("original.jpg"), screen.preview)
         selectPhoto(directory, false)
         publishPhoto(checkNotNull(session.original), false)
         session.message = "Original saved to Photos. Enhance it with one tap."
@@ -223,6 +292,7 @@ class MainActivity : ComponentActivity() {
         session.rememberPhoto()
         session.shotPath = directory.absolutePath
         session.resultPath = null
+        session.sampleScore = null
         session.imported = imported
         session.showAdjusted = false
         session.liveResult = false
@@ -300,6 +370,7 @@ class MainActivity : ComponentActivity() {
 
     private fun compose() = runWork("Hold your frame steady. AI is choosing focus, framing and exposure...") {
         /* Generated with the assistance of OpenAI Codex */
+        session.sampleScore = null
         check(ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING)
         val snapshot = checkNotNull(screen.preview.bitmap)
         val width = screen.preview.width
@@ -419,6 +490,7 @@ class MainActivity : ComponentActivity() {
         }
         session.rememberPhoto()
         photoPreview.clear()
+        session.sampleScore = null
         session.imported = false
         session.shotPath = null
         session.resultPath = null

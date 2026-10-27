@@ -1,7 +1,7 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate
 
-/** Remaps a subject through a centered zoom on a stable FIT_CENTER view, including its bars. */
+/** Remaps a subject through a centered zoom on a stable, centered preview. */
 object CompositionGeometry {
     fun insideFitCenter(point: FocusPoint, imageWidth: Int, imageHeight: Int, viewWidth: Int, viewHeight: Int): Boolean {
         if (listOf(imageWidth, imageHeight, viewWidth, viewHeight).any { it <= 0 }) return false

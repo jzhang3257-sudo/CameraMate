@@ -23,17 +23,19 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-04 | Document the current UI, state, camera, scoring, image-handling, and technology design from the approved specification and wireframes; keep the source PDF local and ignored | `design.md` | Junkai Zhang | `docs/T-04-design-documentation` |
 | T-05 | Import camera prototype and document integration gaps | Partial AC-02, AC-03, AC-07, AC-09, AC-10 | Jingqi Xu | [#1](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/1) / `feature/T-05-import-camera-prototype` |
+| T-06 | Add Manual/Live sample-scoring modes with pause/resume, compact translucent randomized 6.0-10.0 scores, single-button swipe actions, and a filled viewfinder; preserve Original/Enhanced/Live camera source navigation; do not call a model for scoring | Mock AC-03, AC-05, AC-08 and AC-13 UI; camera and photo presentation | Junkai Zhang | `feature/T-06-scoring-ui` |
 
-T-05 uses OpenAI Codex assistance for prototype development, migration and documentation. It remains active pending teammate review and merge. No fresh migration build or device test has been performed.
+T-05 was merged as MR !6 on 2026-10-27. Prototype verification and acceptance-criteria coverage remain incomplete. T-06 uses OpenAI Codex assistance; generated code includes the required inline attribution.
+
+T-06 also updates README, plan, and design to match the current code. README retains the team's layout from `3ffc5ee5c37f23ea565a7dbb3bbf29a49f766eec`, with setup and version details corrected. The debug build and selected API 36 emulator checks passed; see [docs/TESTING.md](./docs/TESTING.md). T-06 remains active until teammate review and merge.
 
 ## Next
 
 | ID | Task | Implements | Owner |
 |----|------|------------|-------|
 
-Scoring development is deferred and remains unimplemented; follow-up ownership and scheduling are not yet confirmed.
+Real image scoring, the shared analysis adapters, and score calibration remain pending. T-06 provides randomized score presentation and Manual/Live demonstration controls only; follow-up ownership is not yet confirmed. The existing M2/M3 milestone targets below remain the plan for real scoring and guidance.
 
 ## Blocked
 
@@ -62,3 +64,4 @@ Move tasks here when they are merged. Record AI assistance for each task as requ
 | T-01 | Create initial Android app project | 2026-10-26 | !2 | No AI Assistance |
 | T-02 | Complete README, specification, milestone roles, and team conventions | 2026-10-26 | !3 | No AI Assistance |
 | T-03 | Add CameraMate app logo | 2026-10-26 | !4 | No AI Assistance |
+| T-04 | Complete design documentation from the approved specification and wireframes | 2026-10-27 | !7 | OpenAI Codex |

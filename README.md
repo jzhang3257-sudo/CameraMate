@@ -1,46 +1,56 @@
+<img src="./docs/assets/icon/icon.png" alt="CameraMate icon" width="96">
+
 # CameraMate
 
-CameraMate is an Android photography assistant for beginner photographers. The course specification describes the planned scoring and guidance experience. The imported prototype provides camera controls, AI-assisted composition, and photo enhancement; scoring is not implemented yet.
+CameraMate is an Android photography assistant that helps beginners improve their photos with scores and practical guidance for lighting, composition, and framing.
+
+The current branch demonstrates Manual/Live scoring with local randomized sample values. Real image scoring is not connected yet; the existing AI Compose and photo-enhancement features use a separate external service.
+
+**Start here:** [INDEX](./INDEX.md)
 
 ## Team
 
 | Name | Wisc Email |
-|---|---|
+|------|------------|
 | Bowen Zheng | bzheng79@wisc.edu |
 | Chunyu Song | csong222@wisc.edu |
 | Jingqi Xu | jxu744@wisc.edu |
 | Junkai Zhang | jzhang3257@wisc.edu |
 
-See [INDEX](INDEX.md), [roles](docs/ROLES.md), [plan](plan.md), and [design](design.md).
+**Milestone roles:** [docs/ROLES.md](./docs/ROLES.md)
 
-## Current prototype
+## Repository Layout
 
-- Camera preview, front/rear switching, capture, flash, grid, tap focus, zoom and EV controls.
-- AI Compose analyzes a preview frame and automatically applies supported zoom, subject focus and exposure compensation.
-- Existing-photo import, brightness/saturation/contrast/warmth enhancement, comparison and export.
-- Scoring, the planned Manual/Live guidance modes and full course acceptance coverage remain unfinished.
+Project documents are at the root of this repository. All app source code is in the `code/` folder.
 
-See the design document for differences between the prototype and the final specification.
+```
+README.md, INDEX.md, spec.md, design.md, plan.md
+docs/     Supporting documents and assets
+code/     App source code
+```
 
 ## Setup
 
-Open `code/` in Android Studio. The imported project uses JDK 17, Android SDK 36 and its included Gradle wrapper. The minimum Android version is Android 10 (API 29).
+| Item | Detail |
+|------|--------|
+| Development tools | Android Studio and Gradle 8.13; Gradle JDK 21 verified locally; Java/Kotlin target 17 |
+| Language and SDK | Kotlin 2.2.21, native Android Views, CameraX, Android SDK 36 |
+| Target platform | Android 10 (API 29) or higher, emulator or physical device |
 
-For the standalone debug demo, provide `OPENROUTER_API_KEY` in the local environment or copy `code/backend/.env.example` to the ignored `code/backend/.env` and configure it locally. Do not commit credentials. AI requires internet access and valid provider credentials; camera-only use does not require an AI connection.
-
-Run the `app` debug configuration. The demo calls OpenRouter using Gemini 2.5 Flash directly from the phone; it does not require the computer to remain connected. Release builds omit the demo key and require an optional backend configuration. See [prototype setup](code/README.md) and [backend documentation](code/backend/README.md).
+1. Clone this repository, using the **Clone** button on its GitLab page to copy the URL: `git clone https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project.git`
+2. Open the `code/` folder (not the repository root) in Android Studio, configure the Android SDK, and select JDK 21 as the Gradle JDK before syncing.
+3. Camera controls and sample scoring work without an API key. For AI Compose or photo enhancement, set `OPENROUTER_API_KEY` locally or configure the ignored `code/backend/.env` using `code/backend/.env.example`. Never commit API keys. See [code/README.md](./code/README.md) for AI setup details.
+4. Select an emulator or connected Android device and click **Run** for the `app` configuration.
 
 ## Checks
 
-From `code/`, the imported project provides:
+Run these checks from the `code/` folder with a compatible Gradle JDK. This branch has passed the debug build and the emulator checks recorded in [docs/TESTING.md](./docs/TESTING.md); the automated test and lint commands below have not been rerun for T-06.
 
-```powershell
-./build.ps1 -JavaHome C:/path/to/jdk17 assembleDebug testDebugUnitTest lintDebug detekt ktlintCheck
-python -m unittest discover -s backend -v
-```
+| Check | Command |
+|-------|---------|
+| Build | `.\gradlew.bat assembleDebug` |
+| Unit tests | `.\gradlew.bat testDebugUnitTest` |
+| UI tests | `.\gradlew.bat connectedDebugAndroidTest` |
+| Lint | `.\gradlew.bat lintDebug` |
 
-These are verification commands, not a claim that the migration has passed them. No new migration build or device test has been performed. Historical prototype checks and limitations are documented in `code/README.md`; current course verification belongs in `docs/TESTING.md`.
-
-## Attribution
-
-The prototype was developed with AI assistance, including OpenAI Codex. Inline citations identify assisted code. Preserve the third-party notices and licenses under `code/`. This import is not a claim of independently authored, unassisted code.
+To confirm the app meets its requirements, check the acceptance criteria in [spec.md](./spec.md). Record results in [docs/TESTING.md](./docs/TESTING.md).

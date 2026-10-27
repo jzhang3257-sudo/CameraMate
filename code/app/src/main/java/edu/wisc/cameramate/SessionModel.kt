@@ -8,6 +8,16 @@ import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+data class SampleScore(
+    val overall: Double,
+    val lighting: Double,
+    val composition: Double,
+    val framing: Double,
+    val priority: String,
+    val advice: String,
+    val forPhoto: Boolean
+)
+
 /** Retains camera settings and photo selection across activity recreation. */
 class SessionModel(private val savedState: SavedStateHandle) : ViewModel() {
     var lensFacing: Int
@@ -29,6 +39,17 @@ class SessionModel(private val savedState: SavedStateHandle) : ViewModel() {
         get() = savedState["composeAdvice"] ?: ""
         set(value) {
             savedState["composeAdvice"] = value
+        }
+    var sampleScore: SampleScore? = null
+    var liveGuidance: Boolean
+        get() = savedState["liveGuidance"] ?: false
+        set(value) {
+            savedState["liveGuidance"] = value
+        }
+    var liveGuidancePaused: Boolean
+        get() = savedState["liveGuidancePaused"] ?: false
+        set(value) {
+            savedState["liveGuidancePaused"] = value
         }
     var focusStatus: String = "Continuous autofocus"
     var zoomMin: Double = 1.0
