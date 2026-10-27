@@ -3,7 +3,7 @@
 **Owns:** what the app should do and what counts as success.
 **Does not own:** technologies, storage, or class names (see [design.md](./design.md)); tasks and schedule (see [plan.md](./plan.md)).
 
-**Due:** M1 (initial draft of all sections) · M2 (complete) · Update whenever required behavior changes, *before* changing the code.
+**Due:** M1 (initial draft of all sections) - M2 (complete) - Update whenever required behavior changes, before changing the code.
 
 [Back to INDEX](./INDEX.md)
 
@@ -11,46 +11,66 @@
 
 ## 1. Project Idea
 
-**Problem:** [What problem does your app address, and who experiences it?]
+**Problem:** Beginner phone photographers often recognize that a photo looks weak but cannot identify whether lighting, composition, framing, camera angle, distance, or another factor is responsible. General tutorials are difficult to apply while the user is standing in front of a scene and preparing to take a photo.
 
-**Solution:** [What will the app do about it? Which mobile capabilities does it rely on, such as location, camera, notifications, or offline use?]
+**Solution:** CameraMate combines an Android camera interface with visual analysis. Before capture, it evaluates either one requested camera view in Manual mode or periodically sampled views in Live mode. It presents an overall 0-10 score, scores for lighting, composition, and framing, and one prioritized "Start here" action. Guidance distinguishes actions the user must perform, such as reframing or moving, from exposure or zoom changes the device can support. The app may apply only supported camera settings. As a secondary workflow, it can evaluate a captured or user-selected photo and explain how to improve a future shot.
 
-**In scope:** [What the app *will* do by the final milestone.]
+**In scope:** By the final milestone, CameraMate will provide camera permission handling, a live preview, Manual and Live guidance modes, bounded analysis and cancellation, 0-10 scoring, lighting/composition/framing details, practical pre-shot guidance, supported one-click exposure or zoom changes, capture/save/retake behavior, selection of one existing photo through the system picker, post-shot scoring for future improvement, settings/help, privacy disclosure before first analysis, and recovery from camera or analysis failures.
 
-**Out of scope:** [What the app will *not* do, even if it seems related.]
+**Out of scope:** CameraMate will not move or reframe the phone for the user, change unsupported device controls, guarantee a perfect photograph, provide a full photo editor or automatic retouching workflow, maintain a social network or cloud photo library, or target professional photography workflows. Post-shot analysis gives guidance for a future shot; it does not modify the selected image.
 
 ## 2. Users
 
-**Target users:** [Who will use the app, and in what context? Be specific; "everyone" is not a target audience.]
+**Target users:** People who regularly take photos with an Android phone but have limited formal photography training. Primary examples are students taking portraits and social photos and travelers taking scenery or landmark photos, including situations with limited battery or unreliable network access.
 
 | ID | User Story | Priority |
 |----|------------|----------|
-| US-01 | As a [user], I want to [action] so that [benefit]. | Must have |
-| US-02 | As a [user], I want to [action] so that [benefit]. | Should have |
-| US-03 | As a [user], I want to [action] so that [benefit]. | Nice to have |
+| US-01 | As a beginner photographer, I want to score the current camera view so that I know whether the shot is usable before I capture it. | Must have |
+| US-02 | As a beginner photographer, I want one prioritized, plain-language action so that I know what to improve first. | Must have |
+| US-03 | As a phone photographer, I want the app to separate physical movement from supported camera changes so that I understand what the app can and cannot adjust. | Must have |
+| US-04 | As a phone photographer, I want to apply supported exposure or zoom settings and reset them so that I can act on guidance quickly without losing control. | Must have |
+| US-05 | As a user composing a changing scene, I want optional Live guidance that I can pause or resume so that I can balance feedback with battery and data use. | Should have |
+| US-06 | As a user, I want to capture, save, or retake a photo from the guidance workflow so that I can complete the shot without leaving CameraMate. | Must have |
+| US-07 | As a user reviewing an existing photo, I want a score and future-shot guidance so that I can improve the next time I photograph a similar scene. | Should have |
+| US-08 | As a privacy-conscious user, I want to know whether images leave my device or are stored before analysis so that I can make an informed choice. | Must have |
+| US-09 | As a user with unavailable camera access or analysis, I want a clear recovery path so that I can continue taking or selecting photos without guidance. | Must have |
 
 ## 3. Acceptance Criteria
 
-Write success before code. Each criterion describes **observable behavior** that someone could check without reading the code. Avoid vague goals such as "make it work" or "should be fast."
+Each criterion describes behavior visible to a tester without reading the implementation.
 
 | ID | Behavior | Observable Result | User Story | Priority |
 |----|----------|-------------------|------------|----------|
-| *AC-01 (example)* | *Save a valid task offline* | *Entering "&nbsp;&nbsp;Read Chapter 2&nbsp;&nbsp;" saves exactly one task titled "Read Chapter 2."* | *US-01* | *Must have* |
-| *AC-02 (example)* | *Reject a blank title* | *An error is shown; no task is created and nothing is saved.* | *US-01* | *Must have* |
-| AC-03 | [behavior] | [what a tester sees or can check] | US-[xx] | [priority] |
-| AC-04 | [behavior] | [what a tester sees or can check] | US-[xx] | [priority] |
-
-*Delete the example rows and number your own criteria from AC-01.*
+| AC-01 | Explain guidance and image handling before first analysis | On first use, the app explains Manual and Live guidance and states whether sampled images leave the device and whether they are stored. The user can enable guidance or open the camera without guidance. | US-08 | Must have |
+| AC-02 | Recover from unavailable camera permission | If camera access is denied, the app explains the problem and offers device settings, the system photo picker, and a retry. The app does not show a broken preview. | US-09 | Must have |
+| AC-03 | Display the camera and mode controls | With permission granted, the camera screen displays an active preview, Manual and Live controls, capture, photo selection, settings, the current zoom, and either the latest score or an unscored state. | US-01, US-05, US-06 | Must have |
+| AC-04 | Score one requested camera view in Manual mode | Selecting **Score this view** analyzes one sampled frame while the preview remains available. The user can cancel or take a photo, and taking a photo cancels the pending score. | US-01 | Must have |
+| AC-05 | Present a clear structured result | A completed analysis shows an overall 0-10 score, a plain-language band, separate lighting/composition/framing scores, and the lowest dimension as the single **Start here** priority. Score bands are 0-3 major issue, 4-6 needs improvement, 7-8 good and usable, and 9-10 strong. | US-01, US-02 | Must have |
+| AC-06 | Separate physical and device-supported guidance | The result labels physical advice under **You move** and lists only supported exposure or zoom changes under **Camera can adjust**. Unsupported values are named instead of silently applied. | US-03 | Must have |
+| AC-07 | Apply and reset supported camera settings | Selecting the apply action changes only supported exposure or zoom values, shows the values that were applied, and preserves the camera preview. Reset restores the app-controlled camera values. | US-04 | Must have |
+| AC-08 | Provide controllable Live guidance | In Live mode, the app samples the active preview at a bounded interval of about three seconds, keeps only the latest relevant result, and lets the user pause and resume. Sampling stops when the user pauses or leaves the camera. | US-05 | Should have |
+| AC-09 | Capture, save, and retake | Capturing opens an unsaved preview. **Save photo** stores the original in the Android gallery. **Retake** discards only an unsaved capture; after saving, retake keeps the saved copy. | US-06 | Must have |
+| AC-10 | Evaluate one selected photo | The system photo picker exposes only the chosen image to CameraMate. The user can preview it, request a score, cancel back to the source image, or choose another photo. | US-07, US-08 | Should have |
+| AC-11 | Explain post-shot feedback without editing | A photo result shows the overall and dimension scores, reasons, and concrete guidance for a future shot. The app offers view photo, choose another, and retake with guidance, but does not modify the photo. | US-07 | Should have |
+| AC-12 | Recover from analysis failure | When analysis fails or returns an invalid result, the previous score is cleared, the original camera or image source remains available, and the user can retry, return, or continue without guidance. | US-09 | Must have |
+| AC-13 | Switch modes without losing the camera workflow | Manual and Live are states of the same camera interface. Switching modes does not create a second capture workflow, and returning from settings restores the prior camera mode and state. | US-01, US-05 | Should have |
 
 ## 4. Quality Requirements
 
-**Due: M2.** List two to four requirements that apply across features. Make them observable, like acceptance criteria.
-
 | ID | Requirement | How It Is Checked |
 |----|-------------|-------------------|
-| QR-01 | [e.g., All must-have features work with airplane mode on.] | [e.g., Repeat must-have AC checks offline.] |
-| QR-02 | [e.g., Every interactive element is announced by TalkBack.] | [e.g., Walk through each screen with TalkBack enabled.] |
+| QR-01 | Camera and recovery behavior works on the team's available Android phones, including an Android 12 device. | Repeat camera permission, preview, capture/save, and recovery checks on the iQOO Z1, OnePlus 13R, and Samsung S24 Ultra when available. |
+| QR-02 | Leaving or pausing Live mode stops new analysis work so the app does not continue consuming camera, battery, network, or model resources in the background. | Observe requests or inference events while pausing, navigating away, and returning; confirm no new samples are processed while inactive. |
+| QR-03 | Interactive controls have readable labels and expose useful accessibility descriptions. | Navigate each screen with TalkBack and verify that actions, score values, modes, and status messages are announced meaningfully. |
+| QR-04 | A camera or model failure never traps the user or destroys the source image. | Force permission denial, cancellation, invalid model output, and unavailable analysis; confirm the documented retry, return, picker, or camera-only actions remain available. |
 
 ## 5. Open Questions
 
-- [Unresolved questions about required behavior. Remove each one once it is answered and reflected above.]
+- Which analysis route will ship: an external visual AI API, the team's own model, or a runtime choice between both adapters?
+- For the selected route, do sampled images leave the phone, are they retained by any service, and what exact consent wording is required?
+- What authentication mechanism, endpoint, model, cost limit, and rate limit will the external adapter use?
+- Can the team's own model meet acceptable latency and quality on the available phones, or does it require remote deployment?
+- Which Android camera library and which exposure/zoom controls are supported consistently across the three available test phones?
+- What final weights combine lighting, composition, and framing into the overall score, and what calibration dataset or review process will determine them?
+- What measured latency, battery-use, and network-use thresholds will define acceptable Manual and Live performance?
+- Should guidance preferences persist across launches, and if so, which settings are stored locally?
