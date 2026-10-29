@@ -18,6 +18,7 @@ import android.widget.*
 import androidx.camera.view.PreviewView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import edu.wisc.cameramate.R
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.ui.viewmodel.SampleScore
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel

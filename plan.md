@@ -5,7 +5,7 @@
 
 **Only this file activates work.** A task may be started, by a teammate or an AI assistant, only when it appears under **Active Tasks**.
 
-**Due:** M1 · Update whenever a task starts, finishes, or is blocked.
+**Due:** M2 · Update whenever a task starts, finishes, or is blocked.
 
 [Back to INDEX](./INDEX.md)
 
@@ -13,9 +13,9 @@
 
 ## Current Milestone
 
-**M1**, due **2026-10-23** · Coordinator and Product Owner: see [docs/ROLES.md](./docs/ROLES.md)
+**M2**, due **2026-11-06** · Coordinator and Product Owner: see [docs/ROLES.md](./docs/ROLES.md)
 
-**Goal:** Implement the camera workflow and shared model interfaces, including permission handling, preview, capture/save, photo selection, Manual/Live mode selection, and a common structured scoring result.
+**Goal:** Deliver Manual scoring and supported one-click camera adjustment/reset (AC-04 to AC-07, AC-12), with the UI and implementation organized for continued M2 development.
 
 ## Active Tasks
 
@@ -23,19 +23,26 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-05 | Import camera prototype and document integration gaps | Partial AC-02, AC-03, AC-07, AC-09, AC-10 | Jingqi Xu | [#1](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/1) / `feature/T-05-import-camera-prototype` |
-| T-06 | Add Manual/Live sample-scoring modes with pause/resume, compact translucent randomized 6.0-10.0 scores, single-button swipe actions, and a filled viewfinder; preserve Original/Enhanced/Live camera source navigation; do not call a model for scoring | Mock AC-03, AC-05, AC-08 and AC-13 UI; camera and photo presentation | Junkai Zhang | `feature/T-06-scoring-ui` |
+| T-07 | Organize camera UI and supporting code into clear packages; document package ownership | Maintainability and discoverable package boundaries; no intended behavior change | Junkai Zhang / Bocheng Zou | [#10](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/10) / `feature/T-07-organize-camera-files` |
 
-T-05 was merged as MR !6 on 2026-10-27. Prototype verification and acceptance-criteria coverage remain incomplete. T-06 uses OpenAI Codex assistance; generated code includes the required inline attribution.
+T-05 was merged as MR !6 on 2026-10-27. Its import task is complete, while the prototype gaps it documented remain unresolved. T-06 was merged as MR !9 on 2026-10-27; it provides randomized sample-score presentation and Manual/Live UI only. Real photo scoring and calibration remain pending. Both tasks are listed under Done.
 
-T-06 also updates README, plan, and design to match the current code. README retains the team's layout from `3ffc5ee5c37f23ea565a7dbb3bbf29a49f766eec`, with setup and version details corrected. The debug build and selected API 36 emulator checks passed; see [docs/TESTING.md](./docs/TESTING.md). T-06 remains active until teammate review and merge.
+T-06 used OpenAI Codex assistance; generated code includes the required inline attribution. The debug build and selected API 36 emulator checks for T-06 are recorded in [docs/TESTING.md](./docs/TESTING.md).
 
 ## Next
 
-| ID | Task | Implements | Owner |
-|----|------|------------|-------|
+| ID | Task | Implements | Owner | Issue |
+|----|------|------------|-------|-------|
+| T-08 | Compare and prototype single-photo scoring options | Choose and document a feasible scoring route | Junkai Zhang | [#2](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/2) |
+| T-09 | Define the photo scoring result format | Shared analysis/UI result fields and example | Junkai Zhang | [#3](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/3) |
+| T-10 | Connect one photo to the selected scoring model | Single-photo request and result parsing | Junkai Zhang | [#4](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/4) |
+| T-11 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
+| T-12 | Route captured or selected photos to analysis | Preserve both photo entry paths and source files | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
+| T-13 | Add ViewModel state for photo scoring | Idle, loading, result, and recoverable error state | Bowen Zheng | [#7](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/7) |
+| T-14 | Display photo scores and shooting guidance | Render scores, priority advice, loading, and error states | Bowen Zheng | [#8](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/8) |
+| T-15 | Explain photo handling before first analysis | Route-specific privacy explanation and cancel choice | Chunyu Song | [#9](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/9) |
 
-Real image scoring, the shared analysis adapters, and score calibration remain pending. T-06 provides randomized score presentation and Manual/Live demonstration controls only; follow-up ownership is not yet confirmed. The existing M2/M3 milestone targets below remain the plan for real scoring and guidance.
+These M2 tasks are queued in GitLab and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.
 
 ## Blocked
 
@@ -65,3 +72,5 @@ Move tasks here when they are merged. Record AI assistance for each task as requ
 | T-02 | Complete README, specification, milestone roles, and team conventions | 2026-10-26 | !3 | No AI Assistance |
 | T-03 | Add CameraMate app logo | 2026-10-26 | !4 | No AI Assistance |
 | T-04 | Complete design documentation from the approved specification and wireframes | 2026-10-27 | !7 | OpenAI Codex |
+| T-05 | Import camera prototype and document integration gaps | 2026-10-27 | !6 | OpenAI Codex |
+| T-06 | Add Manual/Live sample-scoring modes and camera UI updates | 2026-10-27 | !9 | OpenAI Codex |

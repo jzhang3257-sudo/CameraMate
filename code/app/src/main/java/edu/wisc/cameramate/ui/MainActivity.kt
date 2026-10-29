@@ -19,6 +19,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import edu.wisc.cameramate.R
 import edu.wisc.cameramate.camera.CameraSession
 import edu.wisc.cameramate.data.local.PhotoImport
 import edu.wisc.cameramate.data.local.PhotoStorage
