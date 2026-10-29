@@ -1,5 +1,5 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.image
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -7,6 +7,7 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
 import android.graphics.Paint
+import edu.wisc.cameramate.domain.model.ImageAdjustments
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlin.math.max

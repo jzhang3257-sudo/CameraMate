@@ -1,4 +1,4 @@
-package edu.wisc.cameramate
+package edu.wisc.cameramate.ui
 
 import android.Manifest
 import android.content.Intent
@@ -19,6 +19,18 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import edu.wisc.cameramate.R
+import edu.wisc.cameramate.camera.CameraSession
+import edu.wisc.cameramate.data.local.PhotoImport
+import edu.wisc.cameramate.data.local.PhotoStorage
+import edu.wisc.cameramate.data.remote.EnhancementClient
+import edu.wisc.cameramate.domain.logic.CompositionGeometry
+import edu.wisc.cameramate.domain.model.CameraAdjustments
+import edu.wisc.cameramate.image.ImagePipeline
+import edu.wisc.cameramate.ui.camera.CameraScreen
+import edu.wisc.cameramate.ui.photo.PhotoPreview
+import edu.wisc.cameramate.ui.viewmodel.SampleScore
+import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
@@ -36,7 +48,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
-    private val session: SessionModel by viewModels()
+    private val session: SessionViewModel by viewModels()
     private lateinit var camera: CameraSession
     private lateinit var screen: CameraScreen
     private var ready = false

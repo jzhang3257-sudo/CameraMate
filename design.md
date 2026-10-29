@@ -168,13 +168,29 @@ These are planned course product decisions retained from T-04. Some differ from 
 
 ## Current architecture
 
-The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-aware coroutines. It does not use the course starter's Jetpack Compose UI.
+The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-aware coroutines. It does not use the course starter's Jetpack Compose UI. Source files are grouped under `edu.wisc.cameramate` by presentation, camera, data, domain, and shared media/JSON responsibilities:
 
-`MainActivity` coordinates user actions and the lifecycle-bound sample-score timer; `SessionModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. `CameraScreen`, `CameraControls` and `ViewfinderOverlay` render the filled preview, translucent scoring overlay, source/mode controls and swipe actions. Sample scoring is local and separate from the external AI workflows below.
+| Package | Responsibility | Main classes |
+|----------|----------------|--------------|
+| `ui` | Activity entry point and app-level UI coordination | `MainActivity` |
+| `ui.camera` | Camera screen, camera controls, and viewfinder overlay | `CameraScreen`, `CameraControls`, `ViewfinderOverlay` |
+| `ui.photo` | Photo preview presentation | `PhotoPreview` |
+| `ui.viewmodel` | Retained camera/session and sample-score state | `SessionViewModel`, `SampleScore` |
+| `camera` | CameraX binding, capture, focus, zoom, and exposure controls | `CameraSession` |
+| `data.local` | Photo import, local working files, and export | `PhotoImport`, `PhotoStorage` |
+| `data.remote` | AI service requests and HTTP client | `DirectAiRequest`, `EnhancementClient` |
+| `domain.model` | Composition and adjustment plan data/contracts | `ComposePlan`, `AdjustmentPlan` |
+| `domain.logic` | Camera feedback and composition geometry calculations | `CameraFeedback`, `CompositionGeometry` |
+| `image` | Bounded bitmap decoding and local image adjustments | `ImagePipeline` |
+| `core.json` | Strict JSON parsing shared by plan validation | `StrictJson` |
+
+This package move clarifies file ownership but does not yet make the layers independently replaceable: `MainActivity` still coordinates several UI, camera, photo, and AI flows. The plan and adjustment models currently include their JSON parsing/serialization contract, and camera feedback consumes camera-result JSON. Those are current implementation boundaries, not claims of a fully isolated domain layer.
+
+`MainActivity` coordinates user actions and the lifecycle-bound sample-score timer; `SessionViewModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. The camera UI classes render the filled preview, translucent scoring overlay, source/mode controls and swipe actions. Sample scoring is local and separate from the external AI workflows below.
 
 AI Compose samples the preview, sends a compressed image and device capabilities through `EnhancementClient`, validates a `ComposePlan`, and applies zoom, mapped subject focus and EV. Requests can be cancelled, and stale results are rejected. The app cannot physically move the phone or guarantee optical lens switching.
 
-Photo import and enhancement use `PhotoImport`, `ImagePipeline` and `PhotoStorage`. Originals are preserved; users can compare and export results. Working files remain in app-private storage; exported photos use Android media storage.
+Photo import and enhancement use `data.local.PhotoImport`, `image.ImagePipeline` and `data.local.PhotoStorage`. Originals are preserved; users can compare and export results. Working files remain in app-private storage; exported photos use Android media storage.
 
 ## Analysis service decision
 

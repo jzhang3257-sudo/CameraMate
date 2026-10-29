@@ -1,5 +1,7 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.domain.logic
+
+import edu.wisc.cameramate.domain.model.FocusPoint
 
 /** Remaps a subject through a centered zoom on a stable, centered preview. */
 object CompositionGeometry {

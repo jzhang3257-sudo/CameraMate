@@ -1,6 +1,8 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate
 
+import edu.wisc.cameramate.domain.logic.CameraFeedback
+import edu.wisc.cameramate.domain.model.CameraAdjustments
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*

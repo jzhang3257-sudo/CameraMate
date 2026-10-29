@@ -1,6 +1,9 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate
 
+import edu.wisc.cameramate.data.local.PhotoStorage
+import edu.wisc.cameramate.domain.model.CameraAdjustments
+import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.lifecycle.SavedStateHandle
@@ -41,7 +44,7 @@ class PhotoStorageTest {
         val original = directory.resolve("original.jpg").apply { writeBytes(byteArrayOf(1)) }
         try {
             val state = SavedStateHandle()
-            val model = SessionModel(state)
+            val model = SessionViewModel(state)
             model.shotPath = directory.absolutePath
             model.imported = true
             model.suggestion = "Keep the warmer colors."
@@ -49,7 +52,7 @@ class PhotoStorageTest {
             model.rememberPhoto()
             model.shotPath = null
             model.desiredCamera = CameraAdjustments(2.0, -1.0, null)
-            val restored = SessionModel(state)
+            val restored = SessionViewModel(state)
             assertTrue(restored.hasRecentPhoto)
             restored.restorePhoto()
             assertEquals(original, restored.original)
@@ -66,12 +69,12 @@ class PhotoStorageTest {
     @Test
     fun cameraAndSaveChoicesSurviveStateRecreation() {
         val state = SavedStateHandle()
-        val first = SessionModel(state)
+        val first = SessionViewModel(state)
         first.desiredCamera = CameraAdjustments(1.5, -1.0, null)
         first.savedOriginal = true
         first.savedEnhanced = true
         first.showAdjusted = false
-        val restored = SessionModel(state)
+        val restored = SessionViewModel(state)
         assertEquals(CameraAdjustments(1.5, -1.0, null), restored.desiredCamera)
         assertTrue(restored.savedOriginal)
         assertTrue(restored.savedEnhanced)

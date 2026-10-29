@@ -1,8 +1,9 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.data.local
 
 import android.content.Context
 import android.net.Uri
+import edu.wisc.cameramate.image.ImagePipeline
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream

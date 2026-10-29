@@ -1,6 +1,9 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate
 
+import edu.wisc.cameramate.core.json.StrictJson
+import edu.wisc.cameramate.domain.model.ImageAdjustments
+import edu.wisc.cameramate.image.ImagePipeline
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.ExifInterface
