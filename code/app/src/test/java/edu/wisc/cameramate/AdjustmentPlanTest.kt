@@ -1,6 +1,7 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate
 
+import edu.wisc.cameramate.domain.model.AdjustmentPlan
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

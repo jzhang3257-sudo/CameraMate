@@ -1,6 +1,8 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate
 
+import edu.wisc.cameramate.camera.CameraSession
+import edu.wisc.cameramate.domain.model.CameraAdjustments
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry

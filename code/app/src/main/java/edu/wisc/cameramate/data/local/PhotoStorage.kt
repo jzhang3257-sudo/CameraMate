@@ -1,9 +1,11 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.data.local
 
 import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
+import edu.wisc.cameramate.domain.model.AdjustmentPlan
+import edu.wisc.cameramate.image.ImagePipeline
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers

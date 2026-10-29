@@ -1,6 +1,7 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.domain.model
 
+import edu.wisc.cameramate.core.json.StrictJson
 import java.math.BigDecimal
 import org.json.JSONException
 import org.json.JSONObject

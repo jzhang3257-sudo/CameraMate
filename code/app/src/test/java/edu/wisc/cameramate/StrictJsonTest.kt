@@ -1,6 +1,8 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate
 
+import edu.wisc.cameramate.core.json.StrictJson
+import edu.wisc.cameramate.domain.model.AdjustmentPlan
 import org.junit.Assert.assertThrows
 import org.junit.Test
 

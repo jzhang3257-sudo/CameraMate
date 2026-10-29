@@ -1,11 +1,12 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.ui.camera
 
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.view.View
+import edu.wisc.cameramate.domain.model.FocusPoint
 
 /** Composition grid and short-lived focus feedback; never intercepts camera gestures. */
 class ViewfinderOverlay(context: Context) : View(context) {

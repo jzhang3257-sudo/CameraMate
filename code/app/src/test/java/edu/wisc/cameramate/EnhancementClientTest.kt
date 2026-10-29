@@ -1,6 +1,9 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate
 
+import edu.wisc.cameramate.data.remote.EnhancementClient
+import edu.wisc.cameramate.domain.model.ComposePlan
+import edu.wisc.cameramate.domain.model.FocusPoint
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference

@@ -1,4 +1,4 @@
-package edu.wisc.cameramate
+package edu.wisc.cameramate.camera
 
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
@@ -19,6 +19,10 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import edu.wisc.cameramate.domain.logic.CompositionGeometry
+import edu.wisc.cameramate.domain.model.CameraAdjustments
+import edu.wisc.cameramate.domain.model.ComposePlan
+import edu.wisc.cameramate.domain.model.FocusPoint
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume

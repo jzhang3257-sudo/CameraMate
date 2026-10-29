@@ -1,6 +1,7 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.domain.logic
 
+import edu.wisc.cameramate.domain.model.CameraAdjustments
 import java.util.Locale
 import kotlin.math.abs
 import org.json.JSONArray

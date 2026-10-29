@@ -1,5 +1,5 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.core.json
 
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader

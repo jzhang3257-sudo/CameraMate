@@ -1,6 +1,9 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.data.remote
 
+import edu.wisc.cameramate.BuildConfig
+import edu.wisc.cameramate.domain.model.AdjustmentPlan
+import edu.wisc.cameramate.domain.model.ComposePlan
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Base64

@@ -1,5 +1,5 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.ui.camera
 
 import android.content.Context
 import android.graphics.Color
@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.widget.Button
 import android.widget.LinearLayout
 import androidx.camera.core.ImageCapture
+import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.util.Locale
 
 /** Local camera controls remain available without a network or AI provider. */
@@ -19,7 +20,7 @@ class CameraControls(context: Context) : LinearLayout(context) {
         )
     }
 
-    fun render(model: SessionModel, enabled: Boolean, events: CameraScreen.Events) {
+    fun render(model: SessionViewModel, enabled: Boolean, events: CameraScreen.Events) {
         removeAllViews()
         val tools = row()
         item(tools, if (model.lensFacing == 1) "Front" else "Rear", enabled && model.canFlip, events.flip)

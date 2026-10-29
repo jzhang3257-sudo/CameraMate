@@ -1,5 +1,5 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.ui.camera
 
 import android.content.Context
 import android.app.AlertDialog
@@ -18,6 +18,9 @@ import android.widget.*
 import androidx.camera.view.PreviewView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import edu.wisc.cameramate.domain.model.FocusPoint
+import edu.wisc.cameramate.ui.viewmodel.SampleScore
+import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.util.Locale
 
 class CameraScreen(context: Context) : LinearLayout(context) {
@@ -199,7 +202,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
     }
 
-    fun render(model: SessionModel, busy: Boolean, ready: Boolean, events: Events) {
+    fun render(model: SessionViewModel, busy: Boolean, ready: Boolean, events: Events) {
         val hasPhoto = model.original != null
         val hasEdit = model.adjusted != null
         val live = !hasPhoto || model.liveResult
@@ -245,7 +248,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         updateActionPages()
     }
 
-    private fun busyActions(model: SessionModel, live: Boolean, events: Events) {
+    private fun busyActions(model: SessionViewModel, live: Boolean, events: Events) {
         action(if (model.saving) "Saving..." else "Cancel", live, events.cancel).isEnabled = !model.saving
     }
 
@@ -261,7 +264,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         )
     }
 
-    private fun renderPresentation(model: SessionModel, busy: Boolean, ready: Boolean, hasEdit: Boolean, live: Boolean) {
+    private fun renderPresentation(model: SessionViewModel, busy: Boolean, ready: Boolean, hasEdit: Boolean, live: Boolean) {
         heading.text = if (live) "CameraMate" else "Your photo"
         photo.visibility = if (live) GONE else VISIBLE
         // Keep the preview surface laid out while hidden so controls can complete before showing it.
@@ -335,7 +338,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         )
     }
 
-    private fun renderGuidanceModes(model: SessionModel, busy: Boolean, events: Events, live: Boolean) {
+    private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
         guidanceModes.removeAllViews()
         guidanceModes.visibility = if (live) VISIBLE else GONE
         if (!live) return
@@ -355,7 +358,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun guidanceAction(model: SessionModel, ready: Boolean, events: Events) {
+    private fun guidanceAction(model: SessionViewModel, ready: Boolean, events: Events) {
         val label = when {
             model.liveGuidancePaused && model.liveGuidance -> R.string.guidance_resume
             model.liveGuidance -> R.string.guidance_pause
@@ -366,7 +369,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         action(context.getString(label), false, click).isEnabled = ready
     }
 
-    private fun renderTabs(model: SessionModel, busy: Boolean, events: Events, hasPhoto: Boolean, hasEdit: Boolean, live: Boolean) {
+    private fun renderTabs(model: SessionViewModel, busy: Boolean, events: Events, hasPhoto: Boolean, hasEdit: Boolean, live: Boolean) {
         tabs.removeAllViews()
         tabs.visibility = if (hasPhoto) VISIBLE else GONE
         if (hasPhoto) {
@@ -376,7 +379,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
     }
 
-    private fun resultActions(model: SessionModel, hasEdit: Boolean, events: Events) {
+    private fun resultActions(model: SessionViewModel, hasEdit: Boolean, events: Events) {
         action(
             context.getString(
                 if (model.sampleScore?.forPhoto == true) R.string.sample_score_new_action

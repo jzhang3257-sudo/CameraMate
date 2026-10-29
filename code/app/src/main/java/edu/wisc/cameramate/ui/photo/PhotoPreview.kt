@@ -1,9 +1,10 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.ui.photo
 
 import android.graphics.Bitmap
 import android.widget.ImageView
 import androidx.lifecycle.LifecycleCoroutineScope
+import edu.wisc.cameramate.image.ImagePipeline
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers

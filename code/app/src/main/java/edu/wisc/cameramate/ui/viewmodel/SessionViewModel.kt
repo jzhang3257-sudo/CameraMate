@@ -1,9 +1,10 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.ui.viewmodel
 
 import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import edu.wisc.cameramate.domain.model.CameraAdjustments
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +20,7 @@ data class SampleScore(
 )
 
 /** Retains camera settings and photo selection across activity recreation. */
-class SessionModel(private val savedState: SavedStateHandle) : ViewModel() {
+class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     var lensFacing: Int
         get() = savedState["lensFacing"] ?: 1
         set(value) {

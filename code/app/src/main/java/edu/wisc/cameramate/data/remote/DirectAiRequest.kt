@@ -1,6 +1,10 @@
 /* Generated with the assistance of OpenAI Codex */
-package edu.wisc.cameramate
+package edu.wisc.cameramate.data.remote
 
+import edu.wisc.cameramate.core.json.StrictJson
+import edu.wisc.cameramate.domain.model.AdjustmentPlan
+import edu.wisc.cameramate.domain.model.CameraAdjustments
+import edu.wisc.cameramate.domain.model.ComposePlan
 import java.util.Base64
 import kotlin.math.abs
 import okhttp3.MediaType.Companion.toMediaType
