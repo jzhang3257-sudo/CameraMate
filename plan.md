@@ -23,7 +23,6 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-07 | Organize camera UI and supporting code into clear packages; document package ownership | Maintainability and discoverable package boundaries; no intended behavior change | Junkai Zhang / Bocheng Zou | [#10](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/10) / `feature/T-07-organize-camera-files` |
 | T-08 | Add local score history database (M1) | Store demo score records and optional private photo paths using Room | Junkai Zhang | Issue pending / `feature/T-08-score-history-database` |
 
 T-05 was merged as MR !6 on 2026-10-27. Its import task is complete, while the prototype gaps it documented remain unresolved. T-06 was merged as MR !9 on 2026-10-27; it provides randomized sample-score presentation and Manual/Live UI only. Real photo scoring and calibration remain pending. Both tasks are listed under Done.
@@ -75,3 +74,4 @@ Move tasks here when they are merged. Record AI assistance for each task as requ
 | T-04 | Complete design documentation from the approved specification and wireframes | 2026-10-27 | !7 | OpenAI Codex |
 | T-05 | Import camera prototype and document integration gaps | 2026-10-27 | !6 | OpenAI Codex |
 | T-06 | Add Manual/Live sample-scoring modes and camera UI updates | 2026-10-27 | !9 | OpenAI Codex |
+| T-07 | Organize camera UI and supporting code into clear packages; document package ownership | 2026-10-29 | !10 | OpenAI Codex |
