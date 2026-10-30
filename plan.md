@@ -23,7 +23,7 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-08 | Add local score history database (M1) | Store demo score records and optional private photo paths using Room | Junkai Zhang | Issue pending / `feature/T-08-score-history-database` |
+| T-08 | Add local score history database (M1) | Store demo score records and optional private photo paths using Room | Junkai Zhang / Chunyu Song | Issue pending / `feature/T-08-score-history-database` |
 
 T-05 was merged as MR !6 on 2026-10-27. Its import task is complete, while the prototype gaps it documented remain unresolved. T-06 was merged as MR !9 on 2026-10-27; it provides randomized sample-score presentation and Manual/Live UI only. Real photo scoring and calibration remain pending. Both tasks are listed under Done.
 
