@@ -44,7 +44,7 @@ code/     App source code
 
 ## Checks
 
-Run these checks from the `code/` folder with a compatible Gradle JDK. Earlier T-06/T-07 build and emulator checks are recorded in [docs/TESTING.md](./docs/TESTING.md); the latest changes require fresh verification.
+Run these checks from the `code/` folder with a compatible Gradle JDK. Earlier T-06/T-07 build and emulator checks are recorded in [docs/TESTING.md](./docs/TESTING.md); the user reports the updated app ran without an obvious problem, while database persistence and a real Gemini request still need dedicated verification.
 
 | Check | Command |
 |-------|---------|

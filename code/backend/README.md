@@ -3,8 +3,7 @@
 **Optional backend:** the Android app can use this service when configured.
 If configured and used by the app, this service forwards submitted images to OpenRouter.
 
-The earlier Android prototype sent a live preview to `POST /v1/compose` for pre-capture controls,
-or a captured/imported image to `POST /v1/enhance` for post-capture color adjustments.
+When configured, the Android app can send a preview to `POST /v1/compose` for pre-capture controls. The backend also retains the earlier `/v1/enhance` endpoint, but photo enhancement is unavailable in the current app.
 This service owns the OpenRouter credential, model, prompt and output schema. It returns a
 validated adjustment plan, never the provider envelope, credentials or billing information.
 The model defaults to `google/gemini-2.5-flash`. The operator pays for inference.
@@ -17,7 +16,7 @@ Python 3.10+ standard library only; no package installation required.
    `.env.example` documents the names. Never include the actual key in Git or an APK.
 2. Run `python backend/service.py`. The listener is restricted to `127.0.0.1:8765`.
 3. Connect a previously authorized Android device: `adb reverse tcp:8765 tcp:8765`.
-4. Run the debug Android app. There is no API configuration screen.
+4. Build the debug Android app with `-PcameraMateDebugServiceUrl=http://localhost:8765/` to use this backend. The default debug route calls OpenRouter directly; there is no API configuration screen.
 
 On Windows, `backend/start-local.ps1 -Python <python.exe> -Adb <adb.exe>` performs steps 2–3.
 `GET /health` reports readiness without secrets. Starting without a key returns unavailable,
@@ -54,8 +53,7 @@ operator billing limits; a shared secret embedded in the APK is not sufficient.
 Forward only authenticated requests to the loopback/private service.
 
 Set `-PcameraMateServiceUrl=https://your-service.example/` when building release. Release
-traffic is HTTPS-only; an empty URL deliberately disables enhancement. The debug-only
-network policy permits cleartext solely to localhost over the development USB tunnel.
+traffic is HTTPS-only; an empty URL disables cloud composition. The current debug manifest does not configure a localhost cleartext exception, so an HTTP USB-tunnel backend requires an appropriate debug network policy before it can be used.
 
 ## Tests
 

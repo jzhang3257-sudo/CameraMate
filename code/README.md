@@ -34,7 +34,7 @@ python -m unittest discover -s backend -v
 ```
 
 The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
-The historical backend is not used by this build.
+The optional backend is used only when a service URL is configured; the default debug route calls OpenRouter directly.
 
 ## Architecture
 
@@ -42,7 +42,7 @@ The historical backend is not used by this build.
 - `CameraScreen`, `CameraControls`, `ViewfinderOverlay`: preview, controls, gestures and feedback.
 - `MainActivity`, `SessionViewModel`: workflows, lifecycle cancellation and retained user choices.
 - `CameraMateDatabase`, `AnalysisHistoryRepository`: on-device score-history metadata.
-- `DirectAiRequest`, `EnhancementClient`: historical remote client code retained only in unit-test sources.
+- `DirectAiRequest`, `EnhancementClient`: configured cloud requests and response validation for AI Compose.
 - `ComposePlan`, `AdjustmentPlan`, `StrictJson`: strict parsing, schemas and numeric validation.
 - `CompositionGeometry`: subject coordinate remapping and letterbox exclusion.
 - `ImagePipeline`, `PhotoImport`, `PhotoPreview`, `PhotoStorage`: image decoding, editing, comparison and export.
@@ -57,7 +57,7 @@ Photo import, postprocessing and export were also exercised in earlier device it
 the earlier direct photo-enhancement route had not had a separate real-provider device run.
 Pixel 10 and other devices remain untested.
 
-Those historical checks do not validate the current build. Zoom changes framing through the logical camera;
+Those historical checks do not validate the current build. The user reports the updated app ran without an obvious problem; database persistence and a real Gemini request still need dedicated verification. Zoom changes framing through the logical camera;
 optical lens switching or a precise millimeter focal length is not guaranteed. Hardware determines focus distance.
 The app cannot move the phone or change the original optics of an imported photo.
 Postprocessed JPEGs have a maximum long edge of 2048 pixels; imports are limited to 40 MB.

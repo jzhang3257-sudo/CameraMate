@@ -1,12 +1,12 @@
 # Testing
 
-## Cloud Compose restoration — verification pending
+## T-08 local history and AI Compose — 2026-10-30
 
-- The app manifest removes the Internet permission and the build no longer configures a service URL or demo API key. `LocalOnlyPrivacyTest` checks the installed app's requested permissions and that the historical remote client is absent from its runtime classpath.
-- On 2026-10-30, source checks confirmed the manifest removal marker, disconnected production remote client, private-first capture, and absence of remote build configuration. These checks do not verify the merged manifest or runtime behavior.
-- A CLI attempt to build and run unit checks stopped before compilation because Gradle could not establish a loopback connection. The earlier successful Room build predates the local-only changes.
-- Rebuild and install the updated app. Verify that Compose asks for confirmation, cancel sends nothing, and a configured service can analyze a preview. Capture stays in private storage until **Save to Photos**; sample scores remain local and enhancement is unavailable.
-- A user-selected gallery photo or a photo explicitly saved to Photos may be handled by a separate gallery or backup application according to the device's settings.
+- The user reports running the updated app without an obvious problem. Specific database persistence, camera controls, and cloud request results were not supplied and are not claimed as verified.
+- An earlier Room-only Android Studio `:app:assembleDebug` build succeeded before the subsequent cloud and UI changes.
+- A later CLI build and unit-test attempt stopped before compilation because Gradle could not establish a loopback connection.
+- Still to verify: a manual or photo demo score persists across restart; AI Compose confirms before sending, cancellation sends nothing, and a configured service returns and applies a valid plan. Capture remains app-private until the user saves to Photos; enhancement is unavailable.
+- A separate gallery or backup application may synchronize photos saved to the device gallery according to its settings.
 
 ## T-05 migration status
 

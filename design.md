@@ -11,7 +11,7 @@
 
 ## 1. Architecture Overview
 
-The following diagram describes the planned course architecture. The current app uses native Android Views and CameraX, with Internet access for optional cloud AI Compose. Manual/Live scoring displays local randomized samples; real on-device scoring remains unimplemented. AI Compose asks before sending a preview to OpenRouter/Gemini; photo enhancement remains unavailable. The planned Compose architecture below is not a description of the current implementation.
+The following diagram describes the planned course architecture. The current app uses native Android Views and CameraX, with Internet access for optional cloud AI Compose. Manual/Live scoring displays local randomized samples; real image scoring remains unimplemented. AI Compose asks before sending a preview to OpenRouter/Gemini; photo enhancement remains unavailable. The planned Compose architecture below is not a description of the current implementation.
 
 ```mermaid
 flowchart LR
@@ -22,7 +22,7 @@ flowchart LR
     VM --> FLOW[Planned analysis coordinator]
     FLOW --> CONTRACT[Shared scoring result contract]
     CONTRACT --> VM
-    FLOW --> MODEL[On-device scoring adapter - planned]
+    FLOW --> MODEL[Scoring adapter - route undecided]
     VM --> PICKER[Android system photo picker]
     VM --> PHOTO[Photo repository]
     PHOTO --> MEDIA[Android MediaStore]
@@ -120,19 +120,19 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 
 | Entity | Key Fields | Source | Stored In |
 |--------|------------|--------|-----------|
-| Scoring result | Overall score, Lighting/Composition/Framing scores, reasons, Start here action, optional supported camera changes, result kind | Sample UI today; future on-device model or local rules using one shared contract | Room `analysis_history` stores score metadata and a private photo path when available; image bytes remain files |
+| Scoring result | Overall score, Lighting/Composition/Framing scores, reasons, Start here action, optional supported camera changes, result kind | Sample UI today; future scoring adapter using a shared contract | Room `analysis_history` stores score metadata and a private photo path when available; image bytes remain files |
 | Image source | Camera frame or selected photo URI; captured original and save state | Camera preview, Android system photo picker, or capture action | Active workflow uses app-private files; a user may explicitly save a photo to MediaStore |
 | Camera settings (planned) | Supported zoom and exposure values and device-confirmed result | Current Android camera | In-memory camera state; no preference persistence is implemented |
 
 The current `SampleScore` contains overall, lighting, composition and framing values, priority, advice and a photo/camera source flag. Each dimension is randomized between 6.0 and 10.0 on the 0-10 scale; the overall is their mean rounded to one decimal place, and the lowest dimension selects a fixed sample suggestion. User-requested Manual or photo demo results are marked `DEMO_RANDOMIZED` and persisted in Room; automatic Live refreshes remain transient and are not written to history. These scores do not analyze, upload or modify an image. Manual/Live selection and pause state use SavedStateHandle for activity-state restoration. The demo timer runs only while the activity is resumed, the camera is ready and streaming, Live is selected and unpaused, and no photo view or other operation is active. Captures and imported copies are kept in app-private working storage. Saving a capture to MediaStore is an explicit user action; a separate gallery app may apply its own backup settings.
 
-Planned course requirements: before the first analysis, explain the local image handling and retention choices. Post-shot feedback advises how to improve a future shot; it does not edit the selected image. First-use guidance remains incomplete.
+Planned course requirements: before the first analysis, disclose whether images leave the device and whether a service retains them; explain local image handling and retention choices. Post-shot feedback advises how to improve a future shot; it does not edit the selected image. First-use guidance remains incomplete.
 
 **Analysis route:**
 
 | Route | Purpose | Notes |
 |-----|---------|-------|
-| On-device scoring adapter (planned) | Score a sampled camera view or user-selected photo | Local rules or a device model are under consideration; no real scoring model is integrated |
+| Scoring adapter (planned) | Score a sampled camera view or user-selected photo | The route is undecided; no real scoring model is integrated |
 
 ## 5. Tech Stack
 
@@ -156,10 +156,10 @@ These are planned course product decisions retained from T-04. Some differ from 
 | Manual and Live are modes of one camera interface | Separate screens or separate capture flows | Keep capture behavior consistent; Live can pause/resume without leaving the camera |
 | Show Lighting, Composition, and Framing scores with one Start here action | Present several equally prominent recommendations | User feedback said several suggestions compete for attention; prioritize one actionable improvement |
 | Separate You move advice from Camera can adjust settings | Let the app imply it can solve all composition problems | Physical movement is performed by the user; the app applies only supported exposure or zoom values |
-| Use one scoring result contract for local rules and on-device models | Couple the UI to one model | The project has not selected an on-device approach; a shared result keeps the UI independent while feasibility is tested |
+| Use one scoring result contract for external API and team-model adapters | Couple the UI to one provider | The project has not selected a route; a shared result keeps the UI independent while feasibility is tested |
 | Use the system photo picker and save captures only after explicit Save | Broad photo-library access or automatic upload/save | Expose only a selected image and preserve user control over image handling |
 | Keep post-shot evaluation as future-shot guidance, not photo editing | Add an automatic retouching workflow | Matches the project specification and keeps pre-shot guidance as the primary feature |
-| Overall score aggregation and on-device model route | Rounded mean or calibrated weights; local rules or an on-device model | The PDF shows a rounded-mean example, but scoring weights, calibration and the on-device approach remain open decisions |
+| Overall score aggregation and model route | Rounded mean or calibrated weights; external API or team model | The PDF shows a rounded-mean example, but scoring weights, calibration and the model route remain open decisions |
 
 
 ## Imported prototype implementation (T-05)
@@ -176,7 +176,7 @@ The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-a
 | `ui.viewmodel` | Retained camera/session and sample-score state | `SessionViewModel`, `SampleScore` |
 | `camera` | CameraX binding, capture, focus, zoom, and exposure controls | `CameraSession` |
 | `data.local` | Photo import, local working files, and export | `PhotoImport`, `PhotoStorage` |
-| Unit-test `data.remote` | Historical remote client retained for existing contract tests; excluded from the app | `DirectAiRequest`, `EnhancementClient` |
+| `data.remote` | Client for configured cloud composition requests | `DirectAiRequest`, `EnhancementClient` |
 | `domain.model` | Composition and adjustment plan data/contracts | `ComposePlan`, `AdjustmentPlan` |
 | `domain.logic` | Camera feedback and composition geometry calculations | `CameraFeedback`, `CompositionGeometry` |
 | `image` | Bounded bitmap decoding and local image adjustments | `ImagePipeline` |
@@ -186,13 +186,13 @@ This package move clarifies file ownership but does not yet make the layers inde
 
 `MainActivity` coordinates user actions and the lifecycle-bound sample-score timer; `SessionViewModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. The camera UI classes render the filled preview, translucent scoring overlay, source/mode controls and swipe actions. Sample scoring stays local and does not perform image analysis.
 
-Composition and enhancement actions now display an unavailable message and do not call `EnhancementClient`. Manual focus, zoom and exposure controls remain available. The app cannot physically move the phone or guarantee optical lens switching.
+AI Compose asks for confirmation before sending a preview to the configured service through `EnhancementClient`; its restored route still needs an end-to-end test. Photo enhancement displays an unavailable message. Manual focus, zoom and exposure controls remain available. The app cannot physically move the phone or guarantee optical lens switching.
 
 Photo import and saving use `data.local.PhotoImport` and `data.local.PhotoStorage`. Originals are preserved. Working files remain in app-private storage; a user can explicitly save a photo to Android media storage.
 
 ## Analysis service decision
 
-AI Compose sends a camera preview frame to OpenRouter/Gemini after confirmation. The debug build can use a configured demo credential; release builds require a configured HTTPS backend. Captured photos and Room history remain on the device. The existing scoring UI is randomized; an actual on-device scoring approach remains to be selected and implemented. A user's separate gallery or backup app may synchronize a photo the user explicitly saves to Photos.
+AI Compose sends a camera preview frame to the configured service after confirmation; the prototype uses OpenRouter/Gemini. The debug build can use a configured demo credential; release builds require a configured HTTPS backend. Captured photos and Room history remain on the device. The existing scoring UI is randomized; an actual scoring approach remains to be selected and implemented. A user's separate gallery or backup app may synchronize a photo the user explicitly saves to Photos.
 
 ## Current prototype differences
 
@@ -200,16 +200,16 @@ AI Compose sends a camera preview frame to OpenRouter/Gemini after confirmation.
 |---|---|
 | Overall and dimension scores | Randomized sample UI implemented in T-06; real scoring and calibration remain pending |
 | Manual/Live scoring guidance | Mode selection, three-second sample refresh and pause/resume demonstrated; no real Live image analysis |
-| Separate apply action after guidance | Real local guidance is not implemented; manual camera controls work |
+| Separate apply action after guidance | AI Compose can apply supported settings after cloud analysis; real scoring guidance remains unimplemented |
 | Unsaved capture preview before saving | Capture stays in app-private storage; user can explicitly save to Photos |
-| Post-shot advice without editing | Real photo guidance is not implemented; on-device enhancement is unavailable |
+| Post-shot advice without editing | Real photo guidance is not implemented; photo enhancement is unavailable |
 | First-use analysis privacy explanation | Not yet completed to the specified acceptance criterion |
 
 The specification remains the planned target. Importing the prototype does not mark these criteria complete or silently revise the final scope. Product decisions and follow-up tasks must resolve the differences.
 
 ## Build and assets
 
-The current engineering baseline retains `edu.wisc.cameramate`, minSdk 29, SDK 36 and Java/Kotlin target 17. Earlier builds and Android Studio synchronization used Gradle 8.13 and Gradle JDK 21; the latest changes require a fresh build. The starter used a different package and build configuration; the two configurations should not be combined.
+The current engineering baseline retains `edu.wisc.cameramate`, minSdk 29, SDK 36 and Java/Kotlin target 17. Earlier builds and Android Studio synchronization used Gradle 8.13 and Gradle JDK 21. The user reports that the updated app ran without an obvious problem; detailed database and cloud request checks remain pending. The starter used a different package and build configuration; the two configurations should not be combined.
 
 The course logo source remains in `docs/assets/icon`. T-05 retains the course launcher resources and references them in the imported manifest; launcher rendering has not been retested. Third-party notices and license files remain with the code.
 
