@@ -1,5 +1,13 @@
 # Testing
 
+## Cloud Compose restoration — verification pending
+
+- The app manifest removes the Internet permission and the build no longer configures a service URL or demo API key. `LocalOnlyPrivacyTest` checks the installed app's requested permissions and that the historical remote client is absent from its runtime classpath.
+- On 2026-10-30, source checks confirmed the manifest removal marker, disconnected production remote client, private-first capture, and absence of remote build configuration. These checks do not verify the merged manifest or runtime behavior.
+- A CLI attempt to build and run unit checks stopped before compilation because Gradle could not establish a loopback connection. The earlier successful Room build predates the local-only changes.
+- Rebuild and install the updated app. Verify that Compose asks for confirmation, cancel sends nothing, and a configured service can analyze a preview. Capture stays in private storage until **Save to Photos**; sample scores remain local and enhancement is unavailable.
+- A user-selected gallery photo or a photo explicitly saved to Photos may be handled by a separate gallery or backup application according to the device's settings.
+
 ## T-05 migration status
 
 No fresh build, automated tests or device checks were performed for this migration. Historical prototype verification is recorded in [code/README.md](../code/README.md#validation-and-limits); it does not establish that the migrated branch passes. The template examples below are not actual test results.

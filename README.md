@@ -4,7 +4,7 @@
 
 CameraMate is an Android photography assistant that helps beginners improve their photos with scores and practical guidance for lighting, composition, and framing.
 
-The current branch demonstrates Manual/Live scoring with local randomized sample values. Real image scoring is not connected yet; the existing AI Compose and photo-enhancement features use a separate external service.
+The current branch demonstrates Manual/Live scoring with local randomized sample values. Real image scoring is not connected yet. AI Compose uses OpenRouter/Gemini after user confirmation; its preview frame is uploaded. Photo enhancement is unavailable.
 
 **Start here:** [INDEX](./INDEX.md)
 
@@ -39,12 +39,12 @@ code/     App source code
 
 1. Clone this repository, using the **Clone** button on its GitLab page to copy the URL: `git clone https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project.git`
 2. Open the `code/` folder (not the repository root) in Android Studio, configure the Android SDK, and select JDK 21 as the Gradle JDK before syncing.
-3. Camera controls and sample scoring work without an API key. For AI Compose or photo enhancement, set `OPENROUTER_API_KEY` locally or configure the ignored `code/backend/.env` using `code/backend/.env.example`. Never commit API keys. See [code/README.md](./code/README.md) for AI setup details.
+3. Camera controls and sample scoring run locally. AI Compose requires network access and a configured service or demo credential. See [code/README.md](./code/README.md).
 4. Select an emulator or connected Android device and click **Run** for the `app` configuration.
 
 ## Checks
 
-Run these checks from the `code/` folder with a compatible Gradle JDK. This branch has passed the debug build and the emulator checks recorded in [docs/TESTING.md](./docs/TESTING.md); the automated test and lint commands below have not been rerun for T-06.
+Run these checks from the `code/` folder with a compatible Gradle JDK. Earlier T-06/T-07 build and emulator checks are recorded in [docs/TESTING.md](./docs/TESTING.md); the latest changes require fresh verification.
 
 | Check | Command |
 |-------|---------|

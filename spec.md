@@ -62,17 +62,16 @@ Each criterion describes behavior visible to a tester without reading the implem
 | ID | Requirement | How It Is Checked |
 |----|-------------|-------------------|
 | QR-01 | Camera and recovery behavior works on the team's available Android phones, including an Android 12 device. | Repeat camera permission, preview, capture/save, and recovery checks on the iQOO Z1, OnePlus 13R, and Samsung S24 Ultra when available. |
-| QR-02 | Leaving or pausing Live mode stops new analysis work so the app does not continue consuming camera, battery, network, or model resources in the background. | Observe requests or inference events while pausing, navigating away, and returning; confirm no new samples are processed while inactive. |
+| QR-02 | Leaving or pausing Live mode stops new analysis work so the app does not continue consuming camera, battery, or model resources in the background. | Observe inference events while pausing, navigating away, and returning; confirm no new samples are processed while inactive. |
 | QR-03 | Interactive controls have readable labels and expose useful accessibility descriptions. | Navigate each screen with TalkBack and verify that actions, score values, modes, and status messages are announced meaningfully. |
 | QR-04 | A camera or model failure never traps the user or destroys the source image. | Force permission denial, cancellation, invalid model output, and unavailable analysis; confirm the documented retry, return, picker, or camera-only actions remain available. |
 
 ## 5. Open Questions
 
-- Which analysis route will ship: an external visual AI API, the team's own model, or a runtime choice between both adapters?
-- For the selected route, do sampled images leave the phone, are they retained by any service, and what exact consent wording is required?
-- What authentication mechanism, endpoint, model, cost limit, and rate limit will the external adapter use?
-- Can the team's own model meet acceptable latency and quality on the available phones, or does it require remote deployment?
+- Which on-device model or local image-analysis rules should provide scoring and guidance?
+- What first-use wording best explains that analysis stays on the device, how local records are retained, and how the user can continue without guidance?
+- Can the selected on-device approach meet acceptable latency and quality on the available phones?
 - Which Android camera library and which exposure/zoom controls are supported consistently across the three available test phones?
 - What final weights combine lighting, composition, and framing into the overall score, and what calibration dataset or review process will determine them?
-- What measured latency, battery-use, and network-use thresholds will define acceptable Manual and Live performance?
+- What measured latency and battery-use thresholds will define acceptable Manual and Live performance?
 - Should guidance preferences persist across launches, and if so, which settings are stored locally?

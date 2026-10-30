@@ -1,6 +1,9 @@
 # CameraMate manufacturer service
 
-The Android app sends a live preview to `POST /v1/compose` for pre-capture controls,
+**Optional backend:** the Android app can use this service when configured.
+If configured and used by the app, this service forwards submitted images to OpenRouter.
+
+The earlier Android prototype sent a live preview to `POST /v1/compose` for pre-capture controls,
 or a captured/imported image to `POST /v1/enhance` for post-capture color adjustments.
 This service owns the OpenRouter credential, model, prompt and output schema. It returns a
 validated adjustment plan, never the provider envelope, credentials or billing information.

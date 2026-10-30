@@ -22,7 +22,7 @@ object ImagePipeline {
         decoder.setTargetSize(max(1, (info.size.width * scale).roundToInt()), max(1, (info.size.height * scale).roundToInt()))
     }
 
-    fun uploadJpeg(file: File): ByteArray {
+    fun encodeJpegForAnalysis(file: File): ByteArray {
         val bitmap = decode(file, 1280)
         return try {
             ByteArrayOutputStream().use { output ->

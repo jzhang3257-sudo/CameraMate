@@ -1,12 +1,13 @@
 package edu.wisc.cameramate.ui
 
 import android.Manifest
+import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.os.SystemClock
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -21,12 +22,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.camera.CameraSession
+import edu.wisc.cameramate.data.local.AnalysisHistoryRepository
+import edu.wisc.cameramate.data.local.CameraMateDatabase
 import edu.wisc.cameramate.data.local.PhotoImport
 import edu.wisc.cameramate.data.local.PhotoStorage
 import edu.wisc.cameramate.data.remote.EnhancementClient
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
 import edu.wisc.cameramate.domain.model.CameraAdjustments
-import edu.wisc.cameramate.image.ImagePipeline
 import edu.wisc.cameramate.ui.camera.CameraScreen
 import edu.wisc.cameramate.ui.photo.PhotoPreview
 import edu.wisc.cameramate.ui.viewmodel.SampleScore
@@ -45,10 +47,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private val session: SessionViewModel by viewModels()
+    private val scoreHistory by lazy {
+        AnalysisHistoryRepository(CameraMateDatabase.getInstance(applicationContext).analysisHistoryDao())
+    }
     private lateinit var camera: CameraSession
     private lateinit var screen: CameraScreen
     private var ready = false
@@ -172,7 +176,7 @@ class MainActivity : ComponentActivity() {
             busy || session.saving,
             ready,
             CameraScreen.Events(
-                capture = ::requestCapture, compose = ::compose, score = ::previewSampleScore,
+                capture = ::requestCapture, compose = ::compose, score = { previewSampleScore(recordHistory = true) },
                 mode = ::selectGuidanceMode,
                 pauseGuidance = ::toggleLiveGuidance,
                 zoom = { value ->
@@ -257,7 +261,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /* Generated with the assistance of OpenAI Codex */
-    private fun previewSampleScore() {
+    private fun previewSampleScore(recordHistory: Boolean = false) {
         if (busy || session.saving) return
         val forPhoto = session.original != null && !session.liveResult
         if (!forPhoto && !ready) return
@@ -276,19 +280,48 @@ class MainActivity : ComponentActivity() {
             else -> getString(R.string.sample_advice_framing)
         }
         val overall = ((lighting + composition + framing) / 3.0 * 10.0).roundToInt() / 10.0
-        session.sampleScore = SampleScore(overall, lighting, composition, framing, priority, advice, forPhoto)
+        val generatedScore = SampleScore(overall, lighting, composition, framing, priority, advice, forPhoto)
+        session.sampleScore = generatedScore
         session.message = getString(R.string.sample_score_generated_message)
+        if (recordHistory) {
+            val photoPath = if (forPhoto) {
+                (if (session.showAdjusted) session.adjusted else session.original)?.absolutePath
+            } else {
+                null
+            }
+            lifecycleScope.launch {
+                try {
+                    scoreHistory.record(
+                        source = if (forPhoto) "PHOTO" else "CAMERA_VIEW",
+                        photoPath = photoPath,
+                        resultKind = "DEMO_RANDOMIZED",
+                        overallScore = overall,
+                        lightingScore = lighting,
+                        compositionScore = composition,
+                        framingScore = framing,
+                        priority = priority,
+                        advice = advice,
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (session.sampleScore == generatedScore) {
+                        session.message = "Demo score shown; local history could not be saved."
+                        render()
+                    }
+                }
+            }
+        }
         render()
     }
 
     private fun sampleDimensionScore(): Double = (Random.nextDouble(6.0, 10.01) * 10.0).roundToInt() / 10.0
 
+    /* Generated with the assistance of OpenAI Codex */
     private fun capture() = runWork("Taking your photo...") {
         val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
         camera.takePhoto(directory.resolve("original.jpg"), screen.preview)
         selectPhoto(directory, false)
-        publishPhoto(checkNotNull(session.original), false)
-        session.message = "Original saved to Photos. Enhance it with one tap."
     }
 
     private fun importPhoto(uri: Uri) = runWork("Opening your photo...") {
@@ -312,31 +345,19 @@ class MainActivity : ComponentActivity() {
         session.cameraSummary = ""
         session.savedOriginal = imported
         session.savedEnhanced = false
-        session.message = "Ready to enhance. Your original will stay untouched."
+        session.message = if (imported) {
+            "Photo ready. Its working copy stays in app storage."
+        } else {
+            "Photo ready. It stays in app storage until you save it to Photos."
+        }
         photoPreview.clear()
     }
 
-    private fun enhance() = runWork("Improving this photo's light and color...") {
-        /* Generated with the assistance of OpenAI Codex */
-        val source = checkNotNull(session.original)
-        val jpeg = withContext(Dispatchers.IO) { ImagePipeline.uploadJpeg(source) }
-        val plan = EnhancementClient().analyze(jpeg, JSONObject(), true)
-        val result = PhotoStorage.prepare(source, plan)
-        try {
-            PhotoStorage.finish(result, plan, JSONArray())
-            kotlin.coroutines.coroutineContext.ensureActive()
-            session.resultPath = result.absolutePath
-            session.showAdjusted = true
-            session.liveResult = false
-            session.savedEnhanced = false
-            session.suggestion = plan.reason
-            session.cameraSummary = ""
-            session.message = "Photo enhanced. Compare and save your favorite. Camera settings are unchanged."
-            photoPreview.clear()
-        } catch (e: Exception) {
-            withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { result.deleteRecursively() }
-            throw e
-        }
+    private fun enhance() {
+        AlertDialog.Builder(this)
+            .setMessage("Photo enhancement is currently unavailable. This action does not upload your photo.")
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun updateCameraState() {
@@ -380,7 +401,16 @@ class MainActivity : ComponentActivity() {
         startCamera()
     }
 
-    private fun compose() = runWork("Hold your frame steady. AI is choosing focus, framing and exposure...") {
+    private fun compose() {
+        AlertDialog.Builder(this)
+            .setTitle("AI Compose uses the cloud")
+            .setMessage("A snapshot of your camera preview will be sent to OpenRouter and Gemini for analysis. It is not automatically saved as a photo. Continue?")
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton("Continue") { _, _ -> composeConfirmed() }
+            .show()
+    }
+
+    private fun composeConfirmed() = runWork("Hold your frame steady. AI is choosing focus, framing and exposure...") {
         /* Generated with the assistance of OpenAI Codex */
         session.sampleScore = null
         check(ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING)
