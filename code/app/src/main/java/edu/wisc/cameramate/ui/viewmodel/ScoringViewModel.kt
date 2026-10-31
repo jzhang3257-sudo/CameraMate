@@ -1,0 +1,107 @@
+/* Generated with the assistance of OpenAI Codex */
+package edu.wisc.cameramate.ui.viewmodel
+
+import android.graphics.Bitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import edu.wisc.cameramate.camera.CameraSession
+import edu.wisc.cameramate.data.ml.ShotScorer
+import edu.wisc.cameramate.domain.logic.CameraFeedback
+import edu.wisc.cameramate.domain.model.CameraAdjustments
+import edu.wisc.cameramate.domain.model.CameraLimits
+import edu.wisc.cameramate.domain.model.ShotScore
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+
+sealed interface ScoringState {
+    data object Idle : ScoringState
+    data object Loading : ScoringState
+    data class Result(val score: ShotScore) : ScoringState
+    data object RecoverableError : ScoringState
+}
+
+/** Owns one scoring request at a time. Cancellation invalidates its result and leaves the source intact. */
+class ScoringViewModel : ViewModel() {
+    private val mutableState = MutableStateFlow<ScoringState>(ScoringState.Idle)
+    val state = mutableState.asStateFlow()
+    private var scoring: Job? = null
+    val isScoring: Boolean get() = scoring != null
+
+    fun clear() {
+        scoring?.cancel()
+        scoring = null
+        mutableState.value = ScoringState.Idle
+    }
+
+    fun score(
+        scorer: ShotScorer,
+        frame: Bitmap?,
+        photo: File?,
+        limits: CameraLimits?,
+        isCurrent: () -> Boolean,
+        onResult: (ShotScore) -> Unit,
+        onError: () -> Unit,
+        onChanged: () -> Unit,
+    ) {
+        if (isScoring) return
+        mutableState.value = ScoringState.Loading
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = if (photo != null) scorer.scorePhoto(photo) else scorer.scoreFrame(checkNotNull(frame), checkNotNull(limits))
+                if (isCurrent()) {
+                    mutableState.value = ScoringState.Result(result)
+                    onResult(result)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (isCurrent()) {
+                    mutableState.value = ScoringState.RecoverableError
+                    onError()
+                }
+            } finally {
+                if (scoring === kotlin.coroutines.coroutineContext[Job]) scoring = null
+                onChanged()
+            }
+        }
+        scoring = job
+        onChanged()
+        job.start()
+    }
+
+    /** Executes the supported camera fix or its undo; the caller handles camera lifecycle and UI messages. */
+    suspend fun fixCamera(camera: CameraSession, session: SessionViewModel, onApplied: () -> Unit, restore: suspend (CameraAdjustments) -> Unit): Pair<JSONArray, Set<String>>? {
+        val before = session.fixBefore
+        if (before != null) {
+            clear()
+            val changed = CameraFeedback.changedControls(camera.effective, before)
+            val results = camera.apply(before.copy(focusDistanceDiopters = null), resetFocus = false)
+            onApplied()
+            session.fixBefore = null
+            return results to changed
+        }
+        val suggestion = session.shotScore?.camera?.takeUnless { it.isEmpty } ?: return null
+        if (session.scoredCamera != camera.effective) return null
+        clear()
+        val current = camera.effective
+        val target = current.copy(
+            zoomRatio = suggestion.zoomRatio ?: current.zoomRatio,
+            exposureEv = suggestion.exposureEv ?: current.exposureEv,
+        )
+        val results = try {
+            camera.apply(target, resetFocus = false)
+        } catch (e: Exception) {
+            restore(current)
+            throw e
+        }
+        onApplied()
+        session.fixBefore = current
+        return results to CameraFeedback.changedControls(current, target)
+    }
+}

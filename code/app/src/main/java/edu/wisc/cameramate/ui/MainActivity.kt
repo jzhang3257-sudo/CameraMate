@@ -37,12 +37,13 @@ import edu.wisc.cameramate.ui.camera.CameraScreen
 import edu.wisc.cameramate.ui.camera.ScoreText
 import edu.wisc.cameramate.ui.photo.PhotoPreview
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
+import edu.wisc.cameramate.ui.viewmodel.ScoringViewModel
+import edu.wisc.cameramate.ui.viewmodel.ScoringState
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -54,6 +55,7 @@ import org.json.JSONArray
 
 class MainActivity : ComponentActivity() {
     private val session: SessionViewModel by viewModels()
+    private val scoringModel: ScoringViewModel by viewModels()
     private val scoreHistory by lazy {
         AnalysisHistoryRepository(CameraMateDatabase.getInstance(applicationContext).analysisHistoryDao())
     }
@@ -64,12 +66,6 @@ class MainActivity : ComponentActivity() {
     private var work: Job? = null
     private var binding: Job? = null
 
-    /** Pending on-device score; separate from [work] so scoring never blocks capture or camera controls. */
-    private var scoring: Job? = null
-
-    /** True when the photo view or Manual mode is waiting for a score; Live refreshes show no progress bar. */
-    private val scoreRequested: Boolean
-        get() = scoring != null && (session.original != null && !session.liveResult || !session.liveGuidance)
     private lateinit var photoPreview: PhotoPreview
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -103,6 +99,9 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) { session.savingState.collect { render() } }
         }
         lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { scoringModel.state.collect { render() } }
+        }
+        lifecycleScope.launch {
             // A failed preload is not shown; the first score request reports its own error.
             runCatching { ShotScorers.get(this@MainActivity).warmUp() }
         }
@@ -128,7 +127,7 @@ class MainActivity : ComponentActivity() {
                         session.saving -> Unit
                         busy -> cancelWork()
                         // Back cancels a requested score; an automatic Live refresh must not swallow Back.
-                        scoring != null && !(session.liveGuidance && (session.original == null || session.liveResult)) -> {
+                        scoringModel.isScoring && !(session.liveGuidance && (session.original == null || session.liveResult)) -> {
                             cancelScoring()
                             session.message = getString(R.string.score_cancelled)
                             render()
@@ -197,7 +196,7 @@ class MainActivity : ComponentActivity() {
             session,
             busy || session.saving,
             ready,
-            scoreRequested,
+            scoringModel.state.value,
             CameraScreen.Events(
                 capture = ::requestCapture, compose = ::compose, score = { scoreCurrent(recordHistory = true) },
                 mode = ::selectGuidanceMode,
@@ -302,7 +301,7 @@ class MainActivity : ComponentActivity() {
      * The preview, capture and camera controls stay available; a result is dropped if the view changed meanwhile.
      */
     private fun scoreCurrent(recordHistory: Boolean = false) {
-        if (busy || session.saving || scoring != null) return
+        if (busy || session.saving || scoringModel.isScoring) return
         if (session.original != null && !session.liveResult) {
             val photo = (if (session.showAdjusted) session.adjusted else null) ?: session.original ?: return
             launchScore(null, photo, null, recordHistory)
@@ -317,31 +316,22 @@ class MainActivity : ComponentActivity() {
         val generation = camera.generation
         val settings = camera.effective
         if (photo != null || !session.liveGuidance) session.message = getString(R.string.score_running)
-        val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val scorer = ShotScorers.get(this@MainActivity)
-                val result = if (photo != null) scorer.scorePhoto(photo) else scorer.scoreFrame(checkNotNull(frame), checkNotNull(limits))
-                kotlin.coroutines.coroutineContext.ensureActive()
-                val stillCurrent = if (photo != null) {
+        scoringModel.score(
+            scorer = ShotScorers.get(this), frame = frame, photo = photo, limits = limits,
+            isCurrent = {
+                if (photo != null) {
                     session.original != null && !session.liveResult
                 } else {
                     (session.original == null || session.liveResult) && ready && camera.generation == generation && camera.effective == settings
                 }
-                if (stillCurrent) showScore(result, settings, photo, recordHistory)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // AC-12: clear the previous score; the camera or source photo stays available.
+            },
+            onResult = { showScore(it, settings, photo, recordHistory) },
+            onError = {
                 session.shotScore = null
                 session.message = getString(R.string.score_failed)
-            } finally {
-                if (scoring === kotlin.coroutines.coroutineContext[Job]) scoring = null
-                render()
-            }
-        }
-        scoring = job
-        render()
-        job.start()
+            },
+            onChanged = ::render,
+        )
     }
 
     private fun showScore(result: ShotScore, settings: CameraAdjustments, photo: File?, recordHistory: Boolean) {
@@ -354,8 +344,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cancelScoring() {
-        scoring?.cancel()
-        scoring = null
+        scoringModel.clear()
     }
 
     private fun recordScore(result: ShotScore, photoPath: String?) {
@@ -390,40 +379,11 @@ class MainActivity : ComponentActivity() {
     private fun fixCamera() {
         if (!ready || busy || session.saving) return
         val before = session.fixBefore
-        if (before != null) {
-            runWork(getString(R.string.fix_undoing)) {
-                cancelScoring()
-                val changed = CameraFeedback.changedControls(camera.effective, before)
-                val results = camera.apply(before.copy(focusDistanceDiopters = null), resetFocus = false)
-                updateCameraState()
-                session.fixBefore = null
-                session.message = getString(R.string.fix_undone) + limitedNotice(results, changed)
-            }
-            return
-        }
-        val suggestion = session.shotScore?.camera?.takeUnless { it.isEmpty } ?: return
-        if (session.scoredCamera != camera.effective) return
-        runWork(getString(R.string.fix_applying)) {
-            cancelScoring()
-            val current = camera.effective
-            val target = current.copy(
-                zoomRatio = suggestion.zoomRatio ?: current.zoomRatio,
-                exposureEv = suggestion.exposureEv ?: current.exposureEv
-            )
-            val results = try {
-                camera.apply(target, resetFocus = false)
-            } catch (e: Exception) {
-                restoreAfterFailure(current)
-                throw e
-            }
-            updateCameraState()
-            session.fixBefore = current
-            session.message = String.format(
-                Locale.US,
-                getString(R.string.fix_applied),
-                camera.effective.zoomRatio,
-                camera.effective.exposureEv
-            ) + limitedNotice(results, CameraFeedback.changedControls(current, target))
+        if (before == null && (session.shotScore?.camera?.isEmpty != false || session.scoredCamera != camera.effective)) return
+        runWork(getString(if (before != null) R.string.fix_undoing else R.string.fix_applying)) {
+            val (results, changed) = scoringModel.fixCamera(camera, session, ::updateCameraState, ::restoreAfterFailure) ?: return@runWork
+            session.message = if (before != null) getString(R.string.fix_undone) + limitedNotice(results, changed)
+            else String.format(Locale.US, getString(R.string.fix_applied), camera.effective.zoomRatio, camera.effective.exposureEv) + limitedNotice(results, changed)
         }
     }
 
