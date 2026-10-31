@@ -4,9 +4,11 @@ package edu.wisc.cameramate.ui.camera
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.view.View
 import edu.wisc.cameramate.domain.model.FocusPoint
+import edu.wisc.cameramate.domain.model.NormalizedBox
 
 /** Composition grid and short-lived focus feedback; never intercepts camera gestures. */
 class ViewfinderOverlay(context: Context) : View(context) {
@@ -16,6 +18,14 @@ class ViewfinderOverlay(context: Context) : View(context) {
             invalidate()
         }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = Color.rgb(127, 224, 200)
+        strokeWidth = 2 * resources.displayMetrics.density
+        pathEffect = DashPathEffect(floatArrayOf(10 * resources.displayMetrics.density, 6 * resources.displayMetrics.density), 0f)
+    }
+    private var target: NormalizedBox? = null
+    private var targetLabel = ""
     private var point: FocusPoint? = null
     private var title = ""
     private val clearMarker = Runnable {
@@ -31,8 +41,19 @@ class ViewfinderOverlay(context: Context) : View(context) {
         if (value != null) postDelayed(clearMarker, 3000)
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** Dashed "better frame" suggested by the on-device score; null hides it. */
+    fun showTarget(value: NormalizedBox?, label: String) {
+        if (value == target && label == targetLabel) return
+        target = value
+        targetLabel = label
+        contentDescription = if (value == null) null else label
+        invalidate()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        paint.style = Paint.Style.FILL
         paint.strokeWidth = resources.displayMetrics.density
         paint.color = Color.argb(130, 255, 255, 255)
         if (grid) {
@@ -40,6 +61,16 @@ class ViewfinderOverlay(context: Context) : View(context) {
                 canvas.drawLine(width * line / 3f, 0f, width * line / 3f, height.toFloat(), paint)
                 canvas.drawLine(0f, height * line / 3f, width.toFloat(), height * line / 3f, paint)
             }
+        }
+        target?.let {
+            val inset = targetPaint.strokeWidth
+            val left = (it.left * width).toFloat() + inset
+            val top = (it.top * height).toFloat() + inset
+            val radius = 10 * resources.displayMetrics.density
+            canvas.drawRoundRect(left, top, (it.right * width).toFloat() - inset, (it.bottom * height).toFloat() - inset, radius, radius, targetPaint)
+            paint.color = targetPaint.color
+            paint.textSize = 12 * resources.displayMetrics.scaledDensity
+            canvas.drawText(targetLabel, left + radius, top + paint.textSize + radius / 2, paint)
         }
         point?.let {
             paint.color = Color.rgb(127, 224, 200)

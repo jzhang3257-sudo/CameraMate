@@ -26,19 +26,23 @@ import edu.wisc.cameramate.data.local.AnalysisHistoryRepository
 import edu.wisc.cameramate.data.local.CameraMateDatabase
 import edu.wisc.cameramate.data.local.PhotoImport
 import edu.wisc.cameramate.data.local.PhotoStorage
+import edu.wisc.cameramate.data.ml.ShotScorers
 import edu.wisc.cameramate.data.remote.EnhancementClient
+import edu.wisc.cameramate.domain.logic.CameraFeedback
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
 import edu.wisc.cameramate.domain.model.CameraAdjustments
+import edu.wisc.cameramate.domain.model.CameraLimits
+import edu.wisc.cameramate.domain.model.ShotScore
 import edu.wisc.cameramate.ui.camera.CameraScreen
+import edu.wisc.cameramate.ui.camera.ScoreText
 import edu.wisc.cameramate.ui.photo.PhotoPreview
-import edu.wisc.cameramate.ui.viewmodel.SampleScore
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Locale
 import java.util.UUID
-import kotlin.math.roundToInt
-import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -59,6 +63,13 @@ class MainActivity : ComponentActivity() {
     private var busy = false
     private var work: Job? = null
     private var binding: Job? = null
+
+    /** Pending on-device score; separate from [work] so scoring never blocks capture or camera controls. */
+    private var scoring: Job? = null
+
+    /** True when the photo view or Manual mode is waiting for a score; Live refreshes show no progress bar. */
+    private val scoreRequested: Boolean
+        get() = scoring != null && (session.original != null && !session.liveResult || !session.liveGuidance)
     private lateinit var photoPreview: PhotoPreview
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -91,6 +102,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { session.savingState.collect { render() } }
         }
+        lifecycleScope.launch {
+            // A failed preload is not shown; the first score request reports its own error.
+            runCatching { ShotScorers.get(this@MainActivity).warmUp() }
+        }
         /* Generated with the assistance of OpenAI Codex */
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -100,7 +115,7 @@ class MainActivity : ComponentActivity() {
                         !session.saving && (session.original == null || session.liveResult) &&
                         screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING
                     ) {
-                        previewSampleScore()
+                        scoreCurrent()
                     }
                 }
             }
@@ -112,6 +127,12 @@ class MainActivity : ComponentActivity() {
                     when {
                         session.saving -> Unit
                         busy -> cancelWork()
+                        // Back cancels a requested score; an automatic Live refresh must not swallow Back.
+                        scoring != null && !(session.liveGuidance && (session.original == null || session.liveResult)) -> {
+                            cancelScoring()
+                            session.message = getString(R.string.score_cancelled)
+                            render()
+                        }
                         session.original != null -> nextPhoto(false)
                         else -> finish()
                     }
@@ -131,6 +152,7 @@ class MainActivity : ComponentActivity() {
         ready = false
         if (busy) session.message = "Paused. Your photo and previous edit are safe. Try again when ready."
         work?.cancel()
+        cancelScoring()
         binding?.cancel()
         photoPreview.clear()
         if (cameraWasReady) session.desiredCamera = camera.effective
@@ -175,19 +197,26 @@ class MainActivity : ComponentActivity() {
             session,
             busy || session.saving,
             ready,
+            scoreRequested,
             CameraScreen.Events(
-                capture = ::requestCapture, compose = ::compose, score = { previewSampleScore(recordHistory = true) },
+                capture = ::requestCapture, compose = ::compose, score = { scoreCurrent(recordHistory = true) },
                 mode = ::selectGuidanceMode,
                 pauseGuidance = ::toggleLiveGuidance,
                 zoom = { value ->
                     cameraAction("Changing framing...") {
                         camera.cancelFocus()
                         camera.setZoom(value)
+                        session.fixBefore = null
                         session.focusStatus = "Continuous autofocus"
                         screen.overlay.showFocus(null, "")
                     }
                 },
-                exposure = { delta -> cameraAction("Changing exposure...") { camera.setExposure(camera.effective.exposureEv + delta) } },
+                exposure = { delta ->
+                    cameraAction("Changing exposure...") {
+                        camera.setExposure(camera.effective.exposureEv + delta)
+                        session.fixBefore = null
+                    }
+                },
                 focus = { point ->
                     cameraAction("Focusing...") {
                         session.focusStatus = "Tap focus: ${camera.focus(screen.preview, point).replace('_', ' ')}"
@@ -207,13 +236,17 @@ class MainActivity : ComponentActivity() {
                 },
                 choose = { pickPhoto.launch("image/*") }, enhance = ::enhance,
                 compare = { adjusted ->
-                    if (session.liveResult || session.showAdjusted != adjusted) session.sampleScore = null
+                    if (session.liveResult || session.showAdjusted != adjusted) {
+                        cancelScoring()
+                        session.shotScore = null
+                    }
                     session.showAdjusted = adjusted
                     session.liveResult = false
                     render()
                 },
                 live = ::returnToCamera, save = ::savePhoto,
-                next = { nextPhoto(session.imported) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera
+                next = { nextPhoto(session.imported) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera,
+                fix = ::fixCamera
             )
         )
         val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
@@ -236,89 +269,172 @@ class MainActivity : ComponentActivity() {
     /* Generated with the assistance of OpenAI Codex */
     private fun selectGuidanceMode(live: Boolean) {
         if (busy || session.saving || session.liveGuidance == live) return
+        cancelScoring()
         session.liveGuidance = live
         session.liveGuidancePaused = false
-        session.sampleScore = null
-        session.message = getString(if (live) R.string.guidance_live_demo_status else R.string.guidance_manual_demo_status)
-        if (live && ready) previewSampleScore() else render()
+        session.shotScore = null
+        session.message = getString(if (live) R.string.guidance_live_status else R.string.guidance_manual_status)
+        if (live && ready) scoreCurrent() else render()
     }
 
     private fun toggleLiveGuidance() {
         if (busy || session.saving || !session.liveGuidance) return
         session.liveGuidancePaused = !session.liveGuidancePaused
+        if (session.liveGuidancePaused) cancelScoring()
         session.message = getString(
-            if (session.liveGuidancePaused) R.string.guidance_paused_status else R.string.guidance_live_demo_status
+            if (session.liveGuidancePaused) R.string.guidance_paused_status else R.string.guidance_live_status
         )
-        if (!session.liveGuidancePaused && ready) previewSampleScore() else render()
+        if (!session.liveGuidancePaused && ready) scoreCurrent() else render()
     }
 
     private fun returnToCamera() {
         if (busy || session.saving) return
+        cancelScoring()
         session.liveResult = true
-        session.sampleScore = null
-        session.message = getString(if (session.liveGuidance) R.string.guidance_live_demo_status else R.string.guidance_manual_demo_status)
+        session.shotScore = null
+        session.message = getString(if (session.liveGuidance) R.string.guidance_live_status else R.string.guidance_manual_status)
         if (!ready && hasPermission()) startCamera() else render()
     }
 
-    /* Generated with the assistance of OpenAI Codex */
-    private fun previewSampleScore(recordHistory: Boolean = false) {
-        if (busy || session.saving) return
-        val forPhoto = session.original != null && !session.liveResult
-        if (!forPhoto && !ready) return
-
-        val lighting = sampleDimensionScore()
-        val composition = sampleDimensionScore()
-        val framing = sampleDimensionScore()
-        val priority = listOf(
-            getString(R.string.sample_score_lighting) to lighting,
-            getString(R.string.sample_score_composition) to composition,
-            getString(R.string.sample_score_framing) to framing
-        ).minBy { it.second }.first
-        val advice = when (priority) {
-            getString(R.string.sample_score_lighting) -> getString(R.string.sample_advice_lighting)
-            getString(R.string.sample_score_composition) -> getString(R.string.sample_advice_composition)
-            else -> getString(R.string.sample_advice_framing)
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * Scores the live view or the displayed photo with the on-device FrameSense model (AC-04, AC-05, AC-08).
+     * The preview, capture and camera controls stay available; a result is dropped if the view changed meanwhile.
+     */
+    private fun scoreCurrent(recordHistory: Boolean = false) {
+        if (busy || session.saving || scoring != null) return
+        if (session.original != null && !session.liveResult) {
+            val photo = (if (session.showAdjusted) session.adjusted else null) ?: session.original ?: return
+            launchScore(null, photo, null, recordHistory)
+        } else if (ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING) {
+            val frame = screen.preview.bitmap ?: return
+            launchScore(frame, null, session.cameraLimits(camera.effective), recordHistory)
         }
-        val overall = ((lighting + composition + framing) / 3.0 * 10.0).roundToInt() / 10.0
-        val generatedScore = SampleScore(overall, lighting, composition, framing, priority, advice, forPhoto)
-        session.sampleScore = generatedScore
-        session.message = getString(R.string.sample_score_generated_message)
-        if (recordHistory) {
-            val photoPath = if (forPhoto) {
-                (if (session.showAdjusted) session.adjusted else session.original)?.absolutePath
-            } else {
-                null
+    }
+
+    /** Scores [frame] (live view, with [limits]) or decodes and scores [photo] (no camera guidance). */
+    private fun launchScore(frame: Bitmap?, photo: File?, limits: CameraLimits?, recordHistory: Boolean) {
+        val generation = camera.generation
+        val settings = camera.effective
+        if (photo != null || !session.liveGuidance) session.message = getString(R.string.score_running)
+        val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val scorer = ShotScorers.get(this@MainActivity)
+                val result = if (photo != null) scorer.scorePhoto(photo) else scorer.scoreFrame(checkNotNull(frame), checkNotNull(limits))
+                kotlin.coroutines.coroutineContext.ensureActive()
+                val stillCurrent = if (photo != null) {
+                    session.original != null && !session.liveResult
+                } else {
+                    (session.original == null || session.liveResult) && ready && camera.generation == generation && camera.effective == settings
+                }
+                if (stillCurrent) showScore(result, settings, photo, recordHistory)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // AC-12: clear the previous score; the camera or source photo stays available.
+                session.shotScore = null
+                session.message = getString(R.string.score_failed)
+            } finally {
+                if (scoring === kotlin.coroutines.coroutineContext[Job]) scoring = null
+                render()
             }
-            lifecycleScope.launch {
-                try {
-                    scoreHistory.record(
-                        source = if (forPhoto) "PHOTO" else "CAMERA_VIEW",
-                        photoPath = photoPath,
-                        resultKind = "DEMO_RANDOMIZED",
-                        overallScore = overall,
-                        lightingScore = lighting,
-                        compositionScore = composition,
-                        framingScore = framing,
-                        priority = priority,
-                        advice = advice,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    if (session.sampleScore == generatedScore) {
-                        session.message = "Demo score shown; local history could not be saved."
-                        render()
-                    }
+        }
+        scoring = job
+        render()
+        job.start()
+    }
+
+    private fun showScore(result: ShotScore, settings: CameraAdjustments, photo: File?, recordHistory: Boolean) {
+        session.shotScore = result
+        session.scoredCamera = if (photo != null) null else settings
+        if (photo != null || !session.liveGuidance) {
+            session.message = getString(if (photo != null) R.string.score_photo_done else R.string.score_view_done)
+        }
+        if (recordHistory) recordScore(result, photo?.absolutePath)
+    }
+
+    private fun cancelScoring() {
+        scoring?.cancel()
+        scoring = null
+    }
+
+    private fun recordScore(result: ShotScore, photoPath: String?) {
+        val priority = ScoreText.dimension(this, result.priority)
+        val advice = ScoreText.advice(this, result)
+        lifecycleScope.launch {
+            try {
+                scoreHistory.record(
+                    source = if (result.forPhoto) "PHOTO" else "CAMERA_VIEW",
+                    photoPath = photoPath,
+                    resultKind = RESULT_KIND,
+                    overallScore = result.overall,
+                    lightingScore = result.lighting,
+                    compositionScore = result.composition,
+                    framingScore = result.framing,
+                    priority = priority,
+                    advice = advice,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (session.shotScore == result) {
+                    session.message = getString(R.string.score_history_failed)
+                    render()
                 }
             }
         }
-        render()
     }
 
-    private fun sampleDimensionScore(): Double = (Random.nextDouble(6.0, 10.01) * 10.0).roundToInt() / 10.0
+    /* Generated with the assistance of Anthropic Claude */
+    /** One tap applies the score's supported zoom/EV (AC-07); the same button then undoes it. */
+    private fun fixCamera() {
+        if (!ready || busy || session.saving) return
+        val before = session.fixBefore
+        if (before != null) {
+            runWork(getString(R.string.fix_undoing)) {
+                cancelScoring()
+                val changed = CameraFeedback.changedControls(camera.effective, before)
+                val results = camera.apply(before.copy(focusDistanceDiopters = null), resetFocus = false)
+                updateCameraState()
+                session.fixBefore = null
+                session.message = getString(R.string.fix_undone) + limitedNotice(results, changed)
+            }
+            return
+        }
+        val suggestion = session.shotScore?.camera?.takeUnless { it.isEmpty } ?: return
+        if (session.scoredCamera != camera.effective) return
+        runWork(getString(R.string.fix_applying)) {
+            cancelScoring()
+            val current = camera.effective
+            val target = current.copy(
+                zoomRatio = suggestion.zoomRatio ?: current.zoomRatio,
+                exposureEv = suggestion.exposureEv ?: current.exposureEv
+            )
+            val results = try {
+                camera.apply(target, resetFocus = false)
+            } catch (e: Exception) {
+                restoreAfterFailure(current)
+                throw e
+            }
+            updateCameraState()
+            session.fixBefore = current
+            session.message = String.format(
+                Locale.US,
+                getString(R.string.fix_applied),
+                camera.effective.zoomRatio,
+                camera.effective.exposureEv
+            ) + limitedNotice(results, CameraFeedback.changedControls(current, target))
+        }
+    }
+
+    /** Names a device limit only for controls this action actually tried to change. */
+    private fun limitedNotice(results: JSONArray, controls: Set<String>) =
+        if (CameraFeedback.limited(results, controls)) " " + getString(R.string.fix_partial) else ""
 
     /* Generated with the assistance of OpenAI Codex */
     private fun capture() = runWork("Taking your photo...") {
+        // AC-04: taking a photo cancels a pending score.
+        cancelScoring()
         val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
         camera.takePhoto(directory.resolve("original.jpg"), screen.preview)
         selectPhoto(directory, false)
@@ -337,7 +453,8 @@ class MainActivity : ComponentActivity() {
         session.rememberPhoto()
         session.shotPath = directory.absolutePath
         session.resultPath = null
-        session.sampleScore = null
+        cancelScoring()
+        session.shotScore = null
         session.imported = imported
         session.showAdjusted = false
         session.liveResult = false
@@ -395,6 +512,9 @@ class MainActivity : ComponentActivity() {
         ready = false
         session.lensFacing = target
         session.desiredCamera = CameraAdjustments(1.0, 0.0, null)
+        cancelScoring()
+        session.shotScore = null
+        session.fixBefore = null
         session.composeAdvice = ""
         session.focusStatus = "Continuous autofocus"
         screen.overlay.showFocus(null, "")
@@ -412,7 +532,9 @@ class MainActivity : ComponentActivity() {
 
     private fun composeConfirmed() = runWork("Hold your frame steady. AI is choosing focus, framing and exposure...") {
         /* Generated with the assistance of OpenAI Codex */
-        session.sampleScore = null
+        cancelScoring()
+        session.shotScore = null
+        session.fixBefore = null
         check(ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING)
         val snapshot = checkNotNull(screen.preview.bitmap)
         val width = screen.preview.width
@@ -498,6 +620,7 @@ class MainActivity : ComponentActivity() {
         check(ready) { "Camera isn't ready yet. Please try again." }
         val results = camera.apply(CameraAdjustments(1.0, 0.0, null))
         session.desiredCamera = camera.effective
+        session.fixBefore = null
         session.liveResult = true
         session.cameraSummary = ""
         session.composeAdvice = ""
@@ -532,7 +655,8 @@ class MainActivity : ComponentActivity() {
         }
         session.rememberPhoto()
         photoPreview.clear()
-        session.sampleScore = null
+        cancelScoring()
+        session.shotScore = null
         session.imported = false
         session.shotPath = null
         session.resultPath = null
@@ -592,5 +716,9 @@ class MainActivity : ComponentActivity() {
             session.message = "Couldn't display this photo. Choose another photo to continue."
             render()
         }
+    }
+
+    private companion object {
+        const val RESULT_KIND = "ON_DEVICE_FRAMESENSE"
     }
 }

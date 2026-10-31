@@ -11,7 +11,7 @@
 
 ## 1. Architecture Overview
 
-The following diagram describes the planned course architecture. The current app uses native Android Views and CameraX, with Internet access for optional cloud AI Compose. Manual/Live scoring displays local randomized samples; real image scoring remains unimplemented. AI Compose asks before sending a preview to OpenRouter/Gemini; photo enhancement remains unavailable. The planned Compose architecture below is not a description of the current implementation.
+The following diagram describes the planned course architecture. The current app uses native Android Views and CameraX, with Internet access for optional cloud AI Compose. Manual, Live and photo scoring run the team's FrameSense model on the phone with ONNX Runtime; no frame leaves the device for scoring. AI Compose asks before sending a preview to OpenRouter/Gemini; photo enhancement remains unavailable. The planned Compose architecture below is not a description of the current implementation.
 
 ```mermaid
 flowchart LR
@@ -22,7 +22,7 @@ flowchart LR
     VM --> FLOW[Planned analysis coordinator]
     FLOW --> CONTRACT[Shared scoring result contract]
     CONTRACT --> VM
-    FLOW --> MODEL[Scoring adapter - route undecided]
+    FLOW --> MODEL[On-device FrameSense model - ONNX Runtime]
     VM --> PICKER[Android system photo picker]
     VM --> PHOTO[Photo repository]
     PHOTO --> MEDIA[Android MediaStore]
@@ -45,9 +45,11 @@ flowchart LR
 | S11 Camera permission unavailable | Offer device settings, photo selection, or retry | AC-02 |
 | S12 Guidance unavailable | Clear the failed score; offer retry, return to the source, or continue without guidance | AC-12 |
 
-The table above describes the approved wireframe target, not a claim that all screens are implemented. The current app provides camera preview, capture, photo selection, and T-06 sample-score presentation. Manual requests one randomized result; Live refreshes sample values about every three seconds and can pause/resume. These demonstrate the UI rather than actual image analysis. Photo enhancement, setup, settings/help, asynchronous scoring and full recovery flows remain incomplete.
+The table above describes the approved wireframe target, not a claim that all screens are implemented. The current app provides camera preview, capture, photo selection, and on-device scoring (T-11). Manual scores one view when requested; Live rescores about every three seconds and can pause/resume; a captured or selected photo can be scored for future-shot advice. Photo enhancement, setup (S01), settings/help and some recovery flows remain incomplete.
 
-In the current UI, Manual/Live controls appear above the camera preview before capture. Original/Enhanced/Live camera controls select the photo or camera source after a photo exists; they do not select the scoring mode. Camera and photo action buttons share a swipe pager that displays one full button at a time and preserves the selected page during score refreshes. A compact translucent score card shows the overall and dimension values, with Start here advice available through Details. Status occupies one line; tapping Info opens the full message. The preview uses FILL_CENTER, camera controls use a translucent gradient, capture uses the viewfinder aspect ratio, and tap focus maps through PreviewView for the filled frame.
+In the current UI, Manual/Live controls appear above the camera preview before capture. Original/Enhanced/Live camera controls select the photo or camera source after a photo exists; they do not select the scoring mode. Camera and photo action buttons share a swipe pager that displays one full button at a time and preserves the selected page during score refreshes. Status occupies one line; tapping Info opens the full message. The preview uses FILL_CENTER, camera controls use a translucent gradient, capture uses the viewfinder aspect ratio, and tap focus maps through PreviewView for the filled frame.
+
+The translucent score card (S04 and S09 combined) shows the overall score and band, the three dimension scores, and the single Start here line ("Next time" for a photo). To keep the screen simple for beginners, the one-tap camera fix is a button inside the card rather than another swipe action: **Fix it · 1.8x zoom · +0.7 EV** applies the supported values, then the same button becomes **Undo fix** and restores the previous values. Manual zoom/EV changes, Reset, camera switching and AI Compose clear the Undo state. Details expands the You move list, the Camera can adjust list, any control this camera cannot change, and the on-device disclosure. When the model finds a better nearby view, the viewfinder overlay draws a dashed **Better frame** rectangle; it is hidden as soon as zoom or EV differ from the values the frame was scored with.
 
 **Navigation:**
 
@@ -110,9 +112,8 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 
 | State Holder (e.g., ViewModel) | UI State It Exposes | Events It Handles |
 |--------------------------------|---------------------|-------------------|
-| `MainActivity` and `SessionViewModel` (current implementation) | Preview readiness, active operation, camera controls, source photo, prior edit, sample score, Manual/Live selection and pause state | Capture, cancel, reset, import/export, request sample score, switch guidance mode, pause/resume and return to camera |
-| Planned analysis state holder (separate component not implemented) | Real analysis state, validated score and supported guidance; current sample UI state is held in `SessionViewModel` | Coordinate real score requests, cancellation, capture, mode changes, pause/resume and applying supported suggestions |
-| Planned analysis coordinator (not implemented) | Loading, validated scoring result, cancellation, or recoverable error | Score current view/photo, start/stop Live sampling, cancel or retry analysis |
+| `MainActivity` and `SessionViewModel` (current implementation) | Preview readiness, active operation, pending score, camera controls, source photo, prior edit, latest `ShotScore` and the camera settings it was scored with, settings before an active fix, Manual/Live selection and pause state | Capture (cancels a pending score), cancel, reset, import/export, score view/photo, switch guidance mode, pause/resume, Fix it / Undo, and return to camera |
+| Planned analysis state holder (T-14) | Idle, loading, result and recoverable error as one observable state; today this state is spread across `MainActivity` and `SessionViewModel` | Coordinate score requests, cancellation, capture, mode changes, pause/resume and applying supported suggestions |
 
 ## 4. Storage and Data
 
@@ -120,11 +121,38 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 
 | Entity | Key Fields | Source | Stored In |
 |--------|------------|--------|-----------|
-| Scoring result | Overall score, Lighting/Composition/Framing scores, reasons, Start here action, optional supported camera changes, result kind | Sample UI today; future scoring adapter using a shared contract | Room `analysis_history` stores score metadata and a private photo path when available; image bytes remain files |
+| Scoring result (`ShotScore`) | Overall score, Lighting/Composition/Framing scores, Start here dimension, lighting issue, You move hints, supported zoom/EV targets, unsupported controls, better-frame box, photo flag, model version | On-device FrameSense scoring | Room `analysis_history` stores the scores, Start here label and advice text, result kind `ON_DEVICE_FRAMESENSE`, and a private photo path when available; image bytes remain files |
 | Image source | Camera frame or selected photo URI; captured original and save state | Camera preview, Android system photo picker, or capture action | Active workflow uses app-private files; a user may explicitly save a photo to MediaStore |
 | Camera settings (planned) | Supported zoom and exposure values and device-confirmed result | Current Android camera | In-memory camera state; no preference persistence is implemented |
 
-The current `SampleScore` contains overall, lighting, composition and framing values, priority, advice and a photo/camera source flag. Each dimension is randomized between 6.0 and 10.0 on the 0-10 scale; the overall is their mean rounded to one decimal place, and the lowest dimension selects a fixed sample suggestion. User-requested Manual or photo demo results are marked `DEMO_RANDOMIZED` and persisted in Room; automatic Live refreshes remain transient and are not written to history. These scores do not analyze, upload or modify an image. Manual/Live selection and pause state use SavedStateHandle for activity-state restoration. The demo timer runs only while the activity is resumed, the camera is ready and streaming, Live is selected and unpaused, and no photo view or other operation is active. Captures and imported copies are kept in app-private working storage. Saving a capture to MediaStore is an explicit user action; a separate gallery app may apply its own backup settings.
+**How a frame is scored (T-10/T-11).** All constants are provisional and live in `ShotScoring`; they need calibration against real photos (see Open Questions in [spec.md](./spec.md#5-open-questions)).
+
+1. The frame is the PreviewView bitmap (what the user sees) or the selected photo decoded to a 1024 px long edge, then downscaled to a 448 px long edge.
+2. **Composition:** FrameSense (MobileNetV3-Small, GAICv2-trained) scores the current full frame and 36 same-aspect candidate views (scales 0.55/0.68/0.80/0.90 × 3×3 positions). Each view is resized to 224×224 with ImageNet normalization, matching training. The full-frame output (GAIC 1-5 scale, observed 1.6-3.5) maps linearly from 1.5-4.0 to 0-10.
+3. **Framing:** gain = best candidate − full frame. A gain below 0.15 keeps the current frame (framing ≥ 8.8, "hold this framing"). Otherwise framing = 10 − 8 × gain (minimum 2). The best view's centre gives aim/tilt hints (±0.04 dead zone), and its size gives the zoom target (current zoom ÷ view width, rounded to 0.1 and clamped to the device range). If zoom is unsupported or out of range, the user is told to move closer and the control is named.
+4. **Lighting:** from the luminance histogram, penalties for exposure error (needed EV = 2.2 × log2(0.46 ÷ mean luma)), clipped highlights, crushed shadows and low contrast. The EV target is quantized to the device step and range. It is never raised when highlights are already clipped.
+5. **Overall** = mean of the three; the lowest dimension (ties: Lighting, Composition, Framing) is Start here. Bands follow AC-05.
+
+**Example result (T-10).** The values below are what `ShotScoring.assemble` returns with the shipped baseline calibration for this input. The camera view is at 1.0x, 0 EV; the phone supports 1.0-8.0x zoom and -2 to +2 EV in 1/3 EV steps; the frame is well exposed (lighting 9.0, no EV change). The model scores the full frame 3.0, and the upper-right candidate view (55 % size) 3.6. The unit test `ShotScoringTest.documentedExampleResult` checks this exact output, so update both together.
+
+| `ShotScore` field | Meaning | Example |
+|---|---|---|
+| `overall` | Mean of the three dimensions, 0-10, one decimal | `6.7` (band: Needs improvement) |
+| `lighting` | Luminance rules, 0-10 | `9.0` |
+| `composition` | Model score of the current full frame, mapped to 0-10 | `6.0` |
+| `framing` | 10 − penalty × gain of the best nearby view (floor 2) | `5.2` |
+| `priority` | Lowest dimension; drives the single Start here line | `FRAMING` |
+| `lightingIssue` | Dominant lighting problem, used for lighting advice | `NONE` |
+| `moves` | You move: actions only the user can do | `[AIM_RIGHT, TILT_UP]` |
+| `camera` | Camera can adjust: absolute supported targets, `null` = no change; whole field `null` for a photo | `zoomRatio = 1.8, exposureEv = null` |
+| `unsupported` | Controls the score wanted but this camera cannot change | `[]` |
+| `targetBox` | Better frame in normalized view coordinates (left, top, right, bottom), `null` if none | `(0.45, 0.00, 1.00, 0.55)` |
+| `forPhoto` | `true` for a captured/selected photo (future-shot advice, no camera fix) | `false` |
+| `modelVersion` | From the model's calibration | `framesense-mnv3s-baseline-1` |
+
+The score card renders this as **6.7 / 10 · Needs improvement**, *Lighting 9.0 Composition 6.0 Framing 5.2*, and *Start here · Framing: aim a little right, tilt up slightly. Tap Fix it to let the camera help.* It also shows the button **Fix it · 1.8x zoom** and a dashed Better frame over the upper-right part of the view. Details lists *You move: aim a little right, tilt up slightly* and *Camera can adjust: 1.8x zoom*. Room history stores the four scores, `Framing`, the advice sentence, and `ON_DEVICE_FRAMESENSE`.
+
+User-requested Manual or photo results are persisted in Room as `ON_DEVICE_FRAMESENSE`; automatic Live refreshes are transient and are not written to history. Earlier T-06 demo rows remain marked `DEMO_RANDOMIZED`. Scoring never uploads, stores or modifies an image. Manual/Live selection, pause state and the pre-fix camera values use SavedStateHandle; the latest score itself is transient. The Live timer runs only while the activity is resumed, the camera is ready and streaming, Live is selected and unpaused, and no photo view or other operation is active; pausing or leaving cancels the pending score. Captures and imported copies are kept in app-private working storage. Saving a capture to MediaStore is an explicit user action; a separate gallery app may apply its own backup settings.
 
 Planned course requirements: before the first analysis, disclose whether images leave the device and whether a service retains them; explain local image handling and retention choices. Post-shot feedback advises how to improve a future shot; it does not edit the selected image. First-use guidance remains incomplete.
 
@@ -132,7 +160,8 @@ Planned course requirements: before the first analysis, disclose whether images 
 
 | Route | Purpose | Notes |
 |-----|---------|-------|
-| Scoring adapter (planned) | Score a sampled camera view or user-selected photo | The route is undecided; no real scoring model is integrated |
+| On-device FrameSense (`ShotScorer` → `CropRankerScorer` with `CropRankerSpec.FRAMESENSE_BASELINE`) | Score a sampled camera view or a captured/selected photo | `assets/framesense_composition_ranker.onnx` (6.1 MB, SHA-256 `41847adf…70cd8`), input `image [N,3,224,224]`, output `composition_score [N]`; ONNX Runtime CPU, 2 threads, batches of 8; loaded once per process and preloaded at app start. Loading fails with a clear message if the file's input name or shape does not match its spec |
+| Cloud AI Compose (`EnhancementClient`) | Optional one-shot framing/EV/focus plan after confirmation | Unchanged; not used for scoring |
 
 ## 5. Tech Stack
 
@@ -142,7 +171,8 @@ The table below describes the current implementation, including the T-06 sample 
 |---------|------------|
 | UI | Kotlin 2.2.21 and native Android Views, including a ViewFlipper-based swipe pager; no Compose UI in the current app |
 | Navigation | Activity-coordinated camera/photo sources and Manual/Live sample modes; S01-S12 remain target wireframe states |
-| State | AndroidX ViewModel, SavedStateHandle, lifecycle-aware coroutines and an in-memory current SampleScore |
+| State | AndroidX ViewModel, SavedStateHandle, lifecycle-aware coroutines and an in-memory current ShotScore |
+| On-device model | ONNX Runtime Android 1.30.0 (MIT); APK limited to arm64-v8a and x86_64 with compressed native libraries (debug APK about 52 MB) |
 | Local storage | Room score-history metadata, app-private working files and Android MediaStore for user-visible photos |
 | Network access | Internet access for optional AI Compose; debug builds can use a configured demo credential, while release builds require a configured backend |
 | Camera and build | CameraX 1.5.3; minSdk 29, compile/target SDK 36, Gradle 8.13; Java/Kotlin target 17, Gradle JDK 21 verified locally |
@@ -156,7 +186,9 @@ These are planned course product decisions retained from T-04. Some differ from 
 | Manual and Live are modes of one camera interface | Separate screens or separate capture flows | Keep capture behavior consistent; Live can pause/resume without leaving the camera |
 | Show Lighting, Composition, and Framing scores with one Start here action | Present several equally prominent recommendations | User feedback said several suggestions compete for attention; prioritize one actionable improvement |
 | Separate You move advice from Camera can adjust settings | Let the app imply it can solve all composition problems | Physical movement is performed by the user; the app applies only supported exposure or zoom values |
-| Use one scoring result contract for external API and team-model adapters | Couple the UI to one provider | The project has not selected a route; a shared result keeps the UI independent while feasibility is tested |
+| Use one scoring result contract (`ShotScore`) behind a `ShotScorer` interface, with per-model settings in `CropRankerSpec` | Couple the UI to one provider; hard-code model constants in the scorer | A retrained model changes only the asset and one spec; a different model type adds one `ShotScorer` implementation. The UI and history do not change |
+| Score on the phone with the team's FrameSense model (T-09) | Gemini via OpenRouter (already used by AI Compose) | Team decision on 2026-10-31: no upload or per-request cost, works offline, and makes ~3 s Live sampling affordable. Trade-off: the baseline model is weak (test SRCC ≈ 0.15) and only scores composition, so lighting uses rules and all thresholds are provisional |
+| One Fix it / Undo button inside the score card | A separate Apply action and a separate Reset in the swipe pager | Team judgement (not yet user-tested): extra buttons make the screen harder for beginners; one button that changes state keeps the action next to the advice it applies |
 | Use the system photo picker and save captures only after explicit Save | Broad photo-library access or automatic upload/save | Expose only a selected image and preserve user control over image handling |
 | Keep post-shot evaluation as future-shot guidance, not photo editing | Add an automatic retouching workflow | Matches the project specification and keeps pre-shot guidance as the primary feature |
 | Overall score aggregation and model route | Rounded mean or calibrated weights; external API or team model | The PDF shows a rounded-mean example, but scoring weights, calibration and the model route remain open decisions |
@@ -171,20 +203,21 @@ The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-a
 | Package | Responsibility | Main classes |
 |----------|----------------|--------------|
 | `ui` | Activity entry point and app-level UI coordination | `MainActivity` |
-| `ui.camera` | Camera screen, camera controls, and viewfinder overlay | `CameraScreen`, `CameraControls`, `ViewfinderOverlay` |
+| `ui.camera` | Camera screen, camera controls, viewfinder overlay, and score wording | `CameraScreen`, `CameraControls`, `ViewfinderOverlay`, `ScoreText` |
 | `ui.photo` | Photo preview presentation | `PhotoPreview` |
-| `ui.viewmodel` | Retained camera/session and sample-score state | `SessionViewModel`, `SampleScore` |
+| `ui.viewmodel` | Retained camera/session, latest score, and fix/undo state | `SessionViewModel` |
 | `camera` | CameraX binding, capture, focus, zoom, and exposure controls | `CameraSession` |
-| `data.local` | Photo import, local working files, and export | `PhotoImport`, `PhotoStorage` |
+| `data.local` | Photo import, local working files, export, and score history | `PhotoImport`, `PhotoStorage`, `AnalysisHistoryRepository` |
+| `data.ml` | On-device model inference with ONNX Runtime and the choice of model | `ShotScorer`, `ShotScorers`, `CropRankerScorer`, `CropRankerSpec` |
 | `data.remote` | Client for configured cloud composition requests | `DirectAiRequest`, `EnhancementClient` |
-| `domain.model` | Composition and adjustment plan data/contracts | `ComposePlan`, `AdjustmentPlan` |
-| `domain.logic` | Camera feedback and composition geometry calculations | `CameraFeedback`, `CompositionGeometry` |
+| `domain.model` | Scoring result and composition/adjustment plan contracts | `ShotScore`, `ComposePlan`, `AdjustmentPlan` |
+| `domain.logic` | Scoring rules, camera feedback, and composition geometry | `ShotScoring`, `CameraFeedback`, `CompositionGeometry` |
 | `image` | Bounded bitmap decoding and local image adjustments | `ImagePipeline` |
 | `core.json` | Strict JSON parsing shared by plan validation | `StrictJson` |
 
 This package move clarifies file ownership but does not yet make the layers independently replaceable: `MainActivity` still coordinates several UI, camera, and photo flows. The plan and adjustment models currently include their JSON parsing/serialization contract, and camera feedback consumes camera-result JSON.
 
-`MainActivity` coordinates user actions and the lifecycle-bound sample-score timer; `SessionViewModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. The camera UI classes render the filled preview, translucent scoring overlay, source/mode controls and swipe actions. Sample scoring stays local and does not perform image analysis.
+`MainActivity` coordinates user actions, the lifecycle-bound Live timer, and one pending score job that is separate from other camera work, so scoring never blocks capture or camera controls. `SessionViewModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. `MainActivity` obtains a `ShotScorer` from `ShotScorers`; `CropRankerScorer` runs the model off the main thread; `ShotScoring` turns model outputs and frame brightness into a `ShotScore` and is plain Kotlin covered by unit tests. The camera UI classes render the filled preview, translucent score card, source/mode controls and swipe actions.
 
 AI Compose asks for confirmation before sending a preview to the configured service through `EnhancementClient`; its restored route still needs an end-to-end test. Photo enhancement displays an unavailable message. Manual focus, zoom and exposure controls remain available. The app cannot physically move the phone or guarantee optical lens switching.
 
@@ -192,18 +225,31 @@ Photo import and saving use `data.local.PhotoImport` and `data.local.PhotoStorag
 
 ## Analysis service decision
 
-AI Compose sends a camera preview frame to the configured service after confirmation; the prototype uses OpenRouter/Gemini. The debug build can use a configured demo credential; release builds require a configured HTTPS backend. Captured photos and Room history remain on the device. The existing scoring UI is randomized; an actual scoring approach remains to be selected and implemented. A user's separate gallery or backup app may synchronize a photo the user explicitly saves to Photos.
+**Scoring (T-09, 2026-10-31):** the team chose its own FrameSense model, run on the phone, over a cloud vision API. Frames used for scoring never leave the device and are not stored; only the score metadata of user-requested results is written to Room. The model is the experimental GAICv2 baseline from the separate FrameSense project (official test split: MAE 0.635, mean per-image SRCC 0.149). Scores are guidance, not an objective photography standard, and the card says the model is experimental. Improving the model means retraining and replacing the ONNX asset; the `ShotScore` contract and UI do not change.
+
+**Replacing the model.** All model-specific values live in `code/app/src/main/java/edu/wisc/cameramate/data/ml/CropRankerSpec.kt`.
+
+| New model | What to change |
+|---|---|
+| Same FrameSense architecture, retrained (exported with `framesense/scripts/export.py`) | Replace the `.onnx` file in `app/src/main/assets`. In its spec, update `modelVersion` and re-check `rawLow`/`rawHigh` against the new output range (score a few dark, ordinary and well-composed photos). Update the SHA-256 in `THIRD_PARTY_NOTICES.md` |
+| Different backbone, still "one crop in, one score out" | Add the asset and a new `CropRankerSpec` (input name, size, mean/std, calibration). Point `CropRankerSpec.CURRENT` at it |
+| Different model type, e.g. the FrameSense context-aware ranker (full image plus box list, ROIAlign) | Write a new `ShotScorer` implementation that feeds the image and the `ShotScoring.candidates()` boxes and returns `ShotScoring.assemble(...)`. Return it from `ShotScorers.get`. First confirm the exported ONNX graph, including RoiAlign, runs in ONNX Runtime |
+| Model that predicts lighting or framing directly | Additionally change how `ShotScoring.assemble` combines dimensions; `ShotScore` and the UI stay the same |
+
+Run `testDebugUnitTest` afterwards: `CropRankerSpecTest` checks that the asset named by `CURRENT` exists. The input/output shape check runs when the app first loads the model.
+
+**AI Compose** sends a camera preview frame to the configured service after confirmation; the prototype uses OpenRouter/Gemini. The debug build can use a configured demo credential; release builds require a configured HTTPS backend. Captured photos and Room history remain on the device. A user's separate gallery or backup app may synchronize a photo the user explicitly saves to Photos.
 
 ## Current prototype differences
 
-| Planned course behavior | Imported prototype |
+| Planned course behavior | Current implementation |
 |---|---|
-| Overall and dimension scores | Randomized sample UI implemented in T-06; real scoring and calibration remain pending |
-| Manual/Live scoring guidance | Mode selection, three-second sample refresh and pause/resume demonstrated; no real Live image analysis |
-| Separate apply action after guidance | AI Compose can apply supported settings after cloud analysis; real scoring guidance remains unimplemented |
+| Overall and dimension scores | On-device FrameSense scores (T-11); calibration constants are provisional and the baseline model is weak |
+| Manual/Live scoring guidance | Manual scores on request; Live rescores about every 3 s with pause/resume; leaving or pausing stops inference |
+| Separate apply action after guidance | One Fix it / Undo button applies or reverts the supported zoom/EV; AI Compose remains a separate cloud action |
 | Unsaved capture preview before saving | Capture stays in app-private storage; user can explicitly save to Photos |
-| Post-shot advice without editing | Real photo guidance is not implemented; photo enhancement is unavailable |
-| First-use analysis privacy explanation | Not yet completed to the specified acceptance criterion |
+| Post-shot advice without editing | Photo score with "Next time" advice; the photo is never modified; photo enhancement is unavailable |
+| First-use analysis privacy explanation | The score card states that scoring is on-device; the first-use setup screen (AC-01) is not implemented |
 
 The specification remains the planned target. Importing the prototype does not mark these criteria complete or silently revise the final scope. Product decisions and follow-up tasks must resolve the differences.
 
@@ -215,4 +261,4 @@ The course logo source remains in `docs/assets/icon`. T-05 retains the course la
 
 ## Verification status
 
-Historical prototype testing includes OnePlus 13R. On 2026-10-27, the T-06 debug build and installation passed on the Medium Phone API 36 emulator using JDK 21. Selected scoring-UI, mode-switching, pause/resume, source-navigation, focus and capture checks are recorded in [docs/TESTING.md](./docs/TESTING.md). Automated tests and lint have not been rerun for T-06; real scoring, enhanced-image comparison and complete course acceptance coverage are not claimed as verified.
+Historical prototype testing includes OnePlus 13R. On 2026-10-27, the T-06 debug build and installation passed on the Medium Phone API 36 emulator using JDK 21. Selected scoring-UI, mode-switching, pause/resume, source-navigation, focus and capture checks are recorded in [docs/TESTING.md](./docs/TESTING.md). Automated tests and lint have not been rerun for T-06; real scoring, enhanced-image comparison and complete course acceptance coverage are not claimed as verified. On 2026-10-31, T-09 to T-11 on-device scoring was built, unit-tested and exercised on the same emulator; see [docs/TESTING.md](./docs/TESTING.md). It has not yet been run on a physical phone.

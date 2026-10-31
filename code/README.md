@@ -1,6 +1,6 @@
 # CameraMate
 
-An Android camera prototype with local sample scoring and cloud AI Compose.
+An Android camera prototype with on-device FrameSense scoring and cloud AI Compose.
 
 ## Version 0.1 snapshot
 
@@ -9,6 +9,8 @@ package version **0.4 (versionCode 4)**. See [CHANGELOG.md](CHANGELOG.md) for th
 
 ## Features
 
+- Manual, Live (about every 3 s) and photo scoring with the FrameSense ONNX model on the phone: overall 0-10, Lighting/Composition/Framing, one Start here action, and a dashed "Better frame" on the viewfinder.
+- **Fix it** applies the supported zoom/EV from the latest score in one tap; the same button then offers **Undo fix**.
 - Live CameraX preview, front/rear camera switching, tap-to-focus and AF/AE metering.
 - Device-supported zoom presets, pinch-to-zoom, exposure-compensation steps, flash modes and composition grid.
 - AI Compose asks for confirmation before sending a preview frame to OpenRouter/Gemini. Photo enhancement is unavailable.
@@ -21,7 +23,7 @@ package version **0.4 (versionCode 4)**. See [CHANGELOG.md](CHANGELOG.md) for th
 
 ## Storage and cloud composition
 
-AI Compose requires Internet access and sends a preview frame only after confirmation. For a debug build, configure `OPENROUTER_API_KEY` in the environment or `backend/.env`. The debug credential is embedded in the APK, so do not distribute it. Release builds require a configured HTTPS backend. Captured photos stay in app-private storage until the user chooses Save to Photos; separate gallery apps may back them up. Manual/Live scores are randomized demonstrations saved in the local Room history when requested. Real scoring is not implemented.
+AI Compose requires Internet access and sends a preview frame only after confirmation. For a debug build, configure `OPENROUTER_API_KEY` in the environment or `backend/.env`. The debug credential is embedded in the APK, so do not distribute it. Release builds require a configured HTTPS backend. Captured photos stay in app-private storage until the user chooses Save to Photos; separate gallery apps may back them up. Scoring runs on the phone and never uploads or stores the frame; Manual and photo results are saved in the local Room history, Live refreshes are not. The FrameSense model is an experimental baseline and its thresholds are provisional.
 
 ## Build and run
 
@@ -42,6 +44,8 @@ The optional backend is used only when a service URL is configured; the default 
 - `CameraScreen`, `CameraControls`, `ViewfinderOverlay`: preview, controls, gestures and feedback.
 - `MainActivity`, `SessionViewModel`: workflows, lifecycle cancellation and retained user choices.
 - `CameraMateDatabase`, `AnalysisHistoryRepository`: on-device score-history metadata.
+- `ShotScorer`, `CropRankerScorer`, `CropRankerSpec`: on-device inference and the per-model settings (see "Replacing the model" in the project design.md).
+- `ShotScoring`, `ShotScore`, `ScoreText`: scoring rules, result contract and wording.
 - `DirectAiRequest`, `EnhancementClient`: configured cloud requests and response validation for AI Compose.
 - `ComposePlan`, `AdjustmentPlan`, `StrictJson`: strict parsing, schemas and numeric validation.
 - `CompositionGeometry`: subject coordinate remapping and letterbox exclusion.

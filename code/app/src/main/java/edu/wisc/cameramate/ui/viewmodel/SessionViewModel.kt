@@ -5,19 +5,11 @@ import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import edu.wisc.cameramate.domain.model.CameraAdjustments
+import edu.wisc.cameramate.domain.model.CameraLimits
+import edu.wisc.cameramate.domain.model.ShotScore
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
-data class SampleScore(
-    val overall: Double,
-    val lighting: Double,
-    val composition: Double,
-    val framing: Double,
-    val priority: String,
-    val advice: String,
-    val forPhoto: Boolean
-)
 
 /** Retains camera settings and photo selection across activity recreation. */
 class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
@@ -41,7 +33,19 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         set(value) {
             savedState["composeAdvice"] = value
         }
-    var sampleScore: SampleScore? = null
+    /* Generated with the assistance of Anthropic Claude */
+    /** Latest on-device score; transient, so a recreated activity starts unscored. */
+    var shotScore: ShotScore? = null
+
+    /** Camera settings the [shotScore] frame was taken with; the target box is only valid while they still match. */
+    var scoredCamera: CameraAdjustments? = null
+
+    /** Settings before the one-tap fix, so Undo can restore them; null when no fix is active. */
+    var fixBefore: CameraAdjustments?
+        get() = savedState.get<DoubleArray>("fixBefore")?.let { readCamera("fixBefore") }
+        set(value) {
+            if (value == null) savedState.remove<DoubleArray>("fixBefore") else writeCamera("fixBefore", value)
+        }
     var liveGuidance: Boolean
         get() = savedState["liveGuidance"] ?: false
         set(value) {
@@ -60,6 +64,18 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     var exposureStep: Double = 0.3333333333
     var hasFlash: Boolean = false
     var canFlip: Boolean = false
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Supported range of the bound camera, combined with its current [effective] values, for scoring. */
+    fun cameraLimits(effective: CameraAdjustments) = CameraLimits(
+        zoomRatio = effective.zoomRatio,
+        zoomMin = zoomMin,
+        zoomMax = zoomMax,
+        exposureEv = effective.exposureEv,
+        exposureMin = exposureMin,
+        exposureMax = exposureMax,
+        exposureStep = exposureStep
+    )
 
     private val savingMutable = MutableStateFlow(false)
     val savingState = savingMutable.asStateFlow()

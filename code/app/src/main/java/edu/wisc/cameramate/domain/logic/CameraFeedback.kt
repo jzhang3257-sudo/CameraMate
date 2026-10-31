@@ -31,5 +31,16 @@ object CameraFeedback {
         }.joinToString(" ")
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** Camera result control names whose value differs between two settings. */
+    fun changedControls(from: CameraAdjustments, to: CameraAdjustments): Set<String> = buildSet {
+        if (abs(from.zoomRatio - to.zoomRatio) > 0.001) add("zoomRatio")
+        if (abs(from.exposureEv - to.exposureEv) > 0.001) add("exposureEv")
+    }
+
+    /** True when the device limited or failed any of [controls]; other controls in [results] are ignored. */
+    fun limited(results: JSONArray, controls: Set<String>): Boolean = (0 until results.length()).map { results.getJSONObject(it) }
+        .any { it.optString("control") in controls && it.optString("status") != "applied" }
+
     private fun format(value: Double) = String.format(Locale.US, "%.2f", value)
 }
