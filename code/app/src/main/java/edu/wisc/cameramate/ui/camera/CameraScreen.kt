@@ -22,6 +22,7 @@ import edu.wisc.cameramate.R
 import edu.wisc.cameramate.domain.model.CameraSuggestion
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
+import edu.wisc.cameramate.ui.viewmodel.ScoringState
 import java.util.Locale
 
 class CameraScreen(context: Context) : LinearLayout(context) {
@@ -212,7 +213,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
     }
 
-    fun render(model: SessionViewModel, busy: Boolean, ready: Boolean, scoreRequested: Boolean, events: Events) {
+    fun render(model: SessionViewModel, busy: Boolean, ready: Boolean, scoringState: ScoringState, events: Events) {
         val hasPhoto = model.original != null
         val hasEdit = model.adjusted != null
         val live = !hasPhoto || model.liveResult
@@ -232,7 +233,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         overlay.visibility = if (live) VISIBLE else GONE
         overlay.grid = model.grid
         renderPresentation(model, busy, ready, hasEdit, live)
-        renderProgress(busy, scoreRequested)
+        renderProgress(busy, scoringState == ScoringState.Loading && (model.original != null && !model.liveResult || !model.liveGuidance))
         renderScore(model, busy, ready, live)
         renderGuidanceModes(model, busy, events, live)
         renderTabs(model, busy, events, hasPhoto, hasEdit, live)

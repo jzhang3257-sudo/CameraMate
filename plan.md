@@ -26,6 +26,9 @@ Keep this list short. Each team member should have no more than one or two activ
 | T-09 | Compare and prototype single-photo scoring options | Decision: on-device FrameSense model (team-owned); see [design.md](./design.md#analysis-service-decision) | Junkai Zhang | [#2](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/2) / `feature/T-09-11-on-device-scoring` |
 | T-10 | Define the photo scoring result format | `ShotScore` contract shared by UI and history (AC-05, AC-06) | Junkai Zhang | [#3](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/3) / `feature/T-09-11-on-device-scoring` |
 | T-11 | Connect one photo to the selected scoring model | On-device Manual/Live/photo scoring and one-tap Fix it / Undo (AC-04 to AC-08, AC-12) | Junkai Zhang | [#4](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/4), [#18](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/18) / `feature/T-09-11-on-device-scoring` |
+| T-14 | Add ViewModel state for photo scoring | Idle, loading, result, recoverable error; scoring and Fix it / Undo orchestration | Bowen Zheng | [#7](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/7) / `feature/T-14-scoring-viewmodel` |
+
+T-14 state transitions: Idle → Loading → Result on a current successful score, or Loading → RecoverableError on a current failure. A new score retries from error; cancel, mode change, capture, or leaving the screen returns to Idle. Stale results are discarded when the camera generation or settings change. The scoring screen observes the ViewModel state; T-15 will drive the score card and its in-card retry from it after T-14 is merged.
 
 T-09 to T-11 are delivered together on one branch, based on `main` after the T-08 merge (!11), because the result format and model integration depend on the route decision. Issue #18 tracks the one-tap Fix it / Undo part (AC-06, AC-07). The scopes of #6 to #9 (T-13 to T-16) were updated on GitLab on 2026-10-31 to build on this work; T-14/T-15 (Bowen Zheng) start from `ShotScore` and the existing score card.
 
@@ -39,7 +42,6 @@ T-06 used OpenAI Codex assistance; generated code includes the required inline a
 |----|------|------------|-------|-------|
 | T-12 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
 | T-13 | Route captured or selected photos to analysis | Preserve both photo entry paths and source files | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
-| T-14 | Add ViewModel state for photo scoring | Idle, loading, result, and recoverable error state | Bowen Zheng | [#7](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/7) |
 | T-15 | Display photo scores and shooting guidance | Render scores, priority advice, loading, and error states | Bowen Zheng | [#8](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/8) |
 | T-16 | Explain photo handling before first analysis | Route-specific privacy explanation and cancel choice | Chunyu Song | [#9](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/9) |
 
