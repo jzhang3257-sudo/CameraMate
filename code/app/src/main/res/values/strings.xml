@@ -17,7 +17,7 @@
     <string name="photo_preview">Photo preview</string>
     <string name="photo_saved_status">Photo saved</string>
     <string name="photo_ready_status">Photo ready</string>
-    <string name="photo_enhance_notice">Enhance uploads this photo for AI editing</string>
+    <string name="photo_enhance_notice">Photo enhancement is currently unavailable</string>
     <string name="camera_status_summary">%1$s  ·  Info</string>
     <string name="camera_ready_status">Ready</string>
     <string name="camera_sample_status">Demo score · 0–10</string>

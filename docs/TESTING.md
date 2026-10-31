@@ -1,5 +1,13 @@
 # Testing
 
+## T-08 local history and AI Compose — 2026-10-30
+
+- The user reports running the updated app without an obvious problem. Specific database persistence, camera controls, and cloud request results were not supplied and are not claimed as verified.
+- An earlier Room-only Android Studio `:app:assembleDebug` build succeeded before the subsequent cloud and UI changes.
+- A later CLI build and unit-test attempt stopped before compilation because Gradle could not establish a loopback connection.
+- Still to verify: a manual or photo demo score persists across restart; AI Compose confirms before sending, cancellation sends nothing, and a configured service returns and applies a valid plan. Capture remains app-private until the user saves to Photos; enhancement is unavailable.
+- A separate gallery or backup application may synchronize photos saved to the device gallery according to its settings.
+
 ## T-05 migration status
 
 No fresh build, automated tests or device checks were performed for this migration. Historical prototype verification is recorded in [code/README.md](../code/README.md#validation-and-limits); it does not establish that the migrated branch passes. The template examples below are not actual test results.

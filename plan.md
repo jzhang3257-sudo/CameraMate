@@ -23,7 +23,7 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-07 | Organize camera UI and supporting code into clear packages; document package ownership | Maintainability and discoverable package boundaries; no intended behavior change | Junkai Zhang / Bocheng Zou | [#10](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/10) / `feature/T-07-organize-camera-files` |
+| T-08 | Add local score history database (M1) | Store demo score records and optional private photo paths using Room | Junkai Zhang / Chunyu Song | Issue pending / `feature/T-08-score-history-database` |
 
 T-05 was merged as MR !6 on 2026-10-27. Its import task is complete, while the prototype gaps it documented remain unresolved. T-06 was merged as MR !9 on 2026-10-27; it provides randomized sample-score presentation and Manual/Live UI only. Real photo scoring and calibration remain pending. Both tasks are listed under Done.
 
@@ -33,14 +33,14 @@ T-06 used OpenAI Codex assistance; generated code includes the required inline a
 
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
-| T-08 | Compare and prototype single-photo scoring options | Choose and document a feasible scoring route | Junkai Zhang | [#2](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/2) |
-| T-09 | Define the photo scoring result format | Shared analysis/UI result fields and example | Junkai Zhang | [#3](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/3) |
-| T-10 | Connect one photo to the selected scoring model | Single-photo request and result parsing | Junkai Zhang | [#4](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/4) |
-| T-11 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
-| T-12 | Route captured or selected photos to analysis | Preserve both photo entry paths and source files | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
-| T-13 | Add ViewModel state for photo scoring | Idle, loading, result, and recoverable error state | Bowen Zheng | [#7](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/7) |
-| T-14 | Display photo scores and shooting guidance | Render scores, priority advice, loading, and error states | Bowen Zheng | [#8](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/8) |
-| T-15 | Explain photo handling before first analysis | Route-specific privacy explanation and cancel choice | Chunyu Song | [#9](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/9) |
+| T-09 | Compare and prototype single-photo scoring options | Choose and document a feasible scoring route | Junkai Zhang | [#2](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/2) |
+| T-10 | Define the photo scoring result format | Shared analysis/UI result fields and example | Junkai Zhang | [#3](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/3) |
+| T-11 | Connect one photo to the selected scoring model | Single-photo request and result parsing | Junkai Zhang | [#4](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/4) |
+| T-12 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
+| T-13 | Route captured or selected photos to analysis | Preserve both photo entry paths and source files | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
+| T-14 | Add ViewModel state for photo scoring | Idle, loading, result, and recoverable error state | Bowen Zheng | [#7](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/7) |
+| T-15 | Display photo scores and shooting guidance | Render scores, priority advice, loading, and error states | Bowen Zheng | [#8](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/8) |
+| T-16 | Explain photo handling before first analysis | Route-specific privacy explanation and cancel choice | Chunyu Song | [#9](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/9) |
 
 These M2 tasks are queued in GitLab and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.
 
@@ -74,3 +74,4 @@ Move tasks here when they are merged. Record AI assistance for each task as requ
 | T-04 | Complete design documentation from the approved specification and wireframes | 2026-10-27 | !7 | OpenAI Codex |
 | T-05 | Import camera prototype and document integration gaps | 2026-10-27 | !6 | OpenAI Codex |
 | T-06 | Add Manual/Live sample-scoring modes and camera UI updates | 2026-10-27 | !9 | OpenAI Codex |
+| T-07 | Organize camera UI and supporting code into clear packages; document package ownership | 2026-10-29 | !10 | OpenAI Codex |

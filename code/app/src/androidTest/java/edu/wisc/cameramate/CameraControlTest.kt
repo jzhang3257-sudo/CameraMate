@@ -3,6 +3,7 @@ package edu.wisc.cameramate
 
 import edu.wisc.cameramate.camera.CameraSession
 import edu.wisc.cameramate.domain.model.CameraAdjustments
+import edu.wisc.cameramate.ui.MainActivity
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry

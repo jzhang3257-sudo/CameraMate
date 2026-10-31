@@ -64,9 +64,9 @@ class ImagePipelineTest {
     }
 
     @Test
-    fun decoderHonorsExifRotationAndUploadHasNoLocationMetadata() {
+    fun decoderHonorsExifRotationAndEncodedJpegHasNoLocationMetadata() {
         val original = fixture()
-        val upload = File(original.parentFile, "upload-test.jpg")
+        val encoded = File(original.parentFile, "encoded-test.jpg")
         try {
             ExifInterface(original.absolutePath).apply {
                 setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
@@ -78,11 +78,11 @@ class ImagePipelineTest {
             assertEquals(40, decoded.width)
             assertEquals(80, decoded.height)
             decoded.recycle()
-            upload.writeBytes(ImagePipeline.uploadJpeg(original))
-            assertNull(ExifInterface(upload.absolutePath).getAttribute(ExifInterface.TAG_GPS_LATITUDE))
+            encoded.writeBytes(ImagePipeline.encodeJpegForAnalysis(original))
+            assertNull(ExifInterface(encoded.absolutePath).getAttribute(ExifInterface.TAG_GPS_LATITUDE))
         } finally {
             original.delete()
-            upload.delete()
+            encoded.delete()
         }
     }
 
