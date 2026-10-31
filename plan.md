@@ -23,7 +23,11 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-08 | Add local score history database (M1) | Store demo score records and optional private photo paths using Room | Junkai Zhang / Chunyu Song | Issue pending / `feature/T-08-score-history-database` |
+| T-09 | Compare and prototype single-photo scoring options | Decision: on-device FrameSense model (team-owned); see [design.md](./design.md#analysis-service-decision) | Junkai Zhang | [#2](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/2) / `feature/T-09-11-on-device-scoring` |
+| T-10 | Define the photo scoring result format | `ShotScore` contract shared by UI and history (AC-05, AC-06) | Junkai Zhang | [#3](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/3) / `feature/T-09-11-on-device-scoring` |
+| T-11 | Connect one photo to the selected scoring model | On-device Manual/Live/photo scoring and one-tap Fix it / Undo (AC-04 to AC-08, AC-12) | Junkai Zhang | [#4](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/4), [#18](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/18) / `feature/T-09-11-on-device-scoring` |
+
+T-09 to T-11 are delivered together on one branch, based on `main` after the T-08 merge (!11), because the result format and model integration depend on the route decision. Issue #18 tracks the one-tap Fix it / Undo part (AC-06, AC-07). The scopes of #6 to #9 (T-13 to T-16) were updated on GitLab on 2026-10-31 to build on this work; T-14/T-15 (Bowen Zheng) start from `ShotScore` and the existing score card.
 
 T-05 was merged as MR !6 on 2026-10-27. Its import task is complete, while the prototype gaps it documented remain unresolved. T-06 was merged as MR !9 on 2026-10-27; it provides randomized sample-score presentation and Manual/Live UI only. Real photo scoring and calibration remain pending. Both tasks are listed under Done.
 
@@ -33,9 +37,6 @@ T-06 used OpenAI Codex assistance; generated code includes the required inline a
 
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
-| T-09 | Compare and prototype single-photo scoring options | Choose and document a feasible scoring route | Junkai Zhang | [#2](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/2) |
-| T-10 | Define the photo scoring result format | Shared analysis/UI result fields and example | Junkai Zhang | [#3](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/3) |
-| T-11 | Connect one photo to the selected scoring model | Single-photo request and result parsing | Junkai Zhang | [#4](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/4) |
 | T-12 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
 | T-13 | Route captured or selected photos to analysis | Preserve both photo entry paths and source files | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
 | T-14 | Add ViewModel state for photo scoring | Idle, loading, result, and recoverable error state | Bowen Zheng | [#7](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/7) |
@@ -75,3 +76,4 @@ Move tasks here when they are merged. Record AI assistance for each task as requ
 | T-05 | Import camera prototype and document integration gaps | 2026-10-27 | !6 | OpenAI Codex |
 | T-06 | Add Manual/Live sample-scoring modes and camera UI updates | 2026-10-27 | !9 | OpenAI Codex |
 | T-07 | Organize camera UI and supporting code into clear packages; document package ownership | 2026-10-29 | !10 | OpenAI Codex |
+| T-08 | Add local score history database | 2026-10-31 | !11 | OpenAI Codex |

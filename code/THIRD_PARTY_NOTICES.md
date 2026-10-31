@@ -22,3 +22,15 @@ CameraMate studies and adapts permissively licensed CameraX patterns. It is not 
 EV Cam was evaluated but its checked-out commit had no standalone license file. No implementation is copied from that candidate.
 
 The downloaded reference repositories are development-only and excluded from the APK and Git through tmp/.
+
+# On-device scoring
+
+## ONNX Runtime
+- Artifact: com.microsoft.onnxruntime:onnxruntime-android:1.30.0 (Maven Central), bundled in the APK.
+- Repository: https://github.com/microsoft/onnxruntime
+- License: MIT. Copyright (c) Microsoft Corporation.
+
+## FrameSense composition model
+- Asset: app/src/main/assets/framesense_composition_ranker.onnx (SHA-256 41847adf2b1754993d55b4e3c90207ac80073cc6b7646cbe4d90d38049970cd8).
+- Trained by the team's separate FrameSense project from torchvision's ImageNet-pretrained MobileNetV3-Small (BSD-3-Clause) on the GAICv2 grid-anchor cropping dataset.
+- GAICv2 was released by its authors for research use; check its terms before any non-course distribution of the model.

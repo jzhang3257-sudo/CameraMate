@@ -68,11 +68,10 @@ Each criterion describes behavior visible to a tester without reading the implem
 
 ## 5. Open Questions
 
-- Which analysis route will ship: an external visual AI API, the team's own model, or a runtime choice between both adapters?
-- For the selected route, do sampled images leave the phone, are they retained by any service, and what exact consent wording is required?
-- What authentication mechanism, endpoint, model, cost limit, and rate limit will the external adapter use?
-- Can the team's own model meet acceptable latency and quality on the available phones, or does it require remote deployment?
+- ~~Which analysis route will ship?~~ Decided 2026-10-31 (T-09): the team's own FrameSense model, run on the phone. See [design.md](./design.md#analysis-service-decision).
+- ~~Do sampled images leave the phone?~~ Not for scoring: frames are scored on the device and not stored. The exact first-use (AC-01) wording is still open; AI Compose remains a separate, confirmed cloud upload.
+- Does the on-device model meet acceptable latency and quality on the available phones? On the API 36 emulator, a score takes about 1-2 s after the model is loaded; the three test phones are not yet measured. The baseline model's ranking quality is weak and needs retraining before results are presented as reliable.
 - Which Android camera library and which exposure/zoom controls are supported consistently across the three available test phones?
-- What final weights combine lighting, composition, and framing into the overall score, and what calibration dataset or review process will determine them?
+- What final weights combine lighting, composition, and framing into the overall score, and what calibration dataset or review process will determine them? The current equal weights and the thresholds in `ShotScoring` are provisional.
 - What measured latency, battery-use, and network-use thresholds will define acceptable Manual and Live performance?
 - Should guidance preferences persist across launches, and if so, which settings are stored locally?

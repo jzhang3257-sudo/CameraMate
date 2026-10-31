@@ -19,8 +19,8 @@ import androidx.camera.view.PreviewView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import edu.wisc.cameramate.R
+import edu.wisc.cameramate.domain.model.CameraSuggestion
 import edu.wisc.cameramate.domain.model.FocusPoint
-import edu.wisc.cameramate.ui.viewmodel.SampleScore
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.util.Locale
 
@@ -43,8 +43,15 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private var scoreDetailsExpanded = false
     private val scoreDetails = LinearLayout(context).apply {
         orientation = VERTICAL
-        addView(scorePriority, LayoutParams(-1, -2))
-        addView(scoreDisclosure, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        addView(scoreDisclosure, LayoutParams(-1, -2))
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    // The one-tap camera fix lives on the score card so it does not add another swipe action.
+    private val fixButton = button("", true) { currentEvents?.fix?.invoke() }.apply {
+        textSize = 13f
+        minHeight = dp(40)
+        minimumHeight = dp(40)
     }
     private val scoreCard = LinearLayout(context).apply {
         orientation = VERTICAL
@@ -72,6 +79,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
         addView(header, LayoutParams(-1, -2))
         addView(scoreDimensions, LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        addView(scorePriority, LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        addView(fixButton, LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
         addView(scoreDetails, LayoutParams(-1, -2).apply { topMargin = dp(6) })
         listOf(scoreTitle, scoreValue, scoreBand, scoreDimensions, scorePriority, scoreDisclosure, scoreToggle).forEach {
             it.setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.BLACK)
@@ -203,7 +212,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
     }
 
-    fun render(model: SessionViewModel, busy: Boolean, ready: Boolean, events: Events) {
+    fun render(model: SessionViewModel, busy: Boolean, ready: Boolean, scoreRequested: Boolean, events: Events) {
         val hasPhoto = model.original != null
         val hasEdit = model.adjusted != null
         val live = !hasPhoto || model.liveResult
@@ -223,7 +232,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         overlay.visibility = if (live) VISIBLE else GONE
         overlay.grid = model.grid
         renderPresentation(model, busy, ready, hasEdit, live)
-        renderSampleScore(model.sampleScore)
+        renderProgress(busy, scoreRequested)
+        renderScore(model, busy, ready, live)
         renderGuidanceModes(model, busy, events, live)
         renderTabs(model, busy, events, hasPhoto, hasEdit, live)
         updateLayout(body.orientation == HORIZONTAL)
@@ -291,8 +301,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         statusSummary = when {
             busy || live && !ready -> model.message
             live && model.liveGuidancePaused && model.liveGuidance -> context.getString(R.string.guidance_paused_status)
-            live && model.liveGuidance -> context.getString(R.string.guidance_live_demo_status)
-            model.message == context.getString(R.string.sample_score_generated_message) -> context.getString(R.string.camera_sample_status)
+            live && model.liveGuidance -> context.getString(R.string.guidance_live_status)
+            model.message == context.getString(R.string.score_view_done) ||
+                model.message == context.getString(R.string.score_photo_done) -> context.getString(R.string.camera_score_status)
             !live && model.suggestion.isNotBlank() -> model.suggestion
             !live && model.message.startsWith("Original saved to Photos.") -> context.getString(R.string.photo_saved_status)
             !live && model.message.startsWith("Ready to enhance.") -> context.getString(R.string.photo_ready_status)
@@ -301,42 +312,56 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             else -> model.message
         }
         message.setPadding(dp(4), dp(2), dp(4), dp(2))
-        progress.visibility = if (busy) VISIBLE else GONE
     }
 
-    private fun renderSampleScore(score: SampleScore?) {
+    private fun renderProgress(busy: Boolean, requestedScore: Boolean) {
+        progress.visibility = if (busy || requestedScore) VISIBLE else GONE
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    private fun renderScore(model: SessionViewModel, busy: Boolean, ready: Boolean, live: Boolean) {
+        val score = model.shotScore?.takeIf { it.forPhoto != live }
+        val current = score != null && model.scoredCamera == model.desiredCamera
+        overlay.showTarget(score?.targetBox?.takeIf { live && current }, context.getString(R.string.score_target_label))
         scoreCard.visibility = if (score == null) GONE else VISIBLE
         if (score == null) {
             scoreDetailsExpanded = false
+            fixButton.visibility = GONE
             return
         }
-        scoreTitle.text = context.getString(
-            if (score.forPhoto) R.string.sample_photo_score_title else R.string.sample_view_score_title
-        )
-        scoreValue.text = String.format(Locale.US, context.getString(R.string.sample_score_value), score.overall)
-        scoreBand.text = when {
-            score.overall < 4.0 -> context.getString(R.string.sample_score_major_issue)
-            score.overall < 7.0 -> context.getString(R.string.sample_score_needs_improvement)
-            score.overall < 9.0 -> context.getString(R.string.sample_score_good)
-            else -> context.getString(R.string.sample_score_strong)
-        }
+        scoreTitle.text = context.getString(if (score.forPhoto) R.string.score_photo_title else R.string.score_view_title)
+        scoreValue.text = String.format(Locale.US, context.getString(R.string.score_value), score.overall)
+        scoreBand.text = ScoreText.band(context, score.overall)
         scoreDimensions.text = String.format(
             Locale.US,
-            context.getString(R.string.sample_score_dimensions),
+            context.getString(R.string.score_dimensions),
             score.lighting,
             score.composition,
             score.framing
         )
-        scorePriority.text = context.getString(R.string.sample_score_start_here, score.priority, score.advice)
-        scoreDisclosure.text = context.getString(R.string.sample_score_disclosure)
+        scorePriority.text = ScoreText.startHere(context, score)
+        scoreDisclosure.text = ScoreText.details(context, score).joinToString("\n")
+        scoreCard.contentDescription = listOf(scoreTitle.text, scoreValue.text, scoreBand.text, scoreDimensions.text, scorePriority.text)
+            .joinToString(". ")
+        renderFixButton(model, score.camera?.takeIf { live && current && !it.isEmpty }, live, ready && !busy)
         renderScoreDetails()
+    }
+
+    /** One button, two states: apply the latest supported suggestion, or undo the fix that is active. */
+    private fun renderFixButton(model: SessionViewModel, suggestion: CameraSuggestion?, live: Boolean, enabled: Boolean) {
+        val before = model.fixBefore
+        fixButton.visibility = if (live && (before != null || suggestion != null)) VISIBLE else GONE
+        fixButton.text = when {
+            before != null -> ScoreText.undoAction(context, before)
+            suggestion != null -> ScoreText.fixAction(context, suggestion)
+            else -> ""
+        }
+        fixButton.isEnabled = enabled
     }
 
     private fun renderScoreDetails() {
         scoreDetails.visibility = if (scoreDetailsExpanded) VISIBLE else GONE
-        scoreToggle.text = context.getString(
-            if (scoreDetailsExpanded) R.string.sample_score_less else R.string.sample_score_details
-        )
+        scoreToggle.text = context.getString(if (scoreDetailsExpanded) R.string.score_less else R.string.score_details)
     }
 
     private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
@@ -363,7 +388,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val label = when {
             model.liveGuidancePaused && model.liveGuidance -> R.string.guidance_resume
             model.liveGuidance -> R.string.guidance_pause
-            model.sampleScore?.forPhoto == false -> R.string.guidance_score_again
+            model.shotScore?.forPhoto == false -> R.string.guidance_score_again
             else -> R.string.guidance_score_view
         }
         val click = if (model.liveGuidance) events.pauseGuidance else events.score
@@ -383,7 +408,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun resultActions(model: SessionViewModel, hasEdit: Boolean, events: Events) {
         action(
             context.getString(
-                if (model.sampleScore?.forPhoto == true) R.string.sample_score_new_action
+                if (model.shotScore?.forPhoto == true) R.string.guidance_score_again
                 else R.string.guidance_score_photo
             ),
             false,
@@ -446,7 +471,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val next: () -> Unit,
         val resume: () -> Unit,
         val cancel: () -> Unit,
-        val reset: () -> Unit
+        val reset: () -> Unit,
+        val fix: () -> Unit
     )
 }
 

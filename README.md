@@ -4,7 +4,7 @@
 
 CameraMate is an Android photography assistant that helps beginners improve their photos with scores and practical guidance for lighting, composition, and framing.
 
-The current branch demonstrates Manual/Live scoring with local randomized sample values. Real image scoring is not connected yet. AI Compose uses OpenRouter/Gemini after user confirmation; its preview frame is uploaded. Photo enhancement is unavailable.
+Manual, Live and photo scoring run the team's experimental FrameSense model on the phone; frames are not uploaded or stored. **Fix it** applies the suggested zoom/EV in one tap, and **Undo fix** restores the previous settings. AI Compose uses OpenRouter/Gemini after user confirmation; its preview frame is uploaded. Photo enhancement is unavailable.
 
 **Start here:** [INDEX](./INDEX.md)
 
@@ -39,7 +39,7 @@ code/     App source code
 
 1. Clone this repository, using the **Clone** button on its GitLab page to copy the URL: `git clone https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project.git`
 2. Open the `code/` folder (not the repository root) in Android Studio, configure the Android SDK, and select JDK 21 as the Gradle JDK before syncing.
-3. Camera controls and sample scoring run locally. AI Compose requires network access and a configured service or demo credential. See [code/README.md](./code/README.md).
+3. Camera controls and on-device scoring run without a network (the model ships in the APK; it runs on arm64 phones and the x86_64 emulator). AI Compose requires network access and a configured service or demo credential. See [code/README.md](./code/README.md).
 4. Select an emulator or connected Android device and click **Run** for the `app` configuration.
 
 ## Checks
