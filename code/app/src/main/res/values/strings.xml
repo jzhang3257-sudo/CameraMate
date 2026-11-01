@@ -46,6 +46,7 @@
     <string name="score_view_done">View scored on this phone. Nothing was uploaded.</string>
     <string name="score_photo_done">Photo scored on this phone. The photo was not changed.</string>
     <string name="score_failed">Couldn\'t score this. Your camera and photo are unchanged. Try again, or keep shooting without a score.</string>
+    <string name="score_retry">Retry scoring</string>
     <string name="score_cancelled">Score cancelled. Your camera view is unchanged.</string>
     <string name="score_history_failed">Score shown; local history could not be saved.</string>
     <string name="score_target_label">Better frame</string>
