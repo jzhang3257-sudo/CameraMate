@@ -66,7 +66,10 @@ class ScoringViewModel : ViewModel() {
                     onError()
                 }
             } finally {
-                if (scoring === kotlin.coroutines.coroutineContext[Job]) scoring = null
+                if (scoring === kotlin.coroutines.coroutineContext[Job]) {
+                    scoring = null
+                    if (mutableState.value == ScoringState.Loading) mutableState.value = ScoringState.Idle
+                }
                 onChanged()
             }
         }
@@ -79,7 +82,7 @@ class ScoringViewModel : ViewModel() {
     suspend fun fixCamera(camera: CameraSession, session: SessionViewModel, onApplied: () -> Unit, restore: suspend (CameraAdjustments) -> Unit): Pair<JSONArray, Set<String>>? {
         val before = session.fixBefore
         if (before != null) {
-            clear()
+            cancelPending()
             val changed = CameraFeedback.changedControls(camera.effective, before)
             val results = camera.apply(before.copy(focusDistanceDiopters = null), resetFocus = false)
             onApplied()
@@ -88,7 +91,7 @@ class ScoringViewModel : ViewModel() {
         }
         val suggestion = session.shotScore?.camera?.takeUnless { it.isEmpty } ?: return null
         if (session.scoredCamera != camera.effective) return null
-        clear()
+        cancelPending()
         val current = camera.effective
         val target = current.copy(
             zoomRatio = suggestion.zoomRatio ?: current.zoomRatio,
@@ -103,5 +106,10 @@ class ScoringViewModel : ViewModel() {
         onApplied()
         session.fixBefore = current
         return results to CameraFeedback.changedControls(current, target)
+    }
+
+    private fun cancelPending() {
+        scoring?.cancel()
+        scoring = null
     }
 }

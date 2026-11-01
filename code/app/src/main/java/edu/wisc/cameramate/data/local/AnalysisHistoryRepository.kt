@@ -9,6 +9,8 @@ class AnalysisHistoryRepository(private val dao: AnalysisHistoryDao) {
     fun observeRecent(limit: Int = AnalysisHistoryDao.DEFAULT_HISTORY_LIMIT): Flow<List<AnalysisHistoryEntity>> =
         dao.observeRecent(limit)
 
+    suspend fun clearAll() = dao.clearAll()
+
     suspend fun record(
         source: String,
         photoPath: String?,

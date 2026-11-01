@@ -27,6 +27,9 @@ interface AnalysisHistoryDao {
     )
     suspend fun keepMostRecent(keepCount: Int)
 
+    @Query("DELETE FROM analysis_history")
+    suspend fun clearAll()
+
     companion object {
         const val DEFAULT_HISTORY_LIMIT = 100
     }

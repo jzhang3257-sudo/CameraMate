@@ -77,10 +77,12 @@ class MainActivity : ComponentActivity() {
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         if (allowed) {
+            screen.closePage()
             startCamera()
         } else {
             session.message = "Camera access is off. You can still choose a photo. Tap Enable camera to open settings."
             render()
+            showPermissionPage()
         }
     }
 
@@ -124,6 +126,7 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     when {
+                        screen.isPageOpen -> { screen.closePage(); render() }
                         session.saving -> Unit
                         busy -> cancelWork()
                         // Back cancels a requested score; an automatic Live refresh must not swallow Back.
@@ -139,10 +142,16 @@ class MainActivity : ComponentActivity() {
             }
         )
         render()
+        if (!getPreferences(MODE_PRIVATE).getBoolean("welcomeSeen", false)) {
+            screen.showWelcome(::completeWelcome, ::completeWelcome)
+        } else if (!hasPermission()) {
+            showPermissionPage()
+        }
     }
 
     override fun onStart() {
         super.onStart()
+        if (hasPermission() && screen.isPermissionPage) screen.closePage()
         if ((!session.imported || session.liveResult) && hasPermission()) startCamera() else render()
     }
 
@@ -245,7 +254,8 @@ class MainActivity : ComponentActivity() {
                 },
                 live = ::returnToCamera, save = ::savePhoto,
                 next = { nextPhoto(session.imported) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera,
-                fix = ::fixCamera
+                fix = ::fixCamera,
+                settings = ::openSettings
             )
         )
         val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
@@ -262,6 +272,48 @@ class MainActivity : ComponentActivity() {
                 getPreferences(MODE_PRIVATE).edit().putBoolean("cameraRequested", true).apply()
                 permission.launch(Manifest.permission.CAMERA)
             }
+        }
+    }
+
+    private fun completeWelcome() {
+        getPreferences(MODE_PRIVATE).edit().putBoolean("welcomeSeen", true).apply()
+        screen.closePage()
+        if (hasPermission()) render() else showPermissionPage()
+    }
+
+    private fun showPermissionPage() {
+        screen.showPermission(
+            onSettings = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) },
+            onChoose = { screen.closePage(); pickPhoto.launch("image/*") },
+            onRetry = ::requestCapture,
+        )
+    }
+
+    private fun openSettings() {
+        lifecycleScope.launch {
+            val history = scoreHistory.observeRecent().first()
+            val prefs = getPreferences(MODE_PRIVATE)
+            screen.showSettings(history, prefs.getBoolean("cloudCompose", false),
+                onBack = { screen.closePage(); render() },
+                onCloud = {
+                    val enabled = !prefs.getBoolean("cloudCompose", false)
+                    prefs.edit().putBoolean("cloudCompose", enabled).apply()
+                    openSettings()
+                },
+                onReset = { screen.closePage(); resetCamera() },
+                onClear = {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Clear score history?")
+                        .setMessage("This removes saved scores from this phone. Photos are not deleted.")
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton("Clear") { _, _ ->
+                            lifecycleScope.launch {
+                                scoreHistory.clearAll()
+                                openSettings()
+                            }
+                        }.show()
+                },
+            )
         }
     }
 
@@ -341,6 +393,11 @@ class MainActivity : ComponentActivity() {
             session.message = getString(if (photo != null) R.string.score_photo_done else R.string.score_view_done)
         }
         if (recordHistory) recordScore(result, photo?.absolutePath)
+        if (photo != null && session.imported) screen.showPhotoFeedback(result,
+            onBack = { screen.closePage(); render() },
+            onShoot = { screen.closePage(); returnToCamera() },
+            onChoose = { screen.closePage(); pickPhoto.launch("image/*") },
+        )
     }
 
     private fun cancelScoring() {
@@ -482,6 +539,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun compose() {
+        if (!getPreferences(MODE_PRIVATE).getBoolean("cloudCompose", false)) {
+            session.message = "Cloud AI Compose is off. Enable it in Settings to use it. On-device scoring still works."
+            render()
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("AI Compose uses the cloud")
             .setMessage("A snapshot of your camera preview will be sent to OpenRouter and Gemini for analysis. It is not automatically saved as a photo. Continue?")

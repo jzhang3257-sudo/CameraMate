@@ -23,26 +23,13 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-09 | Compare and prototype single-photo scoring options | Decision: on-device FrameSense model (team-owned); see [design.md](./design.md#analysis-service-decision) | Junkai Zhang | [#2](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/2) / `feature/T-09-11-on-device-scoring` |
-| T-10 | Define the photo scoring result format | `ShotScore` contract shared by UI and history (AC-05, AC-06) | Junkai Zhang | [#3](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/3) / `feature/T-09-11-on-device-scoring` |
-| T-11 | Connect one photo to the selected scoring model | On-device Manual/Live/photo scoring and one-tap Fix it / Undo (AC-04 to AC-08, AC-12) | Junkai Zhang | [#4](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/4), [#18](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/18) / `feature/T-09-11-on-device-scoring` |
-| T-14 | Add ViewModel state for photo scoring | Idle, loading, result, recoverable error; scoring and Fix it / Undo orchestration | Bowen Zheng | [#7](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/7) / `feature/T-14-scoring-viewmodel` |
-
-T-14 state transitions: Idle → Loading → Result on a current successful score, or Loading → RecoverableError on a current failure. A new score retries from error; cancel, mode change, capture, or leaving the screen returns to Idle. Stale results are discarded when the camera generation or settings change. The scoring screen observes the ViewModel state; T-15 will drive the score card and its in-card retry from it after T-14 is merged.
-
-T-09 to T-11 are delivered together on one branch, based on `main` after the T-08 merge (!11), because the result format and model integration depend on the route decision. Issue #18 tracks the one-tap Fix it / Undo part (AC-06, AC-07). The scopes of #6 to #9 (T-13 to T-16) were updated on GitLab on 2026-10-31 to build on this work; T-14/T-15 (Bowen Zheng) start from `ShotScore` and the existing score card.
-
-T-05 was merged as MR !6 on 2026-10-27. Its import task is complete, while the prototype gaps it documented remain unresolved. T-06 was merged as MR !9 on 2026-10-27; it provides randomized sample-score presentation and Manual/Live UI only. Real photo scoring and calibration remain pending. Both tasks are listed under Done.
-
-T-06 used OpenAI Codex assistance; generated code includes the required inline attribution. The debug build and selected API 36 emulator checks for T-06 are recorded in [docs/TESTING.md](./docs/TESTING.md).
 
 ## Next
 
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
-| T-12 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
-| T-13 | Route captured or selected photos to analysis | Preserve both photo entry paths and source files | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
-| T-15 | Display photo scores and shooting guidance | Render scores, priority advice, loading, and error states | Bowen Zheng | [#8](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/8) |
+| T-14 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
+| T-15 | Route captured or selected photos to analysis | Preserve both photo entry paths and source files | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
 | T-16 | Explain photo handling before first analysis | Route-specific privacy explanation and cancel choice | Chunyu Song | [#9](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/9) |
 
 These M2 tasks are queued in GitLab and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.
@@ -67,7 +54,7 @@ Align these with the project deadlines on Canvas.
 
 ## Done
 
-Move tasks here when they are merged. Record AI assistance for each task as required by the CS407 Use of Generative AI Policy; cite AI-assisted code in the code itself using the policy's required format.
+Move tasks here when their work is complete. Record the merge request when available. Record AI assistance for each task as required by the CS407 Use of Generative AI Policy; cite AI-assisted code in the code itself using the policy's required format.
 
 | ID | Task | Completed | Merge Request | AI Assistance    |
 |----|------|-----------|---------------|------------------|
@@ -79,3 +66,18 @@ Move tasks here when they are merged. Record AI assistance for each task as requ
 | T-06 | Add Manual/Live sample-scoring modes and camera UI updates | 2026-10-27 | !9 | OpenAI Codex |
 | T-07 | Organize camera UI and supporting code into clear packages; document package ownership | 2026-10-29 | !10 | OpenAI Codex |
 | T-08 | Add local score history database | 2026-10-31 | !11 | OpenAI Codex |
+| T-09 | Compare and prototype single-photo scoring options | 2026-10-31 | Merged from `feature/T-09-11-on-device-scoring` | Anthropic Claude |
+| T-10 | Define the photo scoring result format | 2026-10-31 | Merged from `feature/T-09-11-on-device-scoring` | Anthropic Claude |
+| T-11 | Connect one photo to the selected scoring model | 2026-10-31 | Merged from `feature/T-09-11-on-device-scoring` | Anthropic Claude |
+| T-12 | Add ViewModel state for photo scoring | 2026-10-31 | Merged from `feature/T-12-scoring-viewmodel` | OpenAI Codex |
+| T-13 | Display photo scores and shooting guidance | 2026-10-31 | Merged from `feature/T-13-UI-Adjustment` | OpenAI Codex, Anthropic Claude |
+
+T-12 (#7) was merged before T-13 began. State transitions: Idle → Loading → Result on a current successful score, or Loading → RecoverableError on a current failure. A new score retries from error; cancel, mode change, capture, or leaving the screen returns to Idle. Stale results are discarded when the camera generation or settings change. T-13 drives the card from these states and adds an in-card Retry action. The 2026-10-31 UI reference guides the bottom camera controls, expandable dimension bars, direct photo actions, first-use explanation, permission recovery, photo feedback, and settings/history. The first five reference screens guide onboarding, Manual score card, expanded score drawer, Live Fix it / Undo card, and recoverable scoring error. The next four guide captured-photo confirmation, imported-photo feedback, settings/history, and camera-permission recovery. Captured photo scores stay on the confirmation page; imported photo scores open the feedback page. The emulator was checked for compact and expanded score layouts, captured-photo confirmation with a real score, settings/history, and the denied-permission page. Imported-photo feedback still requires a device interaction check. Cloud AI Compose is off by default and still requires confirmation before sending a frame.
+
+T-09 to T-11 were delivered together on one branch. Issue #18 tracks the one-tap Fix it / Undo part (AC-06, AC-07). The scopes of #6 to #9 were updated on GitLab on 2026-10-31 to build on this work. Task numbering now assigns #7 and #8 to T-12 and T-13; the previously numbered T-12 and T-13 move to T-14 and T-15.
+
+The photo confirmation page retains a visible Enhance photo entry. The enhancement action still reports unavailable; the image-editing backend is outside T-13 and must be implemented before this button can produce an edited photo.
+
+T-05 was merged as MR !6 on 2026-10-27. Its import task is complete, while the prototype gaps it documented remain unresolved. T-06 was merged as MR !9 on 2026-10-27; it provides randomized sample-score presentation and Manual/Live UI only. Real photo scoring and calibration remain pending. Both tasks are listed under Done.
+
+T-06 used OpenAI Codex assistance; generated code includes the required inline attribution. The debug build and selected API 36 emulator checks for T-06 are recorded in [docs/TESTING.md](./docs/TESTING.md).
