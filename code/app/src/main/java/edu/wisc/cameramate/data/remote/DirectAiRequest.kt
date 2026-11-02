@@ -31,7 +31,7 @@ object DirectAiRequest {
     private const val PHOTO_PROMPT = """
         You are a photo editor. Make this captured or imported photo better with a visible natural edit.
         Evaluate saturation, contrast, brightness and warmth independently. Preserve skin tones and avoid clipping.
-        At least one image adjustment must differ from neutral by >=0.01. Do not return a neutral preset.
+        At least one image adjustment must differ from neutral by >=0.25. Do not return a neutral preset.
         Neutral: saturation=1, contrast=1, brightness=0, warmth=0. Brightness adds value*255 to channels;
         warmth adds red and removes blue by value*30. Use moderate image-specific corrections.
         Always set camera zoomRatio=1, exposureEv=0, focusDistanceDiopters=null. This edits only the photo.
