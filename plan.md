@@ -29,7 +29,7 @@ Keep this list short. Each team member should have no more than one or two activ
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
 | T-14 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
-| T-15 | Route captured or selected photos to analysis | Preserve both photo entry paths and source files | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
+| T-15 | Route captured or selected photos to analysis and AI enhancement | Preserve both photo entry paths and source files; the same routing feeds the enhancement request | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
 | T-16 | Explain photo handling before first analysis | Route-specific privacy explanation and cancel choice | Chunyu Song | [#9](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/9) |
 
 These M2 tasks are queued in GitLab and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.
@@ -76,7 +76,7 @@ T-12 (#7) was merged before T-13 began. State transitions: Idle → Loading → 
 
 T-09 to T-11 were delivered together on one branch. Issue #18 tracks the one-tap Fix it / Undo part (AC-06, AC-07). The scopes of #6 to #9 were updated on GitLab on 2026-10-31 to build on this work. Task numbering now assigns #7 and #8 to T-12 and T-13; the previously numbered T-12 and T-13 move to T-14 and T-15.
 
-The photo confirmation page retains a visible Enhance photo entry. The enhancement action still reports unavailable; the image-editing backend is outside T-13 and must be implemented before this button can produce an edited photo.
+The photo confirmation page retains a visible Enhance photo entry. The enhancement request belongs to T-15: one confirmed call returns three styled variants, parsed into a strict enhancement set, and the action still reports unavailable until that wiring lands. The waterfall picker and saving the chosen variant follow in M3.
 
 T-05 was merged as MR !6 on 2026-10-27. Its import task is complete, while the prototype gaps it documented remain unresolved. T-06 was merged as MR !9 on 2026-10-27; it provides randomized sample-score presentation and Manual/Live UI only. Real photo scoring and calibration remain pending. Both tasks are listed under Done.
 
