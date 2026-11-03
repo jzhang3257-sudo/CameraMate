@@ -992,7 +992,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             events.score
         )
         if (!hasEdit) {
-            action("Enhance photo", true, events.enhance).tag = context.getString(R.string.photo_enhance_notice)
+            action("Enhance photo", true, events.enhance)
         } else {
             val selected = if (model.showAdjusted) "enhanced" else "original"
             val saved = if (model.showAdjusted) model.savedEnhanced else model.savedOriginal

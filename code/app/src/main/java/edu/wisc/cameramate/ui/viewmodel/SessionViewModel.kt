@@ -93,7 +93,8 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
                 comparisonScroll = 0
                 enhancementMutable.value = EnhancementStatus.READY
             } catch (e: CancellationException) { throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.e("CameraMateEnhance", "Enhancement failed", e)
                 if (generation == token && shotPath == path) enhancementMutable.value = EnhancementStatus.ERROR
             } finally { prepared?.deleteRecursively() }
         }
@@ -130,7 +131,7 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
                     enhancementMutable.value = EnhancementStatus.SAVED
                 }
             } catch (e: CancellationException) { throw e
-            } catch (_: Exception) { enhancementMutable.value = EnhancementStatus.SAVE_ERROR
+            } catch (e: Exception) { enhancementMutable.value = EnhancementStatus.SAVE_ERROR
             } finally { saving = false }
         }
     }

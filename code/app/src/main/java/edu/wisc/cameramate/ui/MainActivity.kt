@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
     private var binding: Job? = null
 
     private lateinit var photoComparison: edu.wisc.cameramate.ui.photo.PhotoComparison
-    private var enhancementConfirmation: AlertDialog? = null
+
     private lateinit var photoPreview: PhotoPreview
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -174,8 +174,8 @@ class MainActivity : ComponentActivity() {
         binding?.cancel()
         photoPreview.clear()
         photoComparison.clear()
-        enhancementConfirmation?.dismiss()
-        enhancementConfirmation = null
+
+
         if (!isChangingConfigurations) session.cancelEnhancement()
         if (cameraWasReady) session.desiredCamera = camera.effective
         camera.close()
@@ -512,21 +512,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enhance() {
-        if (busy || session.saving || session.enhancing || session.hasVariants || enhancementConfirmation != null) return
-        val source = session.shotPath ?: return
-        enhancementConfirmation = AlertDialog.Builder(this)
-            .setTitle(R.string.enhance_title)
-            .setMessage(R.string.enhance_confirm)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.enhance_continue) { _, _ ->
-                if (session.shotPath == source) {
-                    cancelScoring()
-                    session.enhance(EnhancementClient())
-                    render()
-                }
-            }
-            .setOnDismissListener { enhancementConfirmation = null }
-            .show()
+        /* Generated with the assistance of OpenAI Codex */
+        if (busy || session.saving || session.enhancing || session.hasVariants || session.shotPath == null) return
+        cancelScoring()
+        session.enhance(EnhancementClient())
+        render()
     }
 
     private fun updateCameraState() {

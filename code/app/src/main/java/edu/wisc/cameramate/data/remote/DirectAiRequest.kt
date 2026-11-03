@@ -40,7 +40,7 @@ object DirectAiRequest {
                 ).put("image_url", JSONObject().put("url", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg)))
             )
         val schema = if (composition) ComposePlan.schema() else EnhancementRules.schema()
-        val payload = JSONObject().put("model", "google/gemini-2.5-flash")
+        val payload = JSONObject().put("model", "google/gemini-2.5-flash-lite")
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", parts)))
             .put(
                 "response_format",
