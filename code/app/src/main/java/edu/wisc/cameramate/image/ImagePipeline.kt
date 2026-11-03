@@ -51,8 +51,8 @@ object ImagePipeline {
         return tones
     }
 
-    fun adjust(source: File, destination: File, values: ImageAdjustments) {
-        val original = decode(source)
+    fun adjust(source: File, destination: File, values: ImageAdjustments, maxEdge: Int = 2048) {
+        val original = decode(source, maxEdge)
         val adjusted = Bitmap.createBitmap(original.width, original.height, Bitmap.Config.ARGB_8888)
         try {
             Canvas(adjusted).drawBitmap(

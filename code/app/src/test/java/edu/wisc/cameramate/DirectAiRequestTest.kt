@@ -60,13 +60,17 @@ class DirectAiRequestTest {
         DirectAiRequest.validateComposition(plan.copy(zoomRatio = 11.0), caps)
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun neutralPhotoIsRejected() {
-        DirectAiRequest.validatePhoto(AdjustmentPlan(1, CameraAdjustments(1.0, 0.0, null), ImageAdjustments(1.0, 1.0, 0.0, 0.0), "No change."))
-    }
-
-    @Test(expected = IllegalArgumentException::class)
-    fun photoCannotChangeCamera() {
-        DirectAiRequest.validatePhoto(AdjustmentPlan(1, CameraAdjustments(2.0, 0.0, null), ImageAdjustments(1.1, 1.0, 0.0, 0.0), "Color."))
+    @Test
+    fun photoPromptAndSchemaUseSharedStyleRules() {
+        val request = DirectAiRequest.create(byteArrayOf(1), caps, false, "test")
+        val buffer = Buffer()
+        checkNotNull(request.body).writeTo(buffer)
+        val body = JSONObject(buffer.readUtf8())
+        val prompt = body.getJSONArray("messages").getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text")
+        assertTrue(prompt.contains("cinematic"))
+        assertFalse(prompt.contains(">=0.25"))
+        val schema = body.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema")
+        assertEquals(setOf("version", "variants"), schema.getJSONObject("properties").keys().asSequence().toSet())
+        DirectAiRequest.validatePhoto(edu.wisc.cameramate.domain.model.EnhancementSet.parse(checkNotNull(javaClass.getResource("/enhancement-success.json")).readText()))
     }
 }

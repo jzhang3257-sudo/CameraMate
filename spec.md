@@ -19,7 +19,7 @@ The imported prototype does not yet implement all planned behavior. See [current
 
 **In scope:** By the final milestone, CameraMate will provide camera permission handling, a live preview, Manual and Live guidance modes, bounded analysis and cancellation, 0-10 scoring, lighting/composition/framing details, practical pre-shot guidance, supported one-click exposure or zoom changes, capture/save/retake behavior, selection of one existing photo through the system picker, post-shot scoring for future improvement, settings/help, privacy disclosure before first analysis, and recovery from camera or analysis failures.
 
-**Out of scope:** CameraMate will not move or reframe the phone for the user, change unsupported device controls, guarantee a perfect photograph, provide a full photo editor or automatic retouching workflow, maintain a social network or cloud photo library, or target professional photography workflows. Post-shot analysis gives guidance for a future shot; it does not modify the selected image.
+**Out of scope:** CameraMate will not move or reframe the phone for the user, change unsupported device controls, guarantee a perfect photograph, provide a full photo editor or automatic retouching workflow, maintain a social network or cloud photo library, or target professional photography workflows. Post-shot scoring gives future-shot guidance. Optional confirmed enhancement creates separate edits and preserves the original.
 
 ## 2. Users
 
@@ -75,3 +75,9 @@ Each criterion describes behavior visible to a tester without reading the implem
 - What final weights combine lighting, composition, and framing into the overall score, and what calibration dataset or review process will determine them? The current equal weights and the thresholds in `ShotScoring` are provisional.
 - What measured latency, battery-use, and network-use thresholds will define acceptable Manual and Live performance?
 - Should guidance preferences persist across launches, and if so, which settings are stored locally?
+
+## AC-14 · Optional photo enhancement (T-15)
+
+After capture or import, Enhance photo confirms a cloud upload before requesting exactly Natural, Vivid and Cinematic parameter plans. Each satisfies its style-specific shared bounds; camera settings are excluded. Local previews must differ visibly from the original and each other without excessive additional highlight/shadow clipping. One repair is allowed for invalid results; network/authentication failures and cancellation do not repair. Failure preserves the original and offers retry.
+
+Comparison occupies the existing photo viewport: original fixed on the left, three vertically scrollable styles on the right. All four images expand within that viewport; tapping again or × returns with scroll position preserved. Expansion selects the version for the existing Save action, including the original, with independent saved states. Take another returns to camera. No UI changes before Enhance photo. Rotation restores selection/results after file checks; cancel, exit and source replacement discard stale responses.

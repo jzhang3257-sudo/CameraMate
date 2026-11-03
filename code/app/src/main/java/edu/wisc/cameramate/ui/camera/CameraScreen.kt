@@ -33,6 +33,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         contentDescription = "Live camera preview"
     }
+    val comparison = FrameLayout(context)
     val photo = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
     private val heading = label("CameraMate", 18).apply { setTypeface(typeface, Typeface.BOLD) }
     private val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -323,7 +324,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(label("‹", 27).apply { gravity = Gravity.CENTER; setOnClickListener { events.live() }; contentDescription = "Back to camera" }, LayoutParams(dp(40), dp(42)))
         top.addView(label("Your photo", 16).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(0, dp(42), 1f))
-        top.addView(label(if (model.savedOriginal) "Saved" else "Not saved", 11).apply {
+        val selectedSaved = if (model.enhancementStarted) model.selectedSaved else model.savedOriginal
+        top.addView(label(if (selectedSaved) "Saved" else "Not saved", 11).apply {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(255, 191, 82))
             background = GradientDrawable().apply { setColor(Color.rgb(58, 43, 14)); cornerRadius = dp(20).toFloat() }
@@ -334,7 +336,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             background = GradientDrawable().apply { setColor(Color.rgb(38, 54, 61)); cornerRadius = dp(13).toFloat() }
             clipToOutline = true
         }
-        movePhotoTo(viewport)
+        if (model.hasVariants) {
+            (comparison.parent as? ViewGroup)?.removeView(comparison)
+            viewport.addView(comparison, FrameLayout.LayoutParams(-1, -1))
+        } else movePhotoTo(viewport)
         val score = model.shotScore?.takeIf { it.forPhoto }
         val scoreStrip = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -356,8 +361,39 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             }, LayoutParams(0, -1, 1f))
             scoreStrip.addView(card, LayoutParams(-1, dp(74)))
         }
-        viewport.addView(scoreStrip, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        if (!model.enhancementStarted) viewport.addView(scoreStrip, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         page.addView(viewport, LayoutParams(-1, 0, 1f))
+        if (model.enhancementStarted) {
+            val status = when {
+                model.saving -> R.string.enhance_saving
+                model.enhancing -> R.string.enhance_loading
+                model.enhancementState.value == SessionViewModel.EnhancementStatus.ERROR -> R.string.enhance_error
+                model.enhancementState.value == SessionViewModel.EnhancementStatus.CANCELLED -> R.string.enhance_cancelled
+                model.enhancementState.value == SessionViewModel.EnhancementStatus.SAVE_ERROR -> R.string.enhance_save_error
+                else -> R.string.enhance_ready
+            }
+            page.addView(label(context.getString(status), 12), LayoutParams(-1, -2))
+            val actions = LinearLayout(context)
+            actions.addView(button(context.getString(R.string.enhance_another), false, events.next).apply { isEnabled = !model.saving }, LayoutParams(0, dp(52), 1f))
+            val selected = context.getString(when (model.selectedStyle) {
+                "natural" -> R.string.enhance_natural
+                "vivid" -> R.string.enhance_vivid
+                "cinematic" -> R.string.enhance_cinematic
+                else -> R.string.photo_original
+            })
+            actions.addView(button(if (model.selectedSaved) context.getString(R.string.enhance_saved) else context.getString(R.string.enhance_save, selected), true, events.save).apply {
+                isEnabled = !model.saving && !model.enhancing && !model.selectedSaved
+            }, LayoutParams(0, dp(52), 1f))
+            page.addView(actions)
+            if (!model.hasVariants) page.addView(button(context.getString(if (model.enhancing) R.string.enhance_cancel else R.string.enhance_retry), false,
+                if (model.enhancing) events.cancel else events.enhance).apply { isEnabled = !model.saving })
+            else page.addView(button(context.getString(R.string.enhance_details), false) {
+                val details = runCatching { edu.wisc.cameramate.domain.model.EnhancementSet.parse(java.io.File(model.variantsPath, "variants.json").readText()) }
+                    .getOrNull()?.variants?.joinToString("\n\n") { "${it.style.replaceFirstChar(Char::uppercase)}: ${it.reason}" }.orEmpty()
+                AlertDialog.Builder(context).setMessage(details).setPositiveButton(android.R.string.ok, null).show()
+            })
+            return
+        }
         page.addView(label(if (model.imported) "This photo stays in your library unless you choose to save an edit." else "This photo is kept only on this screen until you save it.", 11).apply {
             gravity = Gravity.CENTER; setTextColor(Color.rgb(140, 201, 217))
         }, LayoutParams(-1, dp(34)))
@@ -657,7 +693,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
         actionPager.selectPage(previousPage)
         updateActionPages()
-        if (!live && !busy && (pageTitle.isEmpty() || pageTitle == "Your photo")) renderPhotoConfirmation(model, events)
+        if (!live && (!busy || model.enhancementStarted) && (pageTitle.isEmpty() || pageTitle == "Your photo")) renderPhotoConfirmation(model, events)
     }
 
     private fun busyActions(model: SessionViewModel, live: Boolean, events: Events) {

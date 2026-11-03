@@ -3,6 +3,7 @@ package edu.wisc.cameramate.data.remote
 
 import edu.wisc.cameramate.BuildConfig
 import edu.wisc.cameramate.domain.model.AdjustmentPlan
+import edu.wisc.cameramate.domain.model.EnhancementSet
 import edu.wisc.cameramate.domain.model.ComposePlan
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -27,22 +28,18 @@ class EnhancementClient(
     private val baseUrl: String = BuildConfig.SERVICE_URL,
     private val demoApiKey: String = BuildConfig.DEMO_API_KEY
 ) {
-    suspend fun analyze(jpeg: ByteArray, capabilities: JSONObject, photoOnly: Boolean): AdjustmentPlan {
+    /** One attempt only. The state holder owns the shared protocol/render repair budget. */
+    suspend fun analyze(jpeg: ByteArray, repair: Boolean = false): EnhancementSet {
         if (baseUrl == DirectAiRequest.BASE_URL) {
-            val plan = AdjustmentPlan.parse(direct(jpeg, capabilities, false))
-            DirectAiRequest.validatePhoto(plan)
-            return plan
+            return try { EnhancementSet.parse(direct(jpeg, JSONObject(), false, repair)) }
+            catch (e: org.json.JSONException) { throw IllegalArgumentException("Invalid enhancement response", e) }
         }
         if (baseUrl.isBlank()) throw IOException("Photo enhancement is not available in this build.")
         val body = JSONObject().put("image", Base64.getEncoder().encodeToString(jpeg))
-            .put("mode", if (photoOnly) "photo_only" else "camera").put("capabilities", capabilities)
+            .put("mode", "photo_only").put("capabilities", JSONObject()).put("repair", repair)
         val request = Request.Builder().url("${baseUrl}v1/enhance")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        return try {
-            AdjustmentPlan.parse(execute(request))
-        } catch (e: IllegalArgumentException) {
-            throw IOException("We couldn't prepare a reliable edit. Please try again.", e)
-        }
+        return EnhancementSet.parse(execute(request))
     }
 
     suspend fun compose(jpeg: ByteArray, capabilities: JSONObject): ComposePlan {
@@ -63,9 +60,9 @@ class EnhancementClient(
         }
     }
 
-    private suspend fun direct(jpeg: ByteArray, capabilities: JSONObject, composition: Boolean): String {
+    private suspend fun direct(jpeg: ByteArray, capabilities: JSONObject, composition: Boolean, repair: Boolean = false): String {
         if (demoApiKey.isBlank()) throw IOException("This demo build has no AI credential.")
-        val request = DirectAiRequest.create(jpeg, capabilities, composition, demoApiKey)
+        val request = DirectAiRequest.create(jpeg, capabilities, composition, demoApiKey, repair)
         return DirectAiRequest.content(execute(request, 256 * 1024))
     }
 
@@ -79,6 +76,7 @@ class EnhancementClient(
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     try {
+                        if (it.code == 502 && it.body?.string()?.contains("invalid_enhancement") == true) throw IllegalArgumentException("Invalid enhancement response")
                         if (!it.isSuccessful) throw IOException(serviceError(it.code))
                         val input = it.body?.byteStream() ?: throw IOException("Photo enhancement returned an empty result.")
                         val output = ByteArrayOutputStream()

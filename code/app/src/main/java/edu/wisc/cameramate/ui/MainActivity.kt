@@ -66,6 +66,8 @@ class MainActivity : ComponentActivity() {
     private var work: Job? = null
     private var binding: Job? = null
 
+    private lateinit var photoComparison: edu.wisc.cameramate.ui.photo.PhotoComparison
+    private var enhancementConfirmation: AlertDialog? = null
     private lateinit var photoPreview: PhotoPreview
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -96,7 +98,12 @@ class MainActivity : ComponentActivity() {
         }
         screen = CameraScreen(this)
         photoPreview = PhotoPreview(screen.photo, lifecycleScope)
+        photoComparison = edu.wisc.cameramate.ui.photo.PhotoComparison(screen.comparison, lifecycleScope)
+        session.validateRestoredEnhancement()
         setContentView(screen)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { session.enhancementState.collect { render() } }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { session.savingState.collect { render() } }
         }
@@ -126,6 +133,9 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     when {
+                        session.enhancementStarted && session.expandedPhoto -> { session.expandedPhoto = false; render() }
+                        session.enhancing -> { session.cancelEnhancement(); render() }
+                        session.enhancementStarted && session.original != null && !session.saving -> nextPhoto(false)
                         screen.isPageOpen -> { screen.closePage(); render() }
                         session.saving -> Unit
                         busy -> cancelWork()
@@ -144,7 +154,7 @@ class MainActivity : ComponentActivity() {
         render()
         if (!getPreferences(MODE_PRIVATE).getBoolean("welcomeSeen", false)) {
             screen.showWelcome(::completeWelcome, ::completeWelcome)
-        } else if (!hasPermission()) {
+        } else if (!hasPermission() && !session.enhancementStarted) {
             showPermissionPage()
         }
     }
@@ -163,6 +173,10 @@ class MainActivity : ComponentActivity() {
         cancelScoring()
         binding?.cancel()
         photoPreview.clear()
+        photoComparison.clear()
+        enhancementConfirmation?.dismiss()
+        enhancementConfirmation = null
+        if (!isChangingConfigurations) session.cancelEnhancement()
         if (cameraWasReady) session.desiredCamera = camera.effective
         camera.close()
         super.onStop()
@@ -203,7 +217,7 @@ class MainActivity : ComponentActivity() {
         if (lifecycle.currentState == Lifecycle.State.DESTROYED) return
         screen.render(
             session,
-            busy || session.saving,
+            busy || session.saving || session.enhancing,
             ready,
             scoringModel.state.value,
             CameraScreen.Events(
@@ -253,13 +267,22 @@ class MainActivity : ComponentActivity() {
                     render()
                 },
                 live = ::returnToCamera, save = ::savePhoto,
-                next = { nextPhoto(session.imported) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera,
+                next = { nextPhoto(session.imported && !session.enhancementStarted) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera,
                 fix = ::fixCamera,
                 settings = ::openSettings
             )
         )
         val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
-        if (file != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showPhoto(file)
+        if (session.hasVariants && !session.liveResult && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            photoPreview.clear()
+            photoComparison.show(session, ::render) {
+                session.validateRestoredEnhancement()
+                session.message = getString(R.string.enhance_error)
+            }
+        } else {
+            photoComparison.clear()
+            if (file != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showPhoto(file)
+        }
     }
 
     private fun requestCapture() {
@@ -340,6 +363,7 @@ class MainActivity : ComponentActivity() {
 
     private fun returnToCamera() {
         if (busy || session.saving) return
+        session.cancelEnhancement()
         cancelScoring()
         session.liveResult = true
         session.shotScore = null
@@ -488,9 +512,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enhance() {
-        AlertDialog.Builder(this)
-            .setMessage("Photo enhancement is currently unavailable. This action does not upload your photo.")
-            .setPositiveButton(android.R.string.ok, null)
+        if (busy || session.saving || session.enhancing || session.hasVariants || enhancementConfirmation != null) return
+        val source = session.shotPath ?: return
+        enhancementConfirmation = AlertDialog.Builder(this)
+            .setTitle(R.string.enhance_title)
+            .setMessage(R.string.enhance_confirm)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.enhance_continue) { _, _ ->
+                if (session.shotPath == source) {
+                    cancelScoring()
+                    session.enhance(EnhancementClient())
+                    render()
+                }
+            }
+            .setOnDismissListener { enhancementConfirmation = null }
             .show()
     }
 
@@ -651,10 +686,16 @@ class MainActivity : ComponentActivity() {
         session.message = if (hasControlFailure(results)) "Some camera settings could not be restored." else "Camera restored. Your photo edit is kept."
     }
 
-    private fun savePhoto() = runWork("Saving to Photos...") {
+    private fun savePhoto() {
+        if (session.enhancementStarted) {
+            session.saveSelected(applicationContext)
+            return
+        }
+        runWork("Saving to Photos...") {
         val enhanced = session.showAdjusted && session.adjusted != null
         val source = checkNotNull(if (enhanced) session.adjusted else session.original)
         publishPhoto(source, enhanced)
+        }
     }
 
     private suspend fun publishPhoto(source: File, enhanced: Boolean) = withContext(kotlinx.coroutines.NonCancellable) {
@@ -728,6 +769,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cancelWork() {
+        if (session.enhancing) { session.cancelEnhancement(); render(); return }
         work?.cancel()
         session.desiredCamera = camera.effective
         session.message = "Cancelled. Your photo and previous edit are safe."

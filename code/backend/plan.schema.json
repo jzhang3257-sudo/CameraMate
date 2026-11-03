@@ -1,22 +1,187 @@
 {
-
-  "type": "object", "additionalProperties": false,
-  "required": ["version", "camera", "image", "reason"],
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "variants"
+  ],
   "properties": {
-    "version": {"type": "integer", "enum": [1]},
-    "camera": {"type": "object", "additionalProperties": false,
-      "required": ["zoomRatio", "exposureEv", "focusDistanceDiopters"],
-      "properties": {
-        "zoomRatio": {"type": "number", "minimum": 0.1, "maximum": 20},
-        "exposureEv": {"type": "number", "minimum": -6, "maximum": 6},
-        "focusDistanceDiopters": {"type": ["number", "null"], "minimum": 0, "maximum": 100}}},
-    "image": {"type": "object", "additionalProperties": false,
-      "required": ["saturation", "contrast", "brightness", "warmth"],
-      "properties": {
-        "saturation": {"type": "number", "minimum": 0, "maximum": 2},
-        "contrast": {"type": "number", "minimum": 0.5, "maximum": 1.5},
-        "brightness": {"type": "number", "minimum": -0.25, "maximum": 0.25},
-        "warmth": {"type": "number", "minimum": -1, "maximum": 1}}},
-    "reason": {"type": "string", "minLength": 1, "maxLength": 300}
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "style",
+              "image",
+              "reason"
+            ],
+            "properties": {
+              "style": {
+                "type": "string",
+                "enum": [
+                  "natural"
+                ]
+              },
+              "image": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "saturation",
+                  "contrast",
+                  "brightness",
+                  "warmth"
+                ],
+                "properties": {
+                  "saturation": {
+                    "type": "number",
+                    "minimum": 1.0,
+                    "maximum": 1.15
+                  },
+                  "contrast": {
+                    "type": "number",
+                    "minimum": 0.95,
+                    "maximum": 1.15
+                  },
+                  "brightness": {
+                    "type": "number",
+                    "minimum": -0.05,
+                    "maximum": 0.15
+                  },
+                  "warmth": {
+                    "type": "number",
+                    "minimum": -0.15,
+                    "maximum": 0.2
+                  }
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "style",
+              "image",
+              "reason"
+            ],
+            "properties": {
+              "style": {
+                "type": "string",
+                "enum": [
+                  "vivid"
+                ]
+              },
+              "image": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "saturation",
+                  "contrast",
+                  "brightness",
+                  "warmth"
+                ],
+                "properties": {
+                  "saturation": {
+                    "type": "number",
+                    "minimum": 1.15,
+                    "maximum": 1.4
+                  },
+                  "contrast": {
+                    "type": "number",
+                    "minimum": 1.1,
+                    "maximum": 1.25
+                  },
+                  "brightness": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 0.15
+                  },
+                  "warmth": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 0.25
+                  }
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "style",
+              "image",
+              "reason"
+            ],
+            "properties": {
+              "style": {
+                "type": "string",
+                "enum": [
+                  "cinematic"
+                ]
+              },
+              "image": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "saturation",
+                  "contrast",
+                  "brightness",
+                  "warmth"
+                ],
+                "properties": {
+                  "saturation": {
+                    "type": "number",
+                    "minimum": 0.95,
+                    "maximum": 1.15
+                  },
+                  "contrast": {
+                    "type": "number",
+                    "minimum": 1.2,
+                    "maximum": 1.45
+                  },
+                  "brightness": {
+                    "type": "number",
+                    "minimum": -0.05,
+                    "maximum": 0.0
+                  },
+                  "warmth": {
+                    "type": "number",
+                    "minimum": -0.35,
+                    "maximum": -0.1
+                  }
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            }
+          }
+        ]
+      }
+    }
   }
 }

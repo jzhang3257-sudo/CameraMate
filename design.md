@@ -11,7 +11,7 @@
 
 ## 1. Architecture Overview
 
-The following diagram describes the planned course architecture. The current app uses native Android Views and CameraX, with Internet access for optional cloud AI Compose. Manual, Live and photo scoring run the team's FrameSense model on the phone with ONNX Runtime; no frame leaves the device for scoring. AI Compose asks before sending a preview to OpenRouter/Gemini; photo enhancement remains unavailable. The planned Compose architecture below is not a description of the current implementation.
+The following diagram describes the planned course architecture. The current app uses native Android Views and CameraX, with Internet access for optional cloud AI Compose. Manual, Live and photo scoring run the team's FrameSense model on the phone with ONNX Runtime; no frame leaves the device for scoring. AI Compose asks before sending a preview to OpenRouter/Gemini; photo enhancement now uses a separately confirmed three-style request. The planned Compose architecture below is not a description of the current implementation.
 
 ```mermaid
 flowchart LR
@@ -45,7 +45,7 @@ flowchart LR
 | S11 Camera permission unavailable | Offer device settings, photo selection, or retry | AC-02 |
 | S12 Guidance unavailable | Clear the failed score; offer retry, return to the source, or continue without guidance | AC-12 |
 
-The table above describes the approved wireframe target, not a claim that all screens are implemented. The current app provides camera preview, capture, photo selection, and on-device scoring (T-11). Manual scores one view when requested; Live rescores about every three seconds and can pause/resume; a captured or selected photo can be scored for future-shot advice. Photo enhancement, setup (S01), settings/help and some recovery flows remain incomplete.
+The table above describes the approved wireframe target, not a claim that all screens are implemented. The current app provides camera preview, capture, photo selection, and on-device scoring (T-11). Manual scores one view when requested; Live rescores about every three seconds and can pause/resume; a captured or selected photo can be scored for future-shot advice. Three-style enhancement is implemented under T-15; setup (S01), settings/help and other planned flows still have gaps.
 
 In the current UI, Manual/Live controls appear above the camera preview before capture. Original/Enhanced/Live camera controls select the photo or camera source after a photo exists; they do not select the scoring mode. Camera and photo action buttons share a swipe pager that displays one full button at a time and preserves the selected page during score refreshes. Status occupies one line; tapping Info opens the full message. The preview uses FILL_CENTER, camera controls use a translucent gradient, capture uses the viewfinder aspect ratio, and tap focus maps through PreviewView for the filled frame.
 
@@ -210,7 +210,7 @@ The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-a
 | `data.local` | Photo import, local working files, export, and score history | `PhotoImport`, `PhotoStorage`, `AnalysisHistoryRepository` |
 | `data.ml` | On-device model inference with ONNX Runtime and the choice of model | `ShotScorer`, `ShotScorers`, `CropRankerScorer`, `CropRankerSpec` |
 | `data.remote` | Client for configured cloud composition requests | `DirectAiRequest`, `EnhancementClient` |
-| `domain.model` | Scoring result and composition/adjustment plan contracts | `ShotScore`, `ComposePlan`, `AdjustmentPlan` |
+| `domain.model` | Scoring result and composition/adjustment plan contracts | `ShotScore`, `ComposePlan`, `EnhancementSet` (legacy `AdjustmentPlan` remains for old edits) |
 | `domain.logic` | Scoring rules, camera feedback, and composition geometry | `ShotScoring`, `CameraFeedback`, `CompositionGeometry` |
 | `image` | Bounded bitmap decoding and local image adjustments | `ImagePipeline` |
 | `core.json` | Strict JSON parsing shared by plan validation | `StrictJson` |
@@ -219,7 +219,7 @@ This package move clarifies file ownership but does not yet make the layers inde
 
 `MainActivity` coordinates user actions, the lifecycle-bound Live timer, and one pending score job that is separate from other camera work, so scoring never blocks capture or camera controls. `SessionViewModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. `MainActivity` obtains a `ShotScorer` from `ShotScorers`; `CropRankerScorer` runs the model off the main thread; `ShotScoring` turns model outputs and frame brightness into a `ShotScore` and is plain Kotlin covered by unit tests. The camera UI classes render the filled preview, translucent score card, source/mode controls and swipe actions.
 
-AI Compose asks for confirmation before sending a preview to the configured service through `EnhancementClient`; its restored route still needs an end-to-end test. Photo enhancement displays an unavailable message. Manual focus, zoom and exposure controls remain available. The app cannot physically move the phone or guarantee optical lens switching.
+AI Compose asks for confirmation before sending a preview to the configured service through `EnhancementClient`; its restored route still needs an end-to-end test. Photo enhancement confirms a photo-preview upload and renders three style plans locally; see the T-15 section below. Manual focus, zoom and exposure controls remain available. The app cannot physically move the phone or guarantee optical lens switching.
 
 Photo import and saving use `data.local.PhotoImport` and `data.local.PhotoStorage`. Originals are preserved. Working files remain in app-private storage; a user can explicitly save a photo to Android media storage.
 
@@ -248,7 +248,7 @@ Run `testDebugUnitTest` afterwards: `CropRankerSpecTest` checks that the asset n
 | Manual/Live scoring guidance | Manual scores on request; Live rescores about every 3 s with pause/resume; leaving or pausing stops inference |
 | Separate apply action after guidance | One Fix it / Undo button applies or reverts the supported zoom/EV; AI Compose remains a separate cloud action |
 | Unsaved capture preview before saving | Capture stays in app-private storage; user can explicitly save to Photos |
-| Post-shot advice without editing | Photo score with "Next time" advice; the photo is never modified; photo enhancement is unavailable |
+| Post-shot advice without editing | Photo score with "Next time" advice; the original is never modified; optional enhancement creates separately selectable copies |
 | First-use analysis privacy explanation | The score card states that scoring is on-device; the first-use setup screen (AC-01) is not implemented |
 
 The specification remains the planned target. Importing the prototype does not mark these criteria complete or silently revise the final scope. Product decisions and follow-up tasks must resolve the differences.
@@ -262,3 +262,7 @@ The course logo source remains in `docs/assets/icon`. T-05 retains the course la
 ## Verification status
 
 Historical prototype testing includes OnePlus 13R. On 2026-10-27, the T-06 debug build and installation passed on the Medium Phone API 36 emulator using JDK 21. Selected scoring-UI, mode-switching, pause/resume, source-navigation, focus and capture checks are recorded in [docs/TESTING.md](./docs/TESTING.md). Automated tests and lint have not been rerun for T-06; real scoring, enhanced-image comparison and complete course acceptance coverage are not claimed as verified. On 2026-10-31, T-09 to T-11 on-device scoring was built, unit-tested and exercised on the same emulator; see [docs/TESTING.md](./docs/TESTING.md). It has not yet been run on a physical phone.
+
+## T-15 implementation · three-style photo enhancement
+
+The canonical `code/app/src/main/resources/enhancement-rules.json` supplies style bounds and editing intentions to Android and Python. Both generate the response schema and prompt from these rules and strictly validate style uniqueness and ranges. AI Compose retains its separate protocol. SessionViewModel owns photo request state, one repair budget, source identity, cached result paths, selection, expansion, scroll and per-style save state. A confirmed upload sends a bounded JPEG; small local previews are checked against the original and each other using pixel differences and additional clipping. Only the selected style is rendered at the existing 2048-pixel output limit for gallery save. PhotoStorage publishes pending MediaStore entries and cleans failed work. The original remains immutable. UI comparison uses bounded previews and preserves its view hierarchy while expanding.

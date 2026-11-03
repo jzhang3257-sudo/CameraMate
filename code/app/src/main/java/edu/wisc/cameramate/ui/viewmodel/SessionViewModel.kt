@@ -4,6 +4,13 @@ package edu.wisc.cameramate.ui.viewmodel
 import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import edu.wisc.cameramate.data.remote.EnhancementClient
+import edu.wisc.cameramate.data.local.PhotoStorage
+import edu.wisc.cameramate.image.ImagePipeline
+import edu.wisc.cameramate.domain.model.EnhancementSet
+import edu.wisc.cameramate.domain.model.EnhancementRules
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
 import edu.wisc.cameramate.domain.model.ShotScore
@@ -13,6 +20,121 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** Retains camera settings and photo selection across activity recreation. */
 class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
+    enum class EnhancementStatus { IDLE, LOADING, READY, ERROR, CANCELLED, SAVED, SAVE_ERROR }
+    private val enhancementMutable = MutableStateFlow(EnhancementStatus.IDLE)
+    val enhancementState = enhancementMutable.asStateFlow()
+    private var enhancementJob: Job? = null
+    private var generation = 0L
+    var enhancementStarted: Boolean
+        get() = savedState["enhancementStarted"] ?: false
+        private set(value) { savedState["enhancementStarted"] = value }
+    var variantsPath: String?
+        get() = savedState["variantsPath"]
+        private set(value) { savedState["variantsPath"] = value }
+    var selectedStyle: String
+        get() = savedState["selectedStyle"] ?: "original"
+        private set(value) { savedState["selectedStyle"] = value }
+    var expandedPhoto: Boolean
+        get() = savedState["expandedPhoto"] ?: false
+        set(value) { savedState["expandedPhoto"] = value }
+    var comparisonScroll: Int
+        get() = savedState["comparisonScroll"] ?: 0
+        set(value) { savedState["comparisonScroll"] = value }
+    private var savedStyles: String
+        get() = savedState["savedStyles"] ?: ""
+        set(value) { savedState["savedStyles"] = value }
+    val enhancing get() = enhancementMutable.value == EnhancementStatus.LOADING
+    val hasVariants: Boolean get() = variantsPath?.let { path ->
+        File(path, "variants.json").isFile && (EnhancementRules.styles + "original").all { File(path, "$it.jpg").isFile }
+    } == true
+    val selectedSaved get() = if (selectedStyle == "original") savedOriginal else selectedStyle in savedStyles.split(",")
+    fun selectVariant(style: String) {
+        if (saving || style !in EnhancementRules.styles + "original") return
+        selectedStyle = style
+        expandedPhoto = true
+    }
+    fun validateRestoredEnhancement() {
+        if (enhancing) return
+        if (enhancementStarted && (original == null || !hasVariants)) {
+            variantsPath = null
+            selectedStyle = "original"
+            expandedPhoto = false
+            enhancementMutable.value = EnhancementStatus.ERROR
+        } else if (hasVariants && enhancementMutable.value == EnhancementStatus.IDLE) {
+            enhancementMutable.value = EnhancementStatus.READY
+        }
+    }
+    fun enhance(client: EnhancementClient) {
+        val source = original ?: return
+        if (enhancing || saving || hasVariants) return
+        enhancementStarted = true
+        val token = ++generation
+        val path = shotPath
+        enhancementMutable.value = EnhancementStatus.LOADING
+        enhancementJob = viewModelScope.launch {
+            var prepared: File? = null
+            try {
+                val jpeg = withContext(Dispatchers.IO) { ImagePipeline.encodeJpegForAnalysis(source) }
+                for (attempt in 0..1) {
+                    try {
+                        val plan = client.analyze(jpeg, repair = attempt == 1)
+                        prepared = PhotoStorage.prepareVariants(source, plan)
+                        break
+                    } catch (e: IllegalArgumentException) {
+                        if (attempt == 1) throw e
+                    }
+                }
+                ensureActive()
+                if (generation != token || shotPath != path) return@launch
+                variantsPath = checkNotNull(prepared).absolutePath
+                prepared = null
+                selectedStyle = "original"
+                expandedPhoto = false
+                comparisonScroll = 0
+                enhancementMutable.value = EnhancementStatus.READY
+            } catch (e: CancellationException) { throw e
+            } catch (_: Exception) {
+                if (generation == token && shotPath == path) enhancementMutable.value = EnhancementStatus.ERROR
+            } finally { prepared?.deleteRecursively() }
+        }
+    }
+    fun cancelEnhancement() {
+        generation++
+        enhancementJob?.cancel()
+        enhancementJob = null
+        if (enhancing) enhancementMutable.value = EnhancementStatus.CANCELLED
+    }
+    private fun clearEnhancement() {
+        cancelEnhancement()
+        variantsPath = null
+        enhancementStarted = false
+        selectedStyle = "original"
+        expandedPhoto = false
+        comparisonScroll = 0
+        savedStyles = ""
+        enhancementMutable.value = EnhancementStatus.IDLE
+    }
+    fun saveSelected(context: android.content.Context) {
+        val source = original ?: return
+        if (saving || enhancing || selectedSaved) return
+        val style = selectedStyle
+        val directory = variantsPath?.let(::File)
+        val photoIdentity = shotPath
+        saving = true
+        viewModelScope.launch {
+            try {
+                val output = if (style == "original") source else PhotoStorage.renderSelected(source, checkNotNull(directory), style)
+                PhotoStorage.save(context.applicationContext, output, style != "original")
+                if (shotPath == photoIdentity) {
+                    if (style == "original") savedOriginal = true else savedStyles = (savedStyles.split(",") + style).filter { it.isNotBlank() }.distinct().joinToString(",")
+                    enhancementMutable.value = EnhancementStatus.SAVED
+                }
+            } catch (e: CancellationException) { throw e
+            } catch (_: Exception) { enhancementMutable.value = EnhancementStatus.SAVE_ERROR
+            } finally { saving = false }
+        }
+    }
+
     var lensFacing: Int
         get() = savedState["lensFacing"] ?: 1
         set(value) {
@@ -112,6 +234,7 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     var shotPath: String?
         get() = savedState["shotPath"]
         set(value) {
+            if (shotPath != value) clearEnhancement()
             savedState["shotPath"] = value
         }
 
@@ -166,11 +289,12 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         for (key in PHOTO_FLAGS) savedState[key] = recent.getBoolean(key)
         liveResult = false
         message = "Your last photo and edit are ready."
+        validateRestoredEnhancement()
     }
 
     private companion object {
-        val PHOTO_STRINGS = listOf("shotPath", "resultPath", "suggestion", "cameraSummary")
-        val PHOTO_FLAGS = listOf("imported", "showAdjusted", "savedOriginal", "savedEnhanced")
+        val PHOTO_STRINGS = listOf("shotPath", "resultPath", "suggestion", "cameraSummary", "variantsPath", "selectedStyle", "savedStyles")
+        val PHOTO_FLAGS = listOf("imported", "showAdjusted", "savedOriginal", "savedEnhanced", "enhancementStarted")
     }
 
     private fun readCamera(key: String): CameraAdjustments {
