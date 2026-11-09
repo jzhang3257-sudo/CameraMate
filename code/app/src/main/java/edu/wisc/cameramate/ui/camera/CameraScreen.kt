@@ -2,6 +2,7 @@
 package edu.wisc.cameramate.ui.camera
 
 import android.content.Context
+import edu.wisc.cameramate.ui.PhotoHandlingText
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
@@ -447,7 +448,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         rows.addView(divider(), LayoutParams(-1, dp(1)).apply { topMargin = dp(12); bottomMargin = dp(8) })
         rows.addView(label("HELP AND CAMERA", 11).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(38)))
         rows.addView(settingsRow("How CameraMate handles photos", "", "›", false) {
-            AlertDialog.Builder(context).setMessage("On-device scoring does not upload or save frames. Photos stay in app storage until you choose Save to Photos. AI Compose separately asks before uploading one preview frame.").setPositiveButton(android.R.string.ok, null).show()
+            AlertDialog.Builder(context).setMessage(PhotoHandlingText.SETTINGS_MESSAGE).setPositiveButton(android.R.string.ok, null).show()
         }, LayoutParams(-1, dp(48)))
         rows.addView(settingsRow("About the scoring model", "Experimental · scores are guidance only", "›", false) {
             AlertDialog.Builder(context).setMessage("CameraMate uses an experimental on-device FrameSense model. Scores are guidance, not an objective photography standard.").setPositiveButton(android.R.string.ok, null).show()
