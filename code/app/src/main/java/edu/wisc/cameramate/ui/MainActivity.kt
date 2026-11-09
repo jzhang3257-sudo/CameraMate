@@ -545,8 +545,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("AI Compose uses the cloud")
-            .setMessage("A snapshot of your camera preview will be sent to OpenRouter and Gemini for analysis. It is not automatically saved as a photo. Continue?")
+            .setTitle(PhotoHandlingText.COMPOSE_TITLE)
+            .setMessage(PhotoHandlingText.COMPOSE_MESSAGE)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton("Continue") { _, _ -> composeConfirmed() }
             .show()
