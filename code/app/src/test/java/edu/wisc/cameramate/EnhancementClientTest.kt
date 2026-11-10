@@ -23,8 +23,7 @@ import org.junit.Test
 
 /** In-memory HTTP boundary tests: no sockets, credentials, or paid model calls. */
 class EnhancementClientTest {
-    private fun plan(): String = JSONObject(checkNotNull(javaClass.getResource("/openrouter-success.json")).readText())
-        .getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
+    private fun plan(): String = checkNotNull(javaClass.getResource("/enhancement-success.json")).readText()
 
     private fun response(request: Request, body: String, code: Int = 200): Response = Response.Builder()
         .request(request).protocol(Protocol.HTTP_1_1).code(code).message("Test")
@@ -38,15 +37,15 @@ class EnhancementClientTest {
             response(it.request(), plan())
         }.build()
         try {
-            val result = EnhancementClient(client, "https://service.test/").analyze(byteArrayOf(1, 2, 3), JSONObject(), true)
-            assertEquals(0.05, result.image.brightness, 0.0)
+            val result = EnhancementClient(client, "https://service.test/").analyze(byteArrayOf(1, 2, 3))
+            assertEquals(0.05, result.variants[0].image.brightness, 0.0)
             val request = captured.get()
             assertEquals("/v1/enhance", request.url.encodedPath)
             assertNull(request.header("Authorization"))
             val buffer = Buffer()
             checkNotNull(request.body).writeTo(buffer)
             val body = JSONObject(buffer.readUtf8())
-            assertEquals(setOf("image", "mode", "capabilities"), body.keys().asSequence().toSet())
+            assertEquals(setOf("image", "mode", "capabilities", "repair"), body.keys().asSequence().toSet())
             assertEquals("photo_only", body.getString("mode"))
             assertEquals("AQID", body.getString("image"))
         } finally {
@@ -79,7 +78,7 @@ class EnhancementClientTest {
     fun doesNotExposeProviderErrorsToUsers() = runBlocking {
         val client = OkHttpClient.Builder().addInterceptor { response(it.request(), "secret provider key invalid", 503) }.build()
         try {
-            val error = runCatching { EnhancementClient(client, "https://service.test/").analyze(byteArrayOf(1), JSONObject(), false) }
+            val error = runCatching { EnhancementClient(client, "https://service.test/").analyze(byteArrayOf(1)) }
                 .exceptionOrNull()
             assertTrue(error is java.io.IOException)
             assertFalse(error?.message.orEmpty().contains("secret"))
@@ -92,10 +91,9 @@ class EnhancementClientTest {
     fun rejectsMalformedPlanBeforeApplyingAnything() = runBlocking {
         val client = OkHttpClient.Builder().addInterceptor { response(it.request(), "{\"version\":1,\"version\":2}") }.build()
         try {
-            val error = runCatching { EnhancementClient(client, "https://service.test/").analyze(byteArrayOf(1), JSONObject(), true) }
+            val error = runCatching { EnhancementClient(client, "https://service.test/").analyze(byteArrayOf(1)) }
                 .exceptionOrNull()
-            assertTrue(error is java.io.IOException)
-            assertTrue(error?.message.orEmpty().contains("reliable edit"))
+            assertTrue(error is IllegalArgumentException)
         } finally {
             client.dispatcher.executorService.shutdownNow()
         }
@@ -114,7 +112,7 @@ class EnhancementClientTest {
         }.build()
         try {
             val operation = async(kotlinx.coroutines.Dispatchers.Default) {
-                EnhancementClient(client, "https://service.test/").analyze(byteArrayOf(1), JSONObject(), true)
+                EnhancementClient(client, "https://service.test/").analyze(byteArrayOf(1))
             }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             operation.cancelAndJoin()

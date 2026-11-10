@@ -8,9 +8,9 @@ import service
 
 
 def plan():
-    return {"version": 1, "camera": {"zoomRatio": 1, "exposureEv": 0, "focusDistanceDiopters": None},
-            "image": {"saturation": 1.1, "contrast": 1.05, "brightness": .02, "warmth": 0},
-            "reason": "A little more color and light brings your subject forward."}
+    return {"version": 1, "variants": [
+        {"style": style, "image": {key: sum(rule[key]) / 2 for key in service.PARAMETERS},
+         "reason": "Preserve detail and balance the colors."} for style, rule in service.RULES.items()]}
 
 
 class ContractTests(unittest.TestCase):
@@ -26,35 +26,43 @@ class ContractTests(unittest.TestCase):
     def test_valid_plan(self):
         self.assertEqual(service.validate_plan(plan(), "photo_only"), plan())
 
-    def test_imported_camera_change_rejected(self):
+    def test_camera_fields_rejected(self):
         data = plan()
-        data["camera"]["zoomRatio"] = 2
+        data["camera"] = {"zoomRatio": 2}
         with self.assertRaises(ValueError):
-            service.validate_plan(data, "photo_only")
+            service.validate_plan(data)
 
-    def test_camera_change_allowed_for_camera_mode(self):
-        data = plan()
-        data["camera"]["zoomRatio"] = 2
-        self.assertEqual(service.validate_plan(data, "camera")["camera"]["zoomRatio"], 2)
+    def test_all_style_boundaries_and_outside(self):
+        for i, (style, rule) in enumerate(service.RULES.items()):
+            for key in service.PARAMETERS:
+                for bound in rule[key]:
+                    data = plan()
+                    data["variants"][i]["image"][key] = bound
+                    service.validate_plan(data)
+                for invalid in (rule[key][0] - .000001, rule[key][1] + .000001):
+                    data = plan()
+                    data["variants"][i]["image"][key] = invalid
+                    with self.assertRaises(ValueError): service.validate_plan(data)
 
-    def test_noop_rejected(self):
-        data = plan()
-        data["image"] = dict(saturation=1, contrast=1, brightness=0, warmth=0)
-        with self.assertRaises(ValueError):
-            service.validate_plan(data, "camera")
+    def test_missing_and_duplicate_styles(self):
+        for variants in (plan()["variants"][:2], [plan()["variants"][0]] * 3):
+            with self.assertRaises(ValueError): service.validate_plan(dict(version=1, variants=variants))
 
-    def test_device_limits_enforced(self):
-        data = plan()
-        data["camera"]["zoomRatio"] = 4
-        caps = dict(zoomMin=.6, zoomMax=3, exposureMinEv=-1, exposureMaxEv=1)
-        with self.assertRaises(ValueError):
-            service.validate_plan(data, "camera", caps)
+    def test_schema_and_prompt_agree_with_rules(self):
+        schema = service.enhancement_schema()
+        self.assertEqual(schema, json.loads((service.ROOT / "plan.schema.json").read_text()))
+        for style, choice in zip(service.RULES, schema["properties"]["variants"]["items"]["anyOf"]):
+            for key in service.PARAMETERS:
+                lower, upper = service.RULES[style][key]
+                self.assertEqual(lower, choice["properties"]["image"]["properties"][key]["minimum"])
+                self.assertEqual(upper, choice["properties"]["image"]["properties"][key]["maximum"])
+                self.assertIn(f"{key}={lower}..{upper}", service.prompt({}))
 
     def test_invalid_numbers(self):
         for value in (True, "1.2", float("nan"), float("inf"), 2.1, -.1):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 data = plan()
-                data["image"]["saturation"] = value
+                data["variants"][0]["image"]["saturation"] = value
                 service.validate_plan(data, "camera")
 
     def test_duplicate_and_nonfinite_json(self):

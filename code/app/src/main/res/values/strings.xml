@@ -78,4 +78,24 @@
     <string name="fix_partial">Some settings were limited by this camera.</string>
     <string name="fix_undoing">Restoring your camera settings…</string>
     <string name="fix_undone">Camera settings restored.</string>
+    <string name="enhance_title">Enhance photo</string>
+    <string name="enhance_confirm">A preview of this photo will be sent to OpenRouter and Gemini to create Natural, Vivid and Cinematic edits. Your original stays on this phone. Continue?</string>
+    <string name="enhance_continue">Continue</string>
+    <string name="enhance_loading">Preparing three photo styles…</string>
+    <string name="enhance_error">Could not prepare three reliable edits. Your original is safe. Try again.</string>
+    <string name="enhance_cancelled">Cancelled. Your original is safe.</string>
+    <string name="enhance_ready">Tap a photo to select and expand it. Scroll on the right for all styles.</string>
+    <string name="enhance_retry">Retry enhancement</string>
+    <string name="enhance_cancel">Cancel enhancement</string>
+    <string name="enhance_natural">Natural</string>
+    <string name="enhance_vivid">Vivid</string>
+    <string name="enhance_cinematic">Cinematic</string>
+    <string name="enhance_close">×</string>
+    <string name="enhance_return_compare">Return to comparison</string>
+    <string name="enhance_another">Take another</string>
+    <string name="enhance_save">Save %1$s to Photos</string>
+    <string name="enhance_saved">Saved to Photos</string>
+    <string name="enhance_saving">Saving…</string>
+    <string name="enhance_save_error">Could not save this photo. Your original and previews are safe. Retry Save.</string>
+    <string name="enhance_details">Edit details</string>
 </resources>

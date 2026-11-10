@@ -1,5 +1,24 @@
 # Testing
 
+## T-15 three-style enhancement — 2026-11-02
+
+Implemented with OpenAI Codex assistance. Validation uses Java 17 and the existing Pixel_10 arm64 emulator (Android 17 / API 37); no physical phone is attached. No real photo or paid cloud request was sent during these tests.
+
+- `./gradlew assembleDebug testDebugUnitTest lintDebug`: **PASS**, 67 JVM unit tests. Initial Java 25 attempt failed before compilation; Java 17 resolves it. Lint dependencies were fetched because they were absent from the offline cache.
+- `python3 -m unittest discover -s backend`: **PASS**, 19 tests. Covers all style bounds (inclusive endpoints and out-of-range rejection), exact fields/types, duplicates, schema snapshot/prompt agreement and unchanged Compose validation.
+- Photo instrumentation: **PASS**, 15 tests in EnhancementFlowTest, ImagePipelineTest, PhotoStorageTest and PhotoImportTest. These use real Android decoding/rendering/MediaStore and deterministic generated gradient fixtures, with simulated HTTP responses. Covers one repair maximum, duplicate request/save suppression, 401 without repair, cancellation/source replacement, four-image expansion/return, scroll state, retained selection and missing-file recovery, per-style saved state, full-size export bytes, original preservation, import format/EXIF and both captured/imported page states across Activity recreation. The final full-page check confirms bitmaps are attached and displayed, exercises Take another without another AI request, and covers result restoration without camera permission. An actual recovery bug found here was fixed: the permission page no longer covers an existing enhancement after Activity recreation. Comparison/expanded screenshots were inspected with generated gradient images; aspect ratio and viewport placement are preserved.
+- Full instrumentation suite initially ran 14 tests: 13 passed; existing `CameraControlTest.nonNeutralControlsReachTheLiveCamera` failed waiting 5 seconds for 2× zoom on this emulator. The camera code was not modified. This remains a failed camera-control regression check, not a passing result; verify on a device supporting the requested controls.
+- AI Compose and scoring model/geometry contracts pass their JVM regression tests. A real Compose service request, real shutter-to-enhance capture and picker-to-enhance user journeys were not exercised end-to-end. The two page states are tested with generated source files; existing import and rendering tests separately pass.
+- Memory is bounded by four <=720-edge comparison bitmaps (at most ~7.9 MiB for square ARGB images), shared by the expanded view. Quality analysis uses <=256-edge arrays. The prior single-photo bitmap cache is cleared when comparison starts; full-size rendering (<=2048 edge) happens only on save. No device heap/low-memory profiling was performed.
+
+### Remaining acceptance work / limits
+
+- Portrait, landscape, night, snow and already-saturated **real-photo calibration has not been performed**: the repository has no representative photo fixtures. `EnhancementQuality` thresholds are provisional (mean RGB difference >=1.5 from source, >=2.0 between styles; at most 8 percentage points additional highlight or shadow clipping relative to source). Synthetic fixtures establish deterministic behavior, not subjective quality. Review and tune these values on actual photos before claiming the visual-quality criterion complete.
+- Provider acceptance of the generated conditional style schema and actual model output quality/latency still require a confirmed live request; no local preset fallback is used. A failed strict or rendered check gets at most one repair, then preserves the original with Retry.
+- Test portrait/landscape orientation and full system process death on physical phones. Activity recreation and SavedStateHandle restoration are covered; process-kill recovery, TalkBack and storage-full error injection remain untested.
+- Failed gallery writes delete their pending MediaStore entry; failed preview work deletes its private directory. These cleanup paths are implemented but have not been forced under a full-storage device condition.
+- The user subsequently requested commit and push to the current branch on 2026-11-02. Branch rename and merge remain outside this task. T-15 remains active pending these acceptance checks and team review.
+
 ## T-09 to T-11 on-device scoring and Fix it — 2026-10-31
 
 Built from `code/` with Gradle JDK 21 (JetBrains Runtime 21.0.11) and run on the Medium Phone API 36 x86_64 emulator (virtual-scene back camera; its zoom range is 1.0x only, so the zoom suggestion and zoom fix were exercised only in unit tests). Assisted by Anthropic Claude.

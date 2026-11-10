@@ -3,7 +3,7 @@
 **Optional backend:** the Android app can use this service when configured.
 If configured and used by the app, this service forwards submitted images to OpenRouter.
 
-When configured, the Android app can send a preview to `POST /v1/compose` for pre-capture controls. The backend also retains the earlier `/v1/enhance` endpoint, but photo enhancement is unavailable in the current app.
+When configured, the Android app can send a preview to `POST /v1/compose` for pre-capture controls. `POST /v1/enhance` returns version 1 with exactly three variants (natural, vivid, cinematic), each containing style, image adjustments and reason, without camera controls. Android confirms upload and renders the three previews locally.
 This service owns the OpenRouter credential, model, prompt and output schema. It returns a
 validated adjustment plan, never the provider envelope, credentials or billing information.
 The model defaults to `google/gemini-2.5-flash`. The operator pays for inference.
@@ -62,3 +62,7 @@ Mocked provider responses are test fixtures only; the running service always cal
 
 References: [OpenRouter structured outputs](https://github.com/OpenRouterTeam/docs/blob/main/guides/features/structured-outputs.mdx),
 [Gemini 2.5 Flash model](https://openrouter.ai/google/gemini-2.5-flash/activity).
+
+### Enhancement contract
+
+`app/src/main/resources/enhancement-rules.json` is the canonical rule document, read by Android and this backend. `enhancement_schema()` generates the provider schema; `plan.schema.json` is a checked snapshot covered by tests. Keep the app resource present when deploying the backend. Requests include image, mode=`photo_only`, capabilities=`{}` and a boolean `repair` (optional, defaults false). The Android state holder owns a single shared repair budget for invalid protocol or insufficient rendered results; the backend makes one provider call per request and returns 502 `invalid_enhancement` for invalid answers. Network/auth failures are not repairable. AI Compose is unchanged.

@@ -15,6 +15,54 @@ import org.json.JSONArray
 
 /** Writes each edit separately so a failed retry cannot destroy a previous result. */
 object PhotoStorage {
+    /** Preview files are committed as one set only after all render checks pass. */
+    suspend fun prepareVariants(source: File, plan: edu.wisc.cameramate.domain.model.EnhancementSet): File {
+        val destination = File(source.parentFile, "edits/${UUID.randomUUID()}")
+        return try {
+            withContext(Dispatchers.Default) {
+                check(destination.mkdirs())
+                edu.wisc.cameramate.domain.model.EnhancementSet.parse(plan.toJson().toString())
+                val sourceBitmap = ImagePipeline.decode(source, 720)
+                try {
+                    destination.resolve("original.jpg").outputStream().use {
+                        check(sourceBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 93, it))
+                    }
+                } finally { sourceBitmap.recycle() }
+                plan.variants.forEach {
+                    ensureActive()
+                    ImagePipeline.adjust(source, destination.resolve("${it.style}.jpg"), it.image, 720)
+                }
+                fun pixels(file: File): IntArray {
+                    val bitmap = ImagePipeline.decode(file, 256)
+                    return try {
+                        IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+                    } finally { bitmap.recycle() }
+                }
+                edu.wisc.cameramate.image.EnhancementQuality.validate(pixels(destination.resolve("original.jpg")), plan.variants.map { pixels(destination.resolve("${it.style}.jpg")) })
+                ensureActive()
+                destination.resolve("variants.json").writeText(plan.toJson().toString())
+                destination
+            }
+        } catch (e: Exception) {
+            destination.deleteRecursively()
+            throw e
+        }
+    }
+
+    suspend fun renderSelected(source: File, directory: File, style: String): File = withContext(Dispatchers.Default) {
+        val plan = edu.wisc.cameramate.domain.model.EnhancementSet.parse(directory.resolve("variants.json").readText())
+        val variant = plan.variants.single { it.style == style }
+        val output = directory.resolve("$style-full.jpg")
+        if (output.exists()) return@withContext output
+        val pending = directory.resolve("$style-pending.jpg")
+        try {
+            ImagePipeline.adjust(source, pending, variant.image)
+            ensureActive()
+            check(pending.renameTo(output))
+            output
+        } finally { pending.delete() }
+    }
+
     suspend fun prepare(source: File, plan: AdjustmentPlan): File = withContext(Dispatchers.Default) {
         val destination = File(source.parentFile, "edits/${UUID.randomUUID()}").apply { check(mkdirs()) }
         try {
