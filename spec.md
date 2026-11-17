@@ -105,6 +105,9 @@ Supports US-10. Turns one complete AC-15 shot set into a single spherical photo.
 - The result is a 2:1 equirectangular JPEG of 4096 × 2048 pixels that covers the full sphere, including straight up and straight down.
 - Alignment starts from each shot's recorded pose and is corrected from the picture content where shots overlap, so edges and straight lines continue across seams. Where an overlap has too little detail to match, such as a plain ceiling or clear sky, the recorded pose is used instead of failing. If the camera's reported field of view is wrong, it is corrected from the overlaps too.
 - Brightness differences between shots are evened out, and seams are blended, so a set taken as AC-15 describes shows no hard edges or visible exposure steps.
+- (T-19) Seams run where overlapping shots agree, such as floor, wall or sky, and avoid cutting through objects that look different in two shots, such as nearby furniture seen with parallax. An object then comes from one shot, whole, instead of being split.
+- (T-19) Brightness is evened out over a wide band either side of each seam, so no hard brightness step is visible at a seam.
+- (T-19) A shot whose overlaps have too little detail to match follows the corrections of its matched neighbours instead of keeping its raw sensor pose.
 - The finished photo is shown as a flat preview. **Save to Photos** stores it in the gallery with Photo Sphere (GPano) metadata, so gallery apps that support 360° photos open it as one. **Share** hands it to the system share sheet. Saving and sharing are explicit actions, as in AC-09.
 - An incomplete set cannot be stitched; the screen says so instead of producing a photo with holes. Any part of the sphere no shot covers is filled with neutral grey.
 - If stitching fails, for example because a shot cannot be read or the phone runs out of memory, the app explains the problem, keeps the shots and offers to try again.
