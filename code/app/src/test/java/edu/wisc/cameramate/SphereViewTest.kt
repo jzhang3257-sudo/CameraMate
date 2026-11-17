@@ -4,6 +4,7 @@ package edu.wisc.cameramate
 import edu.wisc.cameramate.domain.logic.PhoneOrientation
 import edu.wisc.cameramate.domain.logic.SphereMesh
 import edu.wisc.cameramate.domain.logic.SphereViewState
+import edu.wisc.cameramate.domain.logic.isEquirectangularSize
 import edu.wisc.cameramate.domain.model.Vec3
 import kotlin.math.cos
 import kotlin.math.sin
@@ -43,6 +44,16 @@ class SphereViewTest {
         val centre = (latSteps / 2) * (lonSteps + 1) + lonSteps / 2
         assertEquals(1.0, mesh.positions[3 * centre + 1].toDouble(), 1e-6)
         assertEquals(1.0, mesh.positions[2].toDouble(), 1e-6)
+    }
+
+    @Test
+    fun onlyTwoToOnePhotosCountAsThreeSixty() {
+        assertTrue(isEquirectangularSize(4096, 2048))
+        assertTrue(isEquirectangularSize(2000, 1000))
+        assertTrue(isEquirectangularSize(5376, 2690))
+        assertTrue(!isEquirectangularSize(4032, 3024))
+        assertTrue(!isEquirectangularSize(1000, 1000))
+        assertTrue(!isEquirectangularSize(0, 0))
     }
 
     @Test

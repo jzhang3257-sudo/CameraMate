@@ -7,6 +7,10 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
 
+/** True for a picture shaped like a full equirectangular 360° photo: twice as wide as it is tall, within 1 %. */
+fun isEquirectangularSize(width: Int, height: Int): Boolean =
+    width > 0 && height > 0 && kotlin.math.abs(width - 2.0 * height) <= 0.01 * width
+
 /**
  * A unit sphere seen from inside, textured with an equirectangular photo laid out as the stitcher writes it (T-20):
  * texture u = (longitude + 180°) / 360°, v = (90° − latitude) / 180°, with longitude 0 the start direction and

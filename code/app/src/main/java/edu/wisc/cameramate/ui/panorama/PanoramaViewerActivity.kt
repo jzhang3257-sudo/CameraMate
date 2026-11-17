@@ -146,7 +146,7 @@ class PanoramaViewerActivity : ComponentActivity(), SensorEventListener {
     private fun isPanoramaFile(file: File): Boolean {
         val root = PanoramaStorage.root(this).canonicalFile
         val target = file.canonicalFile
-        return target.isFile && target.name.endsWith(".jpg") && target.path.startsWith(root.path + File.separator)
+        return target.isFile && target.path.startsWith(root.path + File.separator)
     }
 
     /** Decodes the photo at most 4096 pixels wide. */

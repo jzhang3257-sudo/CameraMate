@@ -119,3 +119,4 @@ Supports US-10. Shows a photo stitched under AC-16 as a sphere the user stands i
 - **Move phone** switches to motion mode: turning the phone turns the view, as if looking through it into the room. The view does not jump when motion mode starts, and dragging still turns it sideways. **Use touch** switches back.
 - The viewer reads only the stitched photo in app-private storage; nothing is uploaded. If the photo cannot be read, the viewer says so and returns, instead of showing a blank screen.
 - Without a rotation sensor, motion mode is not offered.
+- On the 360° screen, before Start, **Open 360° photo** opens the system photo picker, so only the chosen photo is shared with the app. A photo twice as wide as it is tall (an equirectangular 360° photo, such as one saved with Save to Photos or taken by another 360° camera) is copied into app-private storage, replacing the previous copy, and opened in the viewer. Any other photo is refused with a short explanation.

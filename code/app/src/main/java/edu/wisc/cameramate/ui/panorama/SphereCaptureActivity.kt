@@ -28,6 +28,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -40,6 +42,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.camera.PanoramaCamera
+import edu.wisc.cameramate.data.local.NotPanoramaException
 import edu.wisc.cameramate.data.local.PanoramaCameraInfo
 import edu.wisc.cameramate.data.local.PanoramaStitching
 import edu.wisc.cameramate.data.local.PanoramaStorage
@@ -76,6 +79,12 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private lateinit var count: TextView
     private lateinit var hint: TextView
     private lateinit var startButton: Button
+    private lateinit var openButton: Button
+
+    /** T-20: the system photo picker shares only the photo the user chooses. */
+    private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) openPhoto(uri)
+    }
     private lateinit var undoButton: Button
     private lateinit var finishButton: Button
     private lateinit var sensorManager: SensorManager
@@ -397,6 +406,22 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    /** Copies a picked 360° photo into app-private storage and opens it in the viewer (T-20). */
+    private fun openPhoto(uri: android.net.Uri) {
+        lifecycleScope.launch {
+            try {
+                val photo = PanoramaStorage.openForViewing(this@SphereCaptureActivity, uri)
+                startActivity(PanoramaViewerActivity.intent(this@SphereCaptureActivity, photo))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: NotPanoramaException) {
+                Toast.makeText(this@SphereCaptureActivity, R.string.sphere_not_360, Toast.LENGTH_LONG).show()
+            } catch (_: Exception) {
+                Toast.makeText(this@SphereCaptureActivity, R.string.viewer_error, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     private fun cancelStitch() {
         model.cancelStitch()
         showFinished()
@@ -513,12 +538,13 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         hint.setText(hintRes)
         startButton.visibility = if (started) android.view.View.GONE else android.view.View.VISIBLE
         startButton.isEnabled = ready && sensor != null
+        openButton.visibility = startButton.visibility
         undoButton.visibility = if (started) android.view.View.VISIBLE else android.view.View.GONE
         undoButton.isEnabled = model.shots.isNotEmpty() && !model.capturing
         finishButton.visibility = if (started) android.view.View.VISIBLE else android.view.View.GONE
         finishButton.isEnabled = model.complete && !model.capturing
         // The custom backgrounds have no disabled state, so dim disabled buttons explicitly.
-        listOf(startButton, undoButton, finishButton).forEach { it.alpha = if (it.isEnabled) 1f else 0.4f }
+        listOf(startButton, openButton, undoButton, finishButton).forEach { it.alpha = if (it.isEnabled) 1f else 0.4f }
     }
 
     private fun buildLayout(): FrameLayout {
@@ -555,7 +581,10 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         undoButton = button(getString(R.string.sphere_undo), false) { undo() }
         startButton = button(getString(R.string.sphere_start), true) { start() }
         finishButton = button(getString(R.string.sphere_finish), true) { showFinished() }
-        listOf(undoButton, startButton, finishButton).forEach {
+        openButton = button(getString(R.string.sphere_open_photo), false) {
+            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }.apply { contentDescription = getString(R.string.sphere_open_photo_description) }
+        listOf(openButton, undoButton, startButton, finishButton).forEach {
             actions.addView(it, LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
         bottom.addView(actions, LinearLayout.LayoutParams(-1, -2))
