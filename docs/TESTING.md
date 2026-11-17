@@ -7,7 +7,12 @@ Assisted by Anthropic Claude. Branch `fix/T-19-stitch-seams` from `main` at ab93
 - **Why.** The first phone test (a living room, saved as `CameraMate_360_20261116-224455.jpg`) showed three problems: a hard brightness step along a frame edge on the floor, a chair and kitchen cabinets cut in half by seams, and a white ceiling region several degrees out of place.
 - `SphereStitcherTest`: 8 tests pass. The new `seamsKeepAnObjectWholeInsteadOfCuttingIt` paints an object into one shot across the old midline seam and requires the stitched area to be at least 90 % object or at least 90 % background, not split. The seven T-18 tests still pass.
 - **Emulator shot set, stitched off-device at 4096 × 2048 with the same Kotlin code.** Before the change, the window was cut into a pointed arch and the wall panels were split. After it, the window, wall panels and toy cat are whole, and seams run along wall and floor. Seam choice took 1.4 s on a desktop JVM. The set is still misaligned overall, because of the emulator camera's wrong field of view (see T-18).
-- **Not yet tested:** the same phone set re-stitched (its shots are in the app's private folder; reading them needs USB debugging), timing on a phone, and a fresh phone capture.
+- **Phone test, 2026-11-17.** Two new living-room sets were stitched on the phone (`CameraMate_360_20261117-172022.jpg`, `CameraMate_360_20261117-172345.jpg`).
+  - **Better than T-18:** at eye level, kitchen cabinets, bar stools, stove, fridge, washer, desk and boxes come out whole and continuous, and the chairs are no longer cut in half.
+  - **Still poor above about 30° of pitch:** the plain white ceiling shows blocky brightness patches with stepped seams. In the second set, the straight-up shot meets the 45° ring along a hard horizontal line. Near objects (a ceiling bulkhead, the sofa) are distorted, and a person who moved during capture is broken up.
+  - **Likely causes:** brightness gains come only from matched overlaps, and a plain ceiling has none; the seam cost counts brightness differences as content differences; poses on the plain ceiling cannot be corrected; and tilting up moves the phone around the body, so close objects show parallax.
+  - These are follow-up work. The original shots of these sets were not exported.
+- **Not yet tested:** stitch time on a phone, and a re-stitch of a phone set on the desktop (it needs the set's ZIP).
 
 ## T-18 guided spherical panorama capture — 2026-11-16
 
