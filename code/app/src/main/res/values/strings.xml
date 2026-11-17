@@ -145,6 +145,20 @@
     <string name="sphere_stitch_memory">This phone ran out of memory while stitching. Close other apps and try again.</string>
     <string name="sphere_stitch_incomplete">This set is incomplete, so it can\'t be stitched.</string>
     <string name="sphere_try_again">Try again</string>
+
+    <!-- T-20 360° viewer -->
+    <string name="sphere_view_360">View in 360°</string>
+    <string name="viewer_title">360° view</string>
+    <string name="viewer_back">Back</string>
+    <string name="viewer_description">360° photo. Drag to look around.</string>
+    <string name="viewer_hint">Drag to look around · pinch to zoom · double-tap to reset</string>
+    <string name="viewer_motion_hint">Turn the phone to look around · drag to turn sideways</string>
+    <string name="viewer_motion">Move phone</string>
+    <string name="viewer_touch">Use touch</string>
+    <string name="viewer_error">Couldn\'t open this 360° photo.</string>
+    <string name="sphere_open_photo">Open 360° photo</string>
+    <string name="sphere_open_photo_description">Choose a 360° photo to look around in</string>
+    <string name="sphere_not_360">This isn\'t a 360° photo. Choose one that is twice as wide as it is tall.</string>
     <string name="sphere_share">Share ZIP</string>
     <string name="sphere_share_chooser">Share 360° shots</string>
     <string name="sphere_share_error">Couldn\'t create the ZIP file.</string>

@@ -2,6 +2,9 @@
 package edu.wisc.cameramate.data.local
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import edu.wisc.cameramate.domain.logic.isEquirectangularSize
 import edu.wisc.cameramate.domain.model.FieldOfView
 import edu.wisc.cameramate.domain.model.SphereShot
 import edu.wisc.cameramate.domain.model.SphereTarget
@@ -15,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** A picked photo that is not shaped like a 360° photo (twice as wide as it is tall). */
+class NotPanoramaException : IllegalArgumentException("This photo is not a 360° photo.")
 
 /** Camera facts recorded with a panorama so the stitcher knows how the shots were taken. */
 data class PanoramaCameraInfo(
@@ -47,6 +53,42 @@ object PanoramaStorage {
     }
 
     fun shotFileName(target: SphereTarget): String = "shot_%02d.jpg".format(Locale.US, target.index)
+
+    private const val OPENED = "opened"
+    private const val MAX_OPEN_BYTES = 64L shl 20
+
+    /**
+     * Copies a photo the user picked into `panoramas/opened/`, replacing the previous copy, so the viewer only ever
+     * reads app-private files (T-20). Throws [NotPanoramaException] unless the photo is twice as wide as it is tall.
+     */
+    suspend fun openForViewing(context: Context, uri: Uri): File = withContext(Dispatchers.IO) {
+        val dir = File(root(context), OPENED).apply { mkdirs() }
+        val target = File(dir, "photo-${System.currentTimeMillis()}")
+        try {
+            val input = checkNotNull(context.contentResolver.openInputStream(uri)) { "Could not read the photo." }
+            input.use { source ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(64 shl 10)
+                    var total = 0L
+                    while (true) {
+                        val n = source.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        check(total <= MAX_OPEN_BYTES) { "The photo is too large." }
+                        output.write(buffer, 0, n)
+                    }
+                }
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(target.path, bounds)
+            if (!isEquirectangularSize(bounds.outWidth, bounds.outHeight)) throw NotPanoramaException()
+            dir.listFiles().orEmpty().filter { it != target }.forEach { it.delete() }
+            target
+        } catch (e: Throwable) {
+            target.delete()
+            throw e
+        }
+    }
 
     /** Rewrites the manifest after every change so an interrupted capture still describes what is on disk. */
     suspend fun writeManifest(dir: File, camera: PanoramaCameraInfo, targets: List<SphereTarget>, shots: List<SphereShot>) =
