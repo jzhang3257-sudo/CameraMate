@@ -1,5 +1,15 @@
 # Testing
 
+## T-18 guided spherical panorama capture — 2026-11-16
+
+Assisted by Anthropic Claude. Branch `feature/T-18-sphere-panorama-capture` from `main` at 83d3d6f.
+
+- Shot-plan coverage was checked with an independent Python model of the same plan: on a 3° grid, the whole sphere is covered even with every frame shrunk to 85 % of its FOV. Shot counts: 55 for a 40° × 52° lens, 29 for 50° × 64°, 26 for 56° × 72°, 19 for 85° × 105° ultra-wide. `SpherePanoramaTest` repeats this check in Kotlin, along with FOV, pose/projection, capture-gate and manifest tests.
+- `installDebug testDebugUnitTest` with JDK 21 (Android Studio's bundled JDK 25 is rejected by this Gradle setup): build and install **pass**; 78 unit tests, 77 pass, including all 11 `SpherePanoramaTest` tests. The one failure is the existing `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` ("Can't reach photo enhancement"); T-18 does not touch that code. `lintDebug` not yet run.
+- CS407_Pixel10 emulator (API 37, virtual-scene back camera), 2026-11-17: the **360°** button appears in Camera controls and opens the capture screen. Start produced an 18-shot plan; the emulator reports an 88° × 104° FOV, zoom 1.0, and no AE/AWB lock, and the lock warning was shown. Auto-capture fired for the horizon, the 45° downward ring and the straight-up shot, each driven by `adb emu sensor set acceleration`. The counter, captured dots, `shot_NN.jpg` files and `capture.json` updated correctly. Yaw could not be driven from the console (injected gyroscope values are overridden), so turning left and right still needs the Virtual sensors panel or a phone. Two layout bugs were found and fixed: the bottom buttons were clipped (a top margin was applied twice under centred gravity), and disabled buttons looked enabled.
+- The main screen still opens with "Camera isn't available" on this emulator until Enable camera is tapped. This is the T-17 bug (#19); its fix is on `fix/T-17-camera-preview-bugs` and not yet in `main`.
+- **Not yet tested on a device:** auto-capture feel and thresholds, AE/AWB lock behaviour, the minimum zoom ratio on the iQOO Z1, OnePlus 13R and S24 Ultra, return to the main camera after Back/Finish, ZIP sharing, and stitching quality of the captured sets.
+
 ## T-15 three-style enhancement — 2026-11-02
 
 Implemented with OpenAI Codex assistance. Validation uses Java 17 and the existing Pixel_10 arm64 emulator (Android 17 / API 37); no physical phone is attached. No real photo or paid cloud request was sent during these tests.

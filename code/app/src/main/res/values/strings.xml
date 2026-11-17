@@ -98,4 +98,41 @@
     <string name="enhance_saving">Saving…</string>
     <string name="enhance_save_error">Could not save this photo. Your original and previews are safe. Retry Save.</string>
     <string name="enhance_details">Edit details</string>
+
+    <!-- T-18 spherical panorama capture -->
+    <string name="sphere_open">360°</string>
+    <string name="sphere_open_description">Open 360° panorama capture</string>
+    <string name="sphere_title">360° capture</string>
+    <string name="sphere_back">Back to camera</string>
+    <string name="sphere_count">%1$d / %2$d</string>
+    <string name="sphere_intro">Stand in one spot and face a normally lit direction. Turn the phone around its lens, not around your body. Each yellow dot is one shot; hold still on it and the photo is taken for you.</string>
+    <string name="sphere_start">Start</string>
+    <string name="sphere_undo">Undo</string>
+    <string name="sphere_finish">Finish</string>
+    <string name="sphere_starting">Starting camera…</string>
+    <string name="sphere_camera_unavailable">Camera isn\'t available. Close other camera apps and try again.</string>
+    <string name="sphere_no_sensor">This phone has no rotation sensor, so 360° capture can\'t guide the shots.</string>
+    <string name="sphere_no_permission">Camera access is off. Turn it on to take 360° shots.</string>
+    <string name="sphere_start_level">Point the camera at the horizon, then tap Start.</string>
+    <string name="sphere_lock_unavailable">This camera can\'t lock exposure and colour; seams between shots may show.</string>
+    <string name="sphere_move">Turn slowly to the yellow dot</string>
+    <string name="sphere_move_up">Point straight up at the yellow dot</string>
+    <string name="sphere_move_down">Point straight down at the yellow dot</string>
+    <string name="sphere_upright">Keep the phone upright</string>
+    <string name="sphere_hold">Hold still…</string>
+    <string name="sphere_taking">Taking shot…</string>
+    <string name="sphere_shot_failed">That shot didn\'t save. Aim at the dot again.</string>
+    <string name="sphere_done_hint">All shots taken. Tap Finish.</string>
+    <string name="sphere_save_error">Couldn\'t start a new panorama on this phone.</string>
+    <string name="sphere_done_title">360° shots saved</string>
+    <string name="sphere_done_message">%1$d shots are saved on this phone in %2$s. Stitching them into one panorama is the next step.</string>
+    <string name="sphere_share">Share ZIP</string>
+    <string name="sphere_share_chooser">Share 360° shots</string>
+    <string name="sphere_share_error">Couldn\'t create the ZIP file.</string>
+    <string name="sphere_done">Done</string>
+    <string name="sphere_leave_title">Leave 360° capture?</string>
+    <string name="sphere_leave_message">%1$d of %2$d shots taken. Kept shots stay on this phone.</string>
+    <string name="sphere_keep_shooting">Keep shooting</string>
+    <string name="sphere_discard">Discard</string>
+    <string name="sphere_keep_leave">Keep and leave</string>
 </resources>

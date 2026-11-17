@@ -266,3 +266,19 @@ Historical prototype testing includes OnePlus 13R. On 2026-10-27, the T-06 debug
 ## T-15 implementation · three-style photo enhancement
 
 The canonical `code/app/src/main/resources/enhancement-rules.json` supplies style bounds and editing intentions to Android and Python. Both generate the response schema and prompt from these rules and strictly validate style uniqueness and ranges. AI Compose retains its separate protocol. SessionViewModel owns photo request state, one repair budget, source identity, cached result paths, selection, expansion, scroll and per-style save state. A confirmed upload sends a bounded JPEG; small local previews are checked against the original and each other using pixel differences and additional clipping. Only the selected style is rendered at the existing 2048-pixel output limit for gallery save. PhotoStorage publishes pending MediaStore entries and cleans failed work. The original remains immutable. UI comparison uses bounded previews and preserves its view hierarchy while expanding.
+
+## T-18 implementation · guided spherical panorama capture
+
+Implements [AC-15](./spec.md#ac-15--guided-spherical-panorama-capture-t-18). Capture only; stitching and the walk-in viewer are separate tasks.
+
+| Piece | File | Job |
+|---|---|---|
+| Shot plan and pose maths | `domain/logic/SpherePanorama.kt` | `SpherePlanner` puts rings at 0° and ±45° (0°, ±30°, ±60° for a vertical FOV under 60°) plus straight up and down. Each ring's count keeps 30 % overlap at the frame centre, and odd rings are offset half a step. `LensGeometry` derives the 4:3 portrait FOV from sensor size, focal length and zoom (fallback 50° × 64°). `PhoneOrientation` turns the rotation matrix into camera axis, yaw, pitch, roll and screen projection. `CaptureGate` triggers a shot within 3.5° of the next target, at under 12° roll (ignored at the poles) and under 8°/s, after a 250 ms dwell. |
+| Camera | `camera/PanoramaCamera.kt` | Binds Preview and ImageCapture at 4:3 with no viewfinder crop, chooses the minimum zoom ratio (ultra-wide where the phone exposes it), and locks AE and AWB through Camera2 interop where available. `releaseControls()` in `onPause` clears the locks and returns to 1x before the main screen can bind again. |
+| Screen | `ui/panorama/SphereCaptureActivity.kt`, `SphereGuideOverlay.kt` | Portrait-only Activity. The `TYPE_GAME_ROTATION_VECTOR` sensor (falling back to `TYPE_ROTATION_VECTOR`) drives the dots. The preview uses FIT_CENTER, so the overlay knows exactly where the captured frame is on screen. |
+| State | `ui/viewmodel/SphereCaptureViewModel.kt` | Session folder, plan, start yaw, captured shots and the capturing flag; survives configuration changes. |
+| Storage | `data/local/PanoramaStorage.kt` | `files/panoramas/<yyyyMMdd-HHmmss>/shot_NN.jpg` plus `capture.json` (version 1). The manifest holds FOV, zoom, lock status, start yaw, targets, and each shot's yaw/pitch/roll and rotation matrix; it is rewritten after every shot or undo. ZIP export goes through the existing FileProvider (`panoramas/` path). |
+
+**Camera handoff.** `CameraSession.close()` now unbinds only its own use cases instead of `unbindAll()`. The main screen's `onStop` runs after the capture screen has already bound the camera, so `unbindAll()` would have torn down the new binding. The main screen still unbinds everything before it binds again.
+
+**Known limits.** Target placement on screen depends on the reported FOV; auto-capture uses angles only, so it is unaffected. A slightly wrong FOV changes only the overlap. Large-screen devices may ignore the portrait lock on Android 16, and the overlay assumes portrait. Pausing the screen re-locks exposure on resume, which can shift brightness between shots.

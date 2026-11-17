@@ -36,6 +36,7 @@ The imported prototype does not yet implement all planned behavior. See [current
 | US-07 | As a user reviewing an existing photo, I want a score and future-shot guidance so that I can improve the next time I photograph a similar scene. | Should have |
 | US-08 | As a privacy-conscious user, I want to know whether images leave my device or are stored before analysis so that I can make an informed choice. | Must have |
 | US-09 | As a user with unavailable camera access or analysis, I want a clear recovery path so that I can continue taking or selecting photos without guidance. | Must have |
+| US-10 | As a user who wants to show a place, I want guided capture of a full 360° spherical panorama so that it can later be viewed as a walk-in tour. | Should have |
 
 ## 3. Acceptance Criteria
 
@@ -81,3 +82,16 @@ Each criterion describes behavior visible to a tester without reading the implem
 After capture or import, Enhance photo confirms a cloud upload before requesting exactly Natural, Vivid and Cinematic parameter plans. Each satisfies its style-specific shared bounds; camera settings are excluded. Local previews must differ visibly from the original and each other without excessive additional highlight/shadow clipping. One repair is allowed for invalid results; network/authentication failures and cancellation do not repair. Failure preserves the original and offers retry.
 
 Comparison occupies the existing photo viewport: original fixed on the left, three vertically scrollable styles on the right. All four images expand within that viewport; tapping again or × returns with scroll position preserved. Expansion selects the version for the existing Save action, including the original, with independent saved states. Take another returns to camera. No UI changes before Enhance photo. Rotation restores selection/results after file checks; cancel, exit and source replacement discard stale responses.
+
+## AC-15 · Guided spherical panorama capture (T-18)
+
+Supports US-10. This is the capture step only; stitching the shots and the walk-in viewer are later tasks.
+
+- From the camera controls panel, **360°** opens a separate capture screen. Leaving it returns to a working camera preview.
+- Before Start, the screen explains how to stand and turn. Start is accepted only with the camera aimed near the horizon. It then locks exposure and white balance where the camera supports it, and says so when it cannot.
+- Each planned shot appears as a dot in the viewfinder at its real direction. The next dot is highlighted, and an edge arrow points to it when it is out of view. The plan covers the whole sphere, including straight up and straight down, with overlapping frames; the widest zoom the phone offers keeps the count low.
+- A shot is taken automatically, with haptic feedback, only when the centre ring rests on the next dot, the phone is upright (except for the straight-up and straight-down shots) and it is held steady. The counter shows shots taken out of the total.
+- **Undo** removes the most recent shot. **Finish** becomes available when every shot is taken.
+- Shots and a `capture.json` pose record are saved only in app-private storage; nothing is uploaded or added to the gallery. After Finish, the user may share the set as a ZIP through the system share sheet.
+- Leaving before the set is complete asks whether to keep shooting, discard the shots, or keep them and leave.
+- Without camera permission or a rotation sensor, the screen explains why capture is unavailable instead of showing broken guidance.

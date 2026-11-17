@@ -269,7 +269,8 @@ class MainActivity : ComponentActivity() {
                 live = ::returnToCamera, save = ::savePhoto,
                 next = { nextPhoto(session.imported && !session.enhancementStarted) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera,
                 fix = ::fixCamera,
-                settings = ::openSettings
+                settings = ::openSettings,
+                sphere = ::openSphereCapture
             )
         )
         val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
@@ -310,6 +311,13 @@ class MainActivity : ComponentActivity() {
             onChoose = { screen.closePage(); pickPhoto.launch("image/*") },
             onRetry = ::requestCapture,
         )
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Opens spherical panorama capture (T-18); this screen releases the camera in onStop and rebinds in onStart. */
+    private fun openSphereCapture() {
+        if (busy || session.saving || !hasPermission()) return
+        startActivity(Intent(this, edu.wisc.cameramate.ui.panorama.SphereCaptureActivity::class.java))
     }
 
     private fun openSettings() {
