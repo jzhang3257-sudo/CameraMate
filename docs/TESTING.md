@@ -10,6 +10,10 @@ Assisted by Anthropic Claude. Branch `feature/T-20-panorama-viewer` from `main` 
   - Swiping left turned the view right, swiping down looked up at the ceiling, and a double tap returned to the start.
   - **Move phone:** the view did not jump; tilting the emulated phone up looked at the ceiling lights. **Use touch** switched back.
   - Back returned to the camera. No crash.
+- **Open 360° photo (2026-11-17).**
+  - The phone panorama was added to the emulator's gallery. On the 360° screen, **Open 360° photo** showed the system photo picker. Choosing the panorama copied it to `panoramas/opened/` and opened it in the viewer, facing the window.
+  - Choosing a non-360 screenshot left the user on the 360° screen and copied nothing. The toast text was not captured by the UI dump.
+  - `onlyTwoToOnePhotosCountAsThreeSixty` covers the 2:1 check. Full suite: 90 tests, 89 pass; the one failure is the existing `DirectAiRequestTest`.
 - **Not yet tested:** opening through **View in 360°** after a fresh stitch (needs a complete capture), pinch zoom (the emulator's two-finger input was not used), and motion mode on a real phone.
 
 ## T-18 guided spherical panorama capture — 2026-11-16
