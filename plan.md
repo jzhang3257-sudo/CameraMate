@@ -23,7 +23,6 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-17 | Fix camera preview and navigation bugs after the UI update | Live preview after full-screen pages, Back closes panels and pages first, camera rebinds after reopening (AC-03) | Junkai Zhang | [#19](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/19) / `fix/T-17-camera-preview-bugs` |
 
 | T-15 | Route captured or selected photos to analysis and AI enhancement | AC-14: three-style request, local previews, comparison, selection/save and recovery | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
 | T-18 | Guided spherical panorama capture and on-phone stitching for 360° walk-in | AC-15: sphere shot plan, sensor-guided auto capture, exposure/white-balance lock, app-private shots with pose manifest. AC-16: on-phone stitching into a 4096 × 2048 Photo Sphere JPEG | Junkai Zhang | `feature/T-18-sphere-panorama-capture` |
@@ -74,6 +73,7 @@ Move tasks here when their work is complete. Record the merge request when avail
 | T-11 | Connect one photo to the selected scoring model | 2026-10-31 | Merged from `feature/T-09-11-on-device-scoring` | Anthropic Claude |
 | T-12 | Add ViewModel state for photo scoring | 2026-10-31 | Merged from `feature/T-12-scoring-viewmodel` | OpenAI Codex |
 | T-13 | Display photo scores and shooting guidance | 2026-10-31 | Merged from `feature/T-13-UI-Adjustment` | OpenAI Codex, Anthropic Claude |
+| T-17 | Fix camera preview and navigation bugs after the UI update | 2026-11-16 | !17 | Anthropic Claude |
 
 T-12 (#7) was merged before T-13 began. State transitions: Idle → Loading → Result on a current successful score, or Loading → RecoverableError on a current failure. A new score retries from error; cancel, mode change, capture, or leaving the screen returns to Idle. Stale results are discarded when the camera generation or settings change. T-13 drives the card from these states and adds an in-card Retry action. The 2026-10-31 UI reference guides the bottom camera controls, expandable dimension bars, direct photo actions, first-use explanation, permission recovery, photo feedback, and settings/history. The first five reference screens guide onboarding, Manual score card, expanded score drawer, Live Fix it / Undo card, and recoverable scoring error. The next four guide captured-photo confirmation, imported-photo feedback, settings/history, and camera-permission recovery. Captured photo scores stay on the confirmation page; imported photo scores open the feedback page. The emulator was checked for compact and expanded score layouts, captured-photo confirmation with a real score, settings/history, and the denied-permission page. Imported-photo feedback still requires a device interaction check. Cloud AI Compose is off by default and still requires confirmation before sending a frame.
 
