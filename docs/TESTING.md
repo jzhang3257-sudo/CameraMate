@@ -14,6 +14,7 @@ Assisted by Anthropic Claude. Branch `feature/T-20-panorama-viewer` from `main` 
   - The phone panorama was added to the emulator's gallery. On the 360° screen, **Open 360° photo** showed the system photo picker. Choosing the panorama copied it to `panoramas/opened/` and opened it in the viewer, facing the window.
   - Choosing a non-360 screenshot left the user on the 360° screen and copied nothing. The toast text was not captured by the UI dump.
   - `onlyTwoToOnePhotosCountAsThreeSixty` covers the 2:1 check. Full suite: 90 tests, 89 pass; the one failure is the existing `DirectAiRequestTest`.
+- **Repeated taps on the photo pickers (2026-11-17).** Before the fix, three quick taps on the camera screen's gallery thumbnail stacked two pickers, and Back had to be pressed once per picker. After it, four quick taps opened one picker and one Back returned to the camera. Three taps on **Open 360° photo** also opened one picker, and one Back returned to the 360° screen.
 - **Not yet tested:** opening through **View in 360°** after a fresh stitch (needs a complete capture), pinch zoom (the emulator's two-finger input was not used), and motion mode on a real phone.
 
 ## T-18 guided spherical panorama capture — 2026-11-16
