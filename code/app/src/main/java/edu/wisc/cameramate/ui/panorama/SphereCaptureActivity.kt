@@ -289,7 +289,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         model.finished = true
         AlertDialog.Builder(this)
             .setTitle(R.string.sphere_done_title)
-            .setMessage(getString(R.string.sphere_done_message, model.shots.size, dir.name))
+            .setMessage(resources.getQuantityString(R.plurals.sphere_done_message, model.shots.size, model.shots.size, dir.name))
             .setPositiveButton(R.string.sphere_done) { _, _ -> finish() }
             .setNeutralButton(R.string.sphere_share) { _, _ -> share(dir) }
             .setOnCancelListener { finish() }
@@ -326,7 +326,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
             }
             else -> AlertDialog.Builder(this)
                 .setTitle(R.string.sphere_leave_title)
-                .setMessage(getString(R.string.sphere_leave_message, model.shots.size, model.targets.size))
+                .setMessage(resources.getQuantityString(R.plurals.sphere_leave_message, model.targets.size, model.shots.size, model.targets.size))
                 .setPositiveButton(R.string.sphere_keep_shooting, null)
                 .setNegativeButton(R.string.sphere_discard) { _, _ ->
                     if (model.capturing) return@setNegativeButton
