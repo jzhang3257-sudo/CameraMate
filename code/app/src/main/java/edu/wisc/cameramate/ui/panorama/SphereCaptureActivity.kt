@@ -377,7 +377,11 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 stitchProgress.visibility = View.GONE
                 stitchImage.visibility = View.VISIBLE
                 showStitchPreview(state.photo)
-                addStitchAction(getString(if (state.saved) R.string.sphere_saved else R.string.sphere_save_photos), true) { savePhoto(state.photo) }
+                // T-20: look around the result inside the app.
+                addStitchAction(getString(R.string.sphere_view_360), true) {
+                    startActivity(PanoramaViewerActivity.intent(this, state.photo))
+                }
+                addStitchAction(getString(if (state.saved) R.string.sphere_saved else R.string.sphere_save_photos), false) { savePhoto(state.photo) }
                     .apply { isEnabled = !state.saved; alpha = if (state.saved) 0.5f else 1f }
                 addStitchAction(getString(R.string.sphere_share_photo), false) { sharePhoto(state.photo) }
                 addStitchAction(getString(R.string.sphere_done), false) { finish() }

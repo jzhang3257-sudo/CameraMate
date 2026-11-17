@@ -323,3 +323,17 @@ Implements [AC-16](./spec.md#ac-16--stitch-a-360-photo-on-the-phone-t-18).
 - **Parallax:** turning around the body instead of the lens leaves ghosting near close objects.
 - **Gaps:** a set planned from a wrong FOV can leave gaps that stitching cannot fill; the emulator does this, see TESTING.md.
 - **Memory:** stitching needs roughly 60 MB of Java heap for the shots plus a 32 MB bitmap.
+
+## T-20 implementation · in-app 360° viewer
+
+Implements [AC-17](./spec.md#ac-17--look-around-a-360-photo-in-the-app-t-20).
+
+| Piece | File | Job |
+|---|---|---|
+| Sphere and view maths | `domain/logic/SphereView.kt` | `SphereMesh` builds a 48 × 96 unit sphere with texture coordinates in the stitcher's layout: u = (lon + 180°) / 360°, v = (90° − lat) / 180°, start direction at u = 0.5. The seam column is duplicated, so the texture never wraps. `SphereViewState` holds yaw, pitch (limited to ±89°) and field of view (30°–100°, default 80°), and produces column-major view and projection matrices. Dragging moves the picture with the finger. Motion mode uses the rotation-sensor matrix as a window into the room, with a yaw offset chosen when it starts so the view does not jump; dragging then turns only that offset. Pure Kotlin, unit-tested. |
+| Renderer | `ui/panorama/SphereRenderer.kt` | OpenGL ES 2.0, one textured draw call per frame, rendered only when something changes. The photo is uploaded within `GL_MAX_TEXTURE_SIZE` (halved if needed; the sides are powers of two, so mipmaps are kept) and uploaded again after a lost context. |
+| Screen | `ui/panorama/PanoramaViewerActivity.kt` | Portrait, full screen. Drag, pinch and double-tap gestures, plus a **Move phone** / **Use touch** button, which is hidden without a rotation sensor. The rotation sensor runs only in motion mode while the screen is resumed. The activity opens only `.jpg` files inside `files/panoramas/` (canonical-path check) and is not exported. It is reached from **View in 360°** on the stitched result page. |
+
+**Known limits.**
+- The viewer can only be opened from the stitch result. Re-opening an older panorama needs a list of saved panoramas, which is a later task.
+- Motion mode assumes portrait, like the capture screen.

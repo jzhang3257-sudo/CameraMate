@@ -109,3 +109,13 @@ Supports US-10. Turns one complete AC-15 shot set into a single spherical photo.
 - An incomplete set cannot be stitched; the screen says so instead of producing a photo with holes. Any part of the sphere no shot covers is filled with neutral grey.
 - If stitching fails, for example because a shot cannot be read or the phone runs out of memory, the app explains the problem, keeps the shots and offers to try again.
 - Target, provisional until measured on the team's phones: a 29-shot set stitches in under 60 seconds.
+
+## AC-17 · Look around a 360° photo in the app (T-20)
+
+Supports US-10. Shows a photo stitched under AC-16 as a sphere the user stands inside.
+
+- On the stitched result page, **View in 360°** opens the photo in a full-screen viewer, facing the direction the user faced at Start.
+- Dragging with one finger turns the view; the picture follows the finger. Looking straight up and straight down is possible, but the view never flips over. Pinching zooms between a wide and a close view; double-tapping returns to the start direction and zoom.
+- **Move phone** switches to motion mode: turning the phone turns the view, as if looking through it into the room. The view does not jump when motion mode starts, and dragging still turns it sideways. **Use touch** switches back.
+- The viewer reads only the stitched photo in app-private storage; nothing is uploaded. If the photo cannot be read, the viewer says so and returns, instead of showing a blank screen.
+- Without a rotation sensor, motion mode is not offered.

@@ -1,5 +1,17 @@
 # Testing
 
+## T-20 in-app 360° viewer — 2026-11-16
+
+Assisted by Anthropic Claude. Branch `feature/T-20-panorama-viewer` from `main` at ab9348e.
+
+- `SphereViewTest` (4 tests): the mesh follows the stitcher's equirectangular layout with the start direction centred; the start view centres the start direction with right and up on screen; dragging moves the picture with the finger, pitch stops at 89° and zoom is limited; motion mode starts without a jump, follows the phone's yaw and pitch, and touch mode keeps that heading. Full suite: 89 tests, 88 pass; the one failure is the existing `DirectAiRequestTest`. `lintDebug`: 0 errors, 53 warnings, none in T-20 code.
+- **Pixel 10 emulator, with the first real phone panorama (4096 × 2048) copied into the app's panorama folder.** For this check only, the activity was made exported in a local build so `adb am start` could open it; the committed manifest keeps it not exported.
+  - The viewer opened facing the window (the capture start), and straight window frames looked straight.
+  - Swiping left turned the view right, swiping down looked up at the ceiling, and a double tap returned to the start.
+  - **Move phone:** the view did not jump; tilting the emulated phone up looked at the ceiling lights. **Use touch** switched back.
+  - Back returned to the camera. No crash.
+- **Not yet tested:** opening through **View in 360°** after a fresh stitch (needs a complete capture), pinch zoom (the emulator's two-finger input was not used), and motion mode on a real phone.
+
 ## T-18 guided spherical panorama capture — 2026-11-16
 
 Assisted by Anthropic Claude. Branch `feature/T-18-sphere-panorama-capture` from `main` at 83d3d6f.
