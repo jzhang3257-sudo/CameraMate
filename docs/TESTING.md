@@ -19,6 +19,19 @@ Implemented with OpenAI Codex assistance. Validation uses Java 17 and the existi
 - Failed gallery writes delete their pending MediaStore entry; failed preview work deletes its private directory. These cleanup paths are implemented but have not been forced under a full-storage device condition.
 - The user subsequently requested commit and push to the current branch on 2026-11-02. Branch rename and merge remain outside this task. T-15 remains active pending these acceptance checks and team review.
 
+## T-17 camera preview and navigation fixes (#19) — 2026-11-01
+
+Built on `fix/T-17-camera-preview-bugs` (from `main` at 6a3b0fb) with Gradle JDK 21 and run on the Medium Phone API 36 x86_64 emulator. Assisted by Anthropic Claude.
+
+- `assembleDebug`, `testDebugUnitTest` (61 tests) and `lintDebug`: **Pass**.
+- Black preview after the welcome page: reproduced on `main` with a fresh install. After the fix, a fresh install → welcome → Start with guidance shows a streaming preview at once.
+- "Camera isn't available" after reopening: reproduced on `main` by exiting with Back and reopening. The log showed `IllegalStateException: Check failed` from the STARTED check in `startCamera`: a warm camera provider bound synchronously inside `onStart`. After the fix, two Back-exit/reopen rounds and one Home/reopen round all stream with no error.
+- Back order: with the controls panel open, Back closes the panel and the app stays in front; with the score sheet expanded, Back collapses it; on the photo page, Back returns to the camera and keeps the photo.
+- Settings → back arrow returns to a live preview.
+- The score sheet, Retake, Enhance photo entry and toolbar symbols are unchanged from the T-13 design.
+- Not verified: physical phones and the permission-denied path after these changes.
+- 2026-11-16: merged `main` at 83d3d6f (T-15, T-16) into the branch; the merged build compiles. The checks above were not repeated after the merge.
+
 ## T-09 to T-11 on-device scoring and Fix it — 2026-10-31
 
 Built from `code/` with Gradle JDK 21 (JetBrains Runtime 21.0.11) and run on the Medium Phone API 36 x86_64 emulator (virtual-scene back camera; its zoom range is 1.0x only, so the zoom suggestion and zoom fix were exercised only in unit tests). Assisted by Anthropic Claude.

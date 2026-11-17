@@ -306,6 +306,23 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
     val isPageOpen: Boolean get() = page.visibility == VISIBLE
     val isPermissionPage: Boolean get() = isPageOpen && pageTitle == "Camera access is off"
+    val isPhotoPage: Boolean get() = isPageOpen && pageTitle == "Your photo"
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Closes the camera controls panel or the expanded score sheet; false when neither is open (#19). */
+    fun closeOverlay(): Boolean = when {
+        controlsOpen -> {
+            controlsOpen = false
+            controlsPanel.visibility = GONE
+            true
+        }
+        scoreDetailsExpanded -> {
+            scoreDetailsExpanded = false
+            renderScoreDetails()
+            true
+        }
+        else -> false
+    }
 
     private fun restorePhoto() {
         if (photo.parent === frame) return
