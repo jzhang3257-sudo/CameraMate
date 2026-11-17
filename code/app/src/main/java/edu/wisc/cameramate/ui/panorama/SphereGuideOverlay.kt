@@ -8,6 +8,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.View
+import androidx.core.graphics.withClip
 import edu.wisc.cameramate.domain.logic.AimState
 import edu.wisc.cameramate.domain.logic.PhoneOrientation
 import edu.wisc.cameramate.domain.model.FieldOfView
@@ -55,28 +56,33 @@ class SphereGuideOverlay(context: Context) : View(context) {
         val focal = (box.width() / 2) / tan(Math.toRadians(fieldOfView.horizontalDeg / 2))
         val r = poseMatrix
         if (r != null) {
-            targets.forEach { target ->
+            // Dots belong to the captured frame, so they are not drawn over the bars around it.
+            // Inside withClip `density`, `width` and `height` would mean the Canvas's, so take the view's first.
+            val dotScale = density
+            val viewWidth = width
+            val viewHeight = height
+            canvas.withClip(box) { targets.forEach { target ->
                 val point = PhoneOrientation.project(r, PhoneOrientation.targetDirection(target, startYawDeg), focal, cx, cy) ?: return@forEach
                 val x = point.first.toFloat()
                 val y = point.second.toFloat()
-                if (x < -50 || y < -50 || x > width + 50 || y > height + 50) return@forEach
+                if (x < -50 || y < -50 || x > viewWidth + 50 || y > viewHeight + 50) return@forEach
                 when {
                     target.index in captured -> {
                         fill.color = Color.argb(200, 8, 127, 117)
-                        canvas.drawCircle(x, y, 9 * density, fill)
+                        canvas.drawCircle(x, y, 9 * dotScale, fill)
                     }
                     target.index == next?.index -> {
                         fill.color = Color.rgb(255, 202, 40)
                         stroke.color = Color.rgb(255, 202, 40)
-                        canvas.drawCircle(x, y, 7 * density, fill)
-                        canvas.drawCircle(x, y, 17 * density, stroke)
+                        canvas.drawCircle(x, y, 7 * dotScale, fill)
+                        canvas.drawCircle(x, y, 17 * dotScale, stroke)
                     }
                     else -> {
                         stroke.color = Color.argb(190, 255, 255, 255)
-                        canvas.drawCircle(x, y, 10 * density, stroke)
+                        canvas.drawCircle(x, y, 10 * dotScale, stroke)
                     }
                 }
-            }
+            } }
             next?.let { target ->
                 val direction = PhoneOrientation.targetDirection(target, startYawDeg)
                 val point = PhoneOrientation.project(r, direction, focal, cx, cy)

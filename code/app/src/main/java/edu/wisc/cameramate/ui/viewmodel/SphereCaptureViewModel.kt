@@ -2,11 +2,28 @@
 package edu.wisc.cameramate.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import edu.wisc.cameramate.R
+import edu.wisc.cameramate.data.local.IncompletePanoramaException
 import edu.wisc.cameramate.data.local.PanoramaCameraInfo
+import edu.wisc.cameramate.data.local.PanoramaStitching
 import edu.wisc.cameramate.domain.logic.SpherePlanner
 import edu.wisc.cameramate.domain.model.SphereShot
 import edu.wisc.cameramate.domain.model.SphereTarget
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+
+/** Where stitching the finished set into one 360° photo stands (AC-16). */
+sealed interface StitchState {
+    data object Idle : StitchState
+    data class Running(val progress: Float) : StitchState
+    data class Done(val photo: File, val saved: Boolean = false) : StitchState
+    data class Failed(val message: Int) : StitchState
+}
 
 /**
  * Progress of one spherical panorama capture. It survives configuration changes; the shots themselves are
@@ -57,11 +74,57 @@ class SphereCaptureViewModel : ViewModel() {
     fun undo(): SphereShot? = shotsByTarget.keys.lastOrNull()?.let { shotsByTarget.remove(it) }
 
     fun reset() {
+        cancelStitch()
         sessionDir = null
         cameraInfo = null
         targets = emptyList()
         shotsByTarget.clear()
         capturing = false
         finished = false
+    }
+
+    private val stitchState = MutableStateFlow<StitchState>(StitchState.Idle)
+    val stitch: StateFlow<StitchState> = stitchState
+    private var stitchJob: Job? = null
+
+    @Volatile
+    private var stitchGeneration = 0
+
+    /** Stitches the current set on the phone; runs in this ViewModel so it survives a configuration change. */
+    fun startStitch() {
+        val dir = sessionDir ?: return
+        if (stitchJob?.isActive == true) return
+        stitchState.value = StitchState.Running(0f)
+        val generation = ++stitchGeneration
+        // A cancelled run may still report once; it must never overwrite a newer state.
+        fun report(state: StitchState) {
+            if (generation == stitchGeneration) stitchState.value = state
+        }
+        stitchJob = viewModelScope.launch {
+            try {
+                val photo = PanoramaStitching.stitch(dir) { report(StitchState.Running(it)) }
+                report(StitchState.Done(photo))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IncompletePanoramaException) {
+                report(StitchState.Failed(R.string.sphere_stitch_incomplete))
+            } catch (_: OutOfMemoryError) {
+                report(StitchState.Failed(R.string.sphere_stitch_memory))
+            } catch (_: Exception) {
+                report(StitchState.Failed(R.string.sphere_stitch_failed))
+            }
+        }
+    }
+
+    /** Stops stitching; the partial photo is discarded by the stitcher and the shots stay. */
+    fun cancelStitch() {
+        stitchGeneration++
+        stitchJob?.cancel()
+        stitchJob = null
+        stitchState.value = StitchState.Idle
+    }
+
+    fun markSaved() {
+        (stitchState.value as? StitchState.Done)?.let { stitchState.value = it.copy(saved = true) }
     }
 }

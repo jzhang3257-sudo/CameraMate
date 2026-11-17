@@ -99,7 +99,9 @@ object PanoramaStorage {
         val output = File(dir, "${dir.name}.zip")
         val pending = File(dir, "${dir.name}.zip.pending")
         ZipOutputStream(pending.outputStream().buffered()).use { zip ->
-            dir.listFiles().orEmpty().filter { it.isFile && (it.name == MANIFEST || it.name.endsWith(".jpg")) }.sortedBy { it.name }.forEach { file ->
+            // Only the shots and their manifest: a stitched panorama.jpg is shared on its own.
+            dir.listFiles().orEmpty().filter { it.isFile && (it.name == MANIFEST || (it.name.startsWith("shot_") && it.name.endsWith(".jpg"))) }
+                .sortedBy { it.name }.forEach { file ->
                 zip.putNextEntry(ZipEntry("${dir.name}/${file.name}"))
                 file.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()

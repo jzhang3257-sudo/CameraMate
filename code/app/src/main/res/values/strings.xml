@@ -126,9 +126,25 @@
     <string name="sphere_save_error">Couldn\'t start a new panorama on this phone.</string>
     <string name="sphere_done_title">360° shots saved</string>
     <plurals name="sphere_done_message">
-        <item quantity="one">%1$d shot is saved on this phone in %2$s. Stitching it into one panorama is the next step.</item>
-        <item quantity="other">%1$d shots are saved on this phone in %2$s. Stitching them into one panorama is the next step.</item>
+        <item quantity="one">%1$d shot is saved on this phone in %2$s. Make 360° photo stitches it on this phone; nothing is uploaded.</item>
+        <item quantity="other">%1$d shots are saved on this phone in %2$s. Make 360° photo stitches them on this phone; nothing is uploaded.</item>
     </plurals>
+    <string name="sphere_make_photo">Make 360° photo</string>
+    <string name="sphere_stitch_title">Making your 360° photo</string>
+    <string name="sphere_stitch_progress">Stitching on this phone… %1$d%%</string>
+    <string name="sphere_stitch_cancel">Cancel</string>
+    <string name="sphere_stitch_done_title">360° photo ready</string>
+    <string name="sphere_stitch_done">Stitched on this phone. Nothing was uploaded. This flat view shows the whole sphere; gallery apps that support 360° photos let you look around in it.</string>
+    <string name="sphere_stitch_preview_description">Flat preview of the stitched 360° photo</string>
+    <string name="sphere_save_photos">Save to Photos</string>
+    <string name="sphere_saved">Saved to Photos</string>
+    <string name="sphere_save_failed">Couldn\'t save to Photos. The 360° photo is still on this phone.</string>
+    <string name="sphere_share_photo">Share</string>
+    <string name="sphere_share_photo_chooser">Share 360° photo</string>
+    <string name="sphere_stitch_failed">Couldn\'t stitch these shots. They are still on this phone; try again.</string>
+    <string name="sphere_stitch_memory">This phone ran out of memory while stitching. Close other apps and try again.</string>
+    <string name="sphere_stitch_incomplete">This set is incomplete, so it can\'t be stitched.</string>
+    <string name="sphere_try_again">Try again</string>
     <string name="sphere_share">Share ZIP</string>
     <string name="sphere_share_chooser">Share 360° shots</string>
     <string name="sphere_share_error">Couldn\'t create the ZIP file.</string>
