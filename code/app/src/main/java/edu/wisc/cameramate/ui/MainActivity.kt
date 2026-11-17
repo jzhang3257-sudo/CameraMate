@@ -136,8 +136,11 @@ class MainActivity : ComponentActivity() {
                         session.enhancementStarted && session.expandedPhoto -> { session.expandedPhoto = false; render() }
                         session.enhancing -> { session.cancelEnhancement(); render() }
                         session.enhancementStarted && session.original != null && !session.saving -> nextPhoto(false)
-                        screen.isPageOpen -> { screen.closePage(); render() }
                         session.saving -> Unit
+                        // The photo page is redrawn while a photo is shown, so Back leaves it the way its ‹ does.
+                        screen.isPhotoPage -> returnToCamera()
+                        screen.isPageOpen -> closePage()
+                        screen.closeOverlay() -> render()
                         busy -> cancelWork()
                         // Back cancels a requested score; an automatic Live refresh must not swallow Back.
                         scoringModel.isScoring && !(session.liveGuidance && (session.original == null || session.liveResult)) -> {
@@ -162,7 +165,23 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (hasPermission() && screen.isPermissionPage) screen.closePage()
-        if ((!session.imported || session.liveResult) && hasPermission()) startCamera() else render()
+        resumeCamera()
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * Full-screen pages hide the preview, and a preview bound while hidden stays black, so the camera is
+     * (re)bound only when no page covers it and it is not already streaming (#19).
+     */
+    private fun resumeCamera() {
+        val wantsCamera = (!session.imported || session.liveResult) && hasPermission() && !screen.isPageOpen
+        val streaming = ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING
+        if (wantsCamera && !streaming) startCamera() else render()
+    }
+
+    private fun closePage() {
+        screen.closePage()
+        resumeCamera()
     }
 
     override fun onStop() {
@@ -197,13 +216,15 @@ class MainActivity : ComponentActivity() {
                     if (hasControlFailure(results)) session.message = "Some camera adjustments could not be restored. You can still take a photo."
                 }
                 kotlin.coroutines.coroutineContext.ensureActive()
-                check(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+                // A warm camera provider can bind without suspending, still inside onStart (#19).
+                lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
                 updateCameraState()
                 ready = true
                 if (session.message == "Starting camera...") session.message = "Camera ready. Find your frame."
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                android.util.Log.w(TAG, "Camera start failed", e)
                 session.message = "Camera isn't available. Close other camera apps, or choose a photo."
                 ready = false
             } finally {
@@ -302,7 +323,7 @@ class MainActivity : ComponentActivity() {
     private fun completeWelcome() {
         getPreferences(MODE_PRIVATE).edit().putBoolean("welcomeSeen", true).apply()
         screen.closePage()
-        if (hasPermission()) render() else showPermissionPage()
+        if (hasPermission()) resumeCamera() else showPermissionPage()
     }
 
     private fun showPermissionPage() {
@@ -325,13 +346,19 @@ class MainActivity : ComponentActivity() {
             val history = scoreHistory.observeRecent().first()
             val prefs = getPreferences(MODE_PRIVATE)
             screen.showSettings(history, prefs.getBoolean("cloudCompose", false),
-                onBack = { screen.closePage(); render() },
+                onBack = ::closePage,
                 onCloud = {
                     val enabled = !prefs.getBoolean("cloudCompose", false)
                     prefs.edit().putBoolean("cloudCompose", enabled).apply()
                     openSettings()
                 },
-                onReset = { screen.closePage(); resetCamera() },
+                onReset = {
+                    closePage()
+                    lifecycleScope.launch {
+                        binding?.join()
+                        resetCamera()
+                    }
+                },
                 onClear = {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Clear score history?")
@@ -781,6 +808,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
+        const val TAG = "CameraMate"
         const val RESULT_KIND = "ON_DEVICE_FRAMESENSE"
     }
 }
