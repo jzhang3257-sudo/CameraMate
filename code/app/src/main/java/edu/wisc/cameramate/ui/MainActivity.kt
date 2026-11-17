@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var photoPreview: PhotoPreview
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        picking = false
         if (uri != null) {
             lifecycleScope.launch {
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
@@ -277,7 +278,7 @@ class MainActivity : ComponentActivity() {
                     session.grid = !session.grid
                     render()
                 },
-                choose = { pickPhoto.launch("image/*") }, enhance = ::enhance,
+                choose = { choosePhoto() }, enhance = ::enhance,
                 compare = { adjusted ->
                     if (session.liveResult || session.showAdjusted != adjusted) {
                         cancelScoring()
@@ -329,7 +330,7 @@ class MainActivity : ComponentActivity() {
     private fun showPermissionPage() {
         screen.showPermission(
             onSettings = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) },
-            onChoose = { screen.closePage(); pickPhoto.launch("image/*") },
+            onChoose = { screen.closePage(); choosePhoto() },
             onRetry = ::requestCapture,
         )
     }
@@ -455,7 +456,7 @@ class MainActivity : ComponentActivity() {
         if (photo != null && session.imported) screen.showPhotoFeedback(result,
             onBack = { screen.closePage(); render() },
             onShoot = { screen.closePage(); returnToCamera() },
-            onChoose = { screen.closePage(); pickPhoto.launch("image/*") },
+            onChoose = { screen.closePage(); choosePhoto() },
         )
     }
 
@@ -735,10 +736,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** True while the photo picker is open, so repeated taps cannot stack several pickers (T-20). */
+    private var picking = false
+
+    private fun choosePhoto() {
+        if (picking) return
+        picking = true
+        try {
+            pickPhoto.launch("image/*")
+        } catch (e: android.content.ActivityNotFoundException) {
+            picking = false
+            throw e
+        }
+    }
+
     private fun nextPhoto(choose: Boolean) {
         if (busy || session.saving) return
         if (choose) {
-            pickPhoto.launch("image/*")
+            choosePhoto()
             return
         }
         session.rememberPhoto()

@@ -83,8 +83,12 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
 
     /** T-20: the system photo picker shares only the photo the user chooses. */
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        picking = false
         if (uri != null) openPhoto(uri)
     }
+
+    /** True while the picker is open, so repeated taps open it only once. */
+    private var picking = false
     private lateinit var undoButton: Button
     private lateinit var finishButton: Button
     private lateinit var sensorManager: SensorManager
@@ -582,7 +586,10 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         startButton = button(getString(R.string.sphere_start), true) { start() }
         finishButton = button(getString(R.string.sphere_finish), true) { showFinished() }
         openButton = button(getString(R.string.sphere_open_photo), false) {
-            pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            if (!picking) {
+                picking = true
+                pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
         }.apply { contentDescription = getString(R.string.sphere_open_photo_description) }
         listOf(openButton, undoButton, startButton, finishButton).forEach {
             actions.addView(it, LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
