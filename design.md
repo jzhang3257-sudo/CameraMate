@@ -309,7 +309,14 @@ Implements [AC-16](./spec.md#ac-16--stitch-a-360-photo-on-the-phone-t-18).
 3. **Pose correction.** For each pair of overlapping shots, both are rendered onto a shared tangent plane centred between their axes, as grey patches. A coarse-to-fine search for shift and in-plane rotation maximises normalised cross-correlation, with a parabola for sub-pixel precision. A match is kept only with NCC ≥ 0.5, enough overlap and enough texture; a shift (tx, ty) and turn φ become the rotation Δ = −ty·e1 + tx·e2 + φ·m. One least-squares solve gives a small rotation per shot (δj − δi = Δij), with a weak pull towards the sensor pose so that textureless shots and the overall heading stay put. The pass runs twice.
 4. **Fine focal search.** Between the two pose passes, the focal scale is refined in 2 % steps, with a parabola, on the matched pairs only.
 5. **Gains.** Per-shot RGB gains come from the mean colour of matched overlaps (least squares with a prior of 1, limited to 0.6–1.6).
-6. **Blend.** The output is equirectangular, 4096 × 2048. Each pixel takes every covering shot, weighted by distance from the frame edge. The low band (two box blurs) comes from the weighted mix and the detail from the best-weighted shot, so seams are soft without ghosting. Uncovered pixels are neutral grey.
+6. **Seams and blend (T-19).** The output is equirectangular, 4096 × 2048, built from a grid of 16-pixel cells (`domain/logic/SphereSeams.kt`).
+   - Each cell keeps up to six covering shots, with their colour and their feather weight.
+   - `SeamLabeler` gives each cell one shot by α-expansion graph cuts (Dinic maximum flow). The data term prefers the shot whose centre is nearest, and the seam term is how much two neighbouring shots disagree at both cells. Seams therefore run along floor, wall or sky where shots agree, and an object that looks different in two shots (nearby furniture seen with parallax) stays whole in one of them.
+   - Detail comes from the labelled shots of the four nearest cell centres, bilinearly weighted, so a seam fades over one cell instead of stepping.
+   - The low band is a window-weighted mix (± 3 cells) of the labelled shots, then blurred (two box blurs of ± 2 cells), so brightness changes over about ± 100 pixels around a seam.
+   - Uncovered pixels are neutral grey.
+   - The first version (T-18) blended detail from the best-weighted shot with only an 8-pixel transition; a phone test showed hard brightness steps and furniture cut in half.
+7. **Pose links (T-19).** Overlaps that cannot be matched still link their two shots weakly (weight 0.05 against about 0.2–0.8 for a match), so a shot with only plain overlaps follows its neighbours' drift correction.
 
 **Testing.** `SphereStitcherTest` renders synthetic spheres through the planned poses and checks the following:
 - Poses disturbed by up to 2° are recovered to within 0.3°.

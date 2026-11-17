@@ -16,6 +16,14 @@ Assisted by Anthropic Claude. Branch `feature/T-20-panorama-viewer` from `main` 
   - `onlyTwoToOnePhotosCountAsThreeSixty` covers the 2:1 check. Full suite: 90 tests, 89 pass; the one failure is the existing `DirectAiRequestTest`.
 - **Repeated taps on the photo pickers (2026-11-17).** Before the fix, three quick taps on the camera screen's gallery thumbnail stacked two pickers, and Back had to be pressed once per picker. After it, four quick taps opened one picker and one Back returned to the camera. Three taps on **Open 360° photo** also opened one picker, and one Back returned to the 360° screen.
 - **Not yet tested:** opening through **View in 360°** after a fresh stitch (needs a complete capture), pinch zoom (the emulator's two-finger input was not used), and motion mode on a real phone.
+## T-19 stitch seams — 2026-11-16
+
+Assisted by Anthropic Claude. Branch `fix/T-19-stitch-seams` from `main` at ab9348e.
+
+- **Why.** The first phone test (a living room, saved as `CameraMate_360_20261116-224455.jpg`) showed three problems: a hard brightness step along a frame edge on the floor, a chair and kitchen cabinets cut in half by seams, and a white ceiling region several degrees out of place.
+- `SphereStitcherTest`: 8 tests pass. The new `seamsKeepAnObjectWholeInsteadOfCuttingIt` paints an object into one shot across the old midline seam and requires the stitched area to be at least 90 % object or at least 90 % background, not split. The seven T-18 tests still pass.
+- **Emulator shot set, stitched off-device at 4096 × 2048 with the same Kotlin code.** Before the change, the window was cut into a pointed arch and the wall panels were split. After it, the window, wall panels and toy cat are whole, and seams run along wall and floor. Seam choice took 1.4 s on a desktop JVM. The set is still misaligned overall, because of the emulator camera's wrong field of view (see T-18).
+- **Not yet tested:** the same phone set re-stitched (its shots are in the app's private folder; reading them needs USB debugging), timing on a phone, and a fresh phone capture.
 
 ## T-18 guided spherical panorama capture — 2026-11-16
 
