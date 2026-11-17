@@ -170,6 +170,46 @@ class SphereStitcherTest {
     }
 
     @Test
+    fun seamsKeepAnObjectWholeInsteadOfCuttingIt() {
+        val scene = Scene(6)
+        val truth = truePoses()
+        val shots = shots(scene, truth).toMutableList()
+        // Shot 0 (yaw 0) alone sees a red "object" spanning yaw ≈ 21°–38°, across the midline (30°) to shot 1 at yaw 60°,
+        // like nearby furniture that parallax places differently in each shot.
+        val image = shots[0].image
+        val painted = image.pixels.copyOf()
+        fun inObject(nx: Double, ny: Double) = nx in 0.4..0.8 && ny in -0.2..0.2
+        for (row in 0 until image.height) for (col in 0 until image.width) {
+            val nx = (col + 0.5) / image.width * 2 - 1
+            val ny = (row + 0.5) / image.height * 2 - 1
+            if (inObject(nx, ny)) painted[row * image.width + col] = 0xE01010
+        }
+        shots[0] = StitchShot(RgbImage(image.width, image.height, painted), truth[0])
+        val stitcher = SphereStitcher(shots, fov, outWidth = 512)
+        stitcher.align()
+        val out = IntArray(stitcher.outWidth * stitcher.outHeight)
+        stitcher.renderRows(0, stitcher.outHeight, out)
+        val tanH = tan(Math.toRadians(fov.horizontalDeg / 2))
+        val tanV = tan(Math.toRadians(fov.verticalDeg / 2))
+        var inside = 0
+        var red = 0
+        for (row in 0 until stitcher.outHeight) for (col in 0 until stitcher.outWidth) {
+            val d = PhoneOrientation.direction((col + 0.5) * 360.0 / stitcher.outWidth - 180.0, 90.0 - (row + 0.5) * 180.0 / stitcher.outHeight)
+            val local = PhoneOrientation.toDevice(truth[0].map { it.toFloat() }.toFloatArray(), d)
+            if (local.z >= 0) continue
+            val nx = local.x / -local.z / tanH
+            val ny = -local.y / -local.z / tanV
+            // Stay clear of the object's border, where pixels are mixed anyway.
+            if (!(nx in 0.45..0.75 && ny in -0.15..0.15)) continue
+            inside++
+            val p = out[row * stitcher.outWidth + col]
+            if (((p shr 16) and 0xFF) > 180 && ((p shr 8) and 0xFF) < 90) red++
+        }
+        val fraction = red.toDouble() / inside
+        assertTrue("object area should be all object or all background, got $fraction red of $inside", fraction < 0.1 || fraction > 0.9)
+    }
+
+    @Test
     fun featurelessOverlapsKeepTheSensorPoses() {
         val truth = truePoses()
         val noise = perturbations(truth.size, 1.5, 11)

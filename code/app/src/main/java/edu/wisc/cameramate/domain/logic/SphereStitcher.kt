@@ -138,6 +138,7 @@ class SphereStitcher(
 
     /** Runs pose, focal-length and colour alignment. [tick] is called often so the caller can cancel by throwing. */
     fun align(tick: () -> Unit = {}, progress: (Double) -> Unit = {}) {
+        blend = null
         progress(0.0)
         // Some cameras (the emulator's, for one) report a field of view far from what they deliver, so look widely first.
         searchFocalScaleWidely(tick)
@@ -189,7 +190,11 @@ class SphereStitcher(
         pairsMatched = matches.size
         matchedPairs = matches.map { it.i to it.j }
         if (matches.isEmpty()) return
-        val step = solve(matches)
+        // T-19: an overlap too plain to match (a white ceiling, say) still links its two shots weakly, so a shot with no
+        // usable overlap follows its matched neighbours (sensor drift is shared) instead of keeping its raw pose.
+        val matched = matchedPairs.toSet()
+        val links = pairs.filter { it !in matched }.map { (i, j) -> Match(i, j, corrections[i] - corrections[j], NEIGHBOUR_LINK) }
+        val step = solve(matches + links)
         for (i in 0 until count) {
             rotations[i] = Rotations.multiply(Rotations.exp(step[i]), rotations[i])
             corrections[i] = corrections[i] + step[i]
@@ -622,76 +627,195 @@ class SphereStitcher(
         return true
     }
 
-    /** Renders output rows [y0, y1) into [out] as 0xRRGGBB, row-major; safe to call from several threads at once. */
-    fun renderRows(y0: Int, y1: Int, out: IntArray) {
-        require(y0 in 0 until y1 && y1 <= outHeight && out.size >= (y1 - y0) * outWidth) { "Bad output rows." }
-        val w = outWidth
-        val radius = max(2, outWidth / 512)
-        val e0 = max(0, y0 - 2 * radius)
-        val e1 = min(outHeight, y1 + 2 * radius)
-        val rows = e1 - e0
-        val blend = FloatArray(rows * w * 3)
-        val sharp = FloatArray(rows * w * 3)
-        val sinLon = DoubleArray(w) { sin(Math.toRadians((it + 0.5) * 360.0 / w - 180.0)) }
-        val cosLon = DoubleArray(w) { cos(Math.toRadians((it + 0.5) * 360.0 / w - 180.0)) }
+    /** Seam labels and low-frequency correction on a coarse grid, built once by [prepareBlend]. */
+    private class Blend(val cell: Int, val gw: Int, val gh: Int, val labels: IntArray, val grid: SeamGrid, val correction: FloatArray)
+
+    @Volatile
+    private var blend: Blend? = null
+
+    /**
+     * Chooses the seams and the brightness blend (T-19); call after [align] and before [renderRows].
+     *
+     * 1. On a grid of [BLEND_CELL]-pixel cells, every covering shot's colour is sampled.
+     * 2. [SeamLabeler] picks one shot per cell so that seams run where shots agree and objects stay whole.
+     * 3. Low frequencies come from a window-weighted mix of the labelled shots, so brightness changes smoothly over about
+     *    a tenth of a frame on each side of a seam; detail comes only from the labelled shot, so nothing is ghosted.
+     */
+    fun prepareBlend(tick: () -> Unit = {}) {
+        val cell = max(1, min(BLEND_CELL, outWidth / 64))
+        val gw = outWidth / cell
+        val gh = outHeight / cell
+        val grid = SeamGrid(gw, gh, SEAM_SLOTS)
         val axes = Array(count) { axis(it) }
-        val pitches = DoubleArray(count) { kotlin.math.asin(axes[it].z.coerceIn(-1.0, 1.0)) }
         val halfDiag = halfDiagonalRad() + 0.02
         val cosHalfDiag = cos(halfDiag)
         val sample = DoubleArray(4)
-        val acc = DoubleArray(3)
-        val best = DoubleArray(3)
-        for (row in 0 until rows) {
-            val lat = Math.toRadians(90.0 - (e0 + row + 0.5) * 180.0 / outHeight)
-            val sinLat = sin(lat)
-            val cosLat = cos(lat)
-            val candidates = (0 until count).filter { abs(lat - pitches[it]) <= halfDiag }
-            for (col in 0 until w) {
-                val wx = sinLon[col] * cosLat
-                val wy = cosLon[col] * cosLat
-                val wz = sinLat
-                var total = 0.0
-                var bestWeight = 0.0
-                acc.fill(0.0)
-                for (s in candidates) {
-                    val ax = axes[s]
-                    if (ax.x * wx + ax.y * wy + ax.z * wz < cosHalfDiag) continue
-                    if (!sampleColor(s, wx, wy, wz, sample, applyGain = true)) continue
+        val sum = DoubleArray(3)
+        for (gy in 0 until gh) {
+            tick()
+            for (gx in 0 until gw) {
+                val centre = direction((gx + 0.5) * cell, (gy + 0.5) * cell)
+                for (s in 0 until count) {
+                    if ((axes[s] dot centre) < cosHalfDiag) continue
+                    if (!sampleColor(s, centre.x, centre.y, centre.z, sample, applyGain = true)) continue
                     val weight = sample[3]
-                    total += weight
-                    for (c in 0..2) acc[c] += weight * sample[c]
-                    if (weight > bestWeight) {
-                        bestWeight = weight
-                        best[0] = sample[0]
-                        best[1] = sample[1]
-                        best[2] = sample[2]
+                    // Average a 2 x 2 pattern inside the cell so the colour stands for the whole cell.
+                    sum.fill(0.0)
+                    var n = 0
+                    for (oy in doubleArrayOf(0.25, 0.75)) for (ox in doubleArrayOf(0.25, 0.75)) {
+                        val d = direction((gx + ox) * cell, (gy + oy) * cell)
+                        if (sampleColor(s, d.x, d.y, d.z, sample, applyGain = true)) {
+                            for (c in 0..2) sum[c] += sample[c]
+                            n++
+                        }
                     }
-                }
-                val k = (row * w + col) * 3
-                for (c in 0..2) {
-                    if (total > 0) {
-                        blend[k + c] = (acc[c] / total).toFloat()
-                        sharp[k + c] = best[c].toFloat()
-                    } else {
-                        blend[k + c] = GAP_GREY
-                        sharp[k + c] = GAP_GREY
-                    }
+                    if (n == 0) continue
+                    var rgb = 0
+                    for (c in 0..2) rgb = (rgb shl 8) or (sum[c] / n).roundToInt().coerceIn(0, 255)
+                    grid.offer(gy * gw + gx, s, rgb, weight.toFloat())
                 }
             }
         }
-        // Two-band blend: low frequencies from the feathered mix, detail from the best shot.
-        val blurredBlend = boxBlur(boxBlur(blend, w, rows, radius), w, rows, radius)
-        val blurredSharp = boxBlur(boxBlur(sharp, w, rows, radius), w, rows, radius)
+        val labels = SeamLabeler(grid).label(tick = tick)
+        // Low band: each cell mixes the shots labelled within a window around it, using its own colour for each.
+        val radius = MASK_RADIUS
+        val low = FloatArray(grid.cells * 3)
+        val sharp = FloatArray(grid.cells * 3)
+        val counts = IntArray(SEAM_SLOTS)
+        for (gy in 0 until gh) {
+            tick()
+            for (gx in 0 until gw) {
+                val p = gy * gw + gx
+                val base = p * SEAM_SLOTS
+                val own = if (labels[p] < 0) -1 else grid.slotOf(p, labels[p])
+                if (own < 0) {
+                    for (c in 0..2) {
+                        low[p * 3 + c] = GAP_GREY
+                        sharp[p * 3 + c] = GAP_GREY
+                    }
+                    continue
+                }
+                counts.fill(0)
+                var total = 0
+                for (dy in -radius..radius) {
+                    val y = gy + dy
+                    if (y !in 0 until gh) continue
+                    for (dx in -radius..radius) {
+                        val q = y * gw + Math.floorMod(gx + dx, gw)
+                        if (labels[q] < 0) continue
+                        val slot = grid.slotOf(p, labels[q])
+                        if (slot >= 0) {
+                            counts[slot]++
+                            total++
+                        }
+                    }
+                }
+                for (c in 0..2) {
+                    val shift = 16 - 8 * c
+                    sharp[p * 3 + c] = ((grid.color[base + own] shr shift) and 0xFF).toFloat()
+                    var mix = 0f
+                    for (k in 0 until SEAM_SLOTS) if (counts[k] > 0) mix += counts[k] * ((grid.color[base + k] shr shift) and 0xFF)
+                    low[p * 3 + c] = mix / total
+                }
+            }
+        }
+        val blurredLow = boxBlur(boxBlur(low, gw, gh, LOW_RADIUS), gw, gh, LOW_RADIUS)
+        val blurredSharp = boxBlur(boxBlur(sharp, gw, gh, LOW_RADIUS), gw, gh, LOW_RADIUS)
+        val correction = FloatArray(grid.cells * 3) { blurredLow[it] - blurredSharp[it] }
+        blend = Blend(cell, gw, gh, labels, grid, correction)
+    }
+
+    /** World direction of output pixel coordinates (x, y), 0..outWidth by 0..outHeight. */
+    private fun direction(x: Double, y: Double): Vec3 {
+        val lon = Math.toRadians(x * 360.0 / outWidth - 180.0)
+        val lat = Math.toRadians(90.0 - y * 180.0 / outHeight)
+        return Vec3(sin(lon) * cos(lat), cos(lon) * cos(lat), sin(lat))
+    }
+
+    /** Renders output rows [y0, y1) into [out] as 0xRRGGBB, row-major; safe to call from several threads at once. */
+    fun renderRows(y0: Int, y1: Int, out: IntArray) {
+        require(y0 in 0 until y1 && y1 <= outHeight && out.size >= (y1 - y0) * outWidth) { "Bad output rows." }
+        val b = blend ?: synchronized(this) { blend ?: run { prepareBlend(); blend!! } }
+        val w = outWidth
+        val sinLon = DoubleArray(w) { sin(Math.toRadians((it + 0.5) * 360.0 / w - 180.0)) }
+        val cosLon = DoubleArray(w) { cos(Math.toRadians((it + 0.5) * 360.0 / w - 180.0)) }
+        val sample = DoubleArray(4)
+        val fallback = DoubleArray(4)
+        val accumulated = DoubleArray(3)
+        val neighbours = IntArray(4)
+        val weights = DoubleArray(4)
         for (y in y0 until y1) {
-            val row = y - e0
-            for (col in 0 until w) {
-                val k = (row * w + col) * 3
+            val lat = Math.toRadians(90.0 - (y + 0.5) * 180.0 / outHeight)
+            val sinLat = sin(lat)
+            val cosLat = cos(lat)
+            val gy = min(y / b.cell, b.gh - 1)
+            // Correction rows for bilinear interpolation between cell centres.
+            val fy = ((y + 0.5) / b.cell - 0.5).coerceIn(0.0, b.gh - 1.0)
+            val cy0 = min(fy.toInt(), b.gh - 1)
+            val cy1 = min(cy0 + 1, b.gh - 1)
+            val ty = fy - cy0
+            for (x in 0 until w) {
+                val wx = sinLon[x] * cosLat
+                val wy = cosLon[x] * cosLat
+                val gx = min(x / b.cell, b.gw - 1)
+                val p = gy * b.gw + gx
+                val fx = (x + 0.5) / b.cell - 0.5
+                val cx0 = Math.floorMod(kotlin.math.floor(fx).toInt(), b.gw)
+                val cx1 = (cx0 + 1) % b.gw
+                val tx = fx - kotlin.math.floor(fx)
+                // Detail: the labelled shots of the four nearest cell centres, bilinearly weighted, so a seam fades
+                // over one cell instead of stepping along cell edges.
+                var ok = false
+                var total = 0.0
+                accumulated.fill(0.0)
+                neighbours[0] = cy0 * b.gw + cx0; weights[0] = (1 - tx) * (1 - ty)
+                neighbours[1] = cy0 * b.gw + cx1; weights[1] = tx * (1 - ty)
+                neighbours[2] = cy1 * b.gw + cx0; weights[2] = (1 - tx) * ty
+                neighbours[3] = cy1 * b.gw + cx1; weights[3] = tx * ty
+                for (k in 0..3) {
+                    val s = b.labels[neighbours[k]]
+                    if (s < 0 || weights[k] <= 0.0) continue
+                    // Sample each distinct shot once and give it the weight of all corners that chose it.
+                    var weight = 0.0
+                    var seenBefore = false
+                    for (j in 0 until k) if (b.labels[neighbours[j]] == s) seenBefore = true
+                    if (seenBefore) continue
+                    for (j in k..3) if (b.labels[neighbours[j]] == s) weight += weights[j]
+                    if (!sampleColor(s, wx, wy, sinLat, sample, applyGain = true)) continue
+                    for (c in 0..2) accumulated[c] += weight * sample[c]
+                    total += weight
+                }
+                if (total > 0) {
+                    for (c in 0..2) sample[c] = accumulated[c] / total
+                    ok = true
+                }
+                if (!ok) {
+                    // At a frame edge the cell's shot may just miss this pixel; use the cell's best other shot.
+                    var bestWeight = 0.0
+                    for (k in 0 until SEAM_SLOTS) {
+                        val s = b.grid.shot[p * SEAM_SLOTS + k]
+                        if (s < 0 || !sampleColor(s, wx, wy, sinLat, fallback, applyGain = true)) continue
+                        if (fallback[3] > bestWeight) {
+                            bestWeight = fallback[3]
+                            fallback.copyInto(sample)
+                            ok = true
+                        }
+                    }
+                }
+                if (!ok) {
+                    out[(y - y0) * w + x] = 0x808080
+                    continue
+                }
                 var rgb = 0
                 for (c in 0..2) {
-                    val value = blurredBlend[k + c] + sharp[k + c] - blurredSharp[k + c]
-                    rgb = (rgb shl 8) or value.roundToInt().coerceIn(0, 255)
+                    val k00 = b.correction[(cy0 * b.gw + cx0) * 3 + c]
+                    val k10 = b.correction[(cy0 * b.gw + cx1) * 3 + c]
+                    val k01 = b.correction[(cy1 * b.gw + cx0) * 3 + c]
+                    val k11 = b.correction[(cy1 * b.gw + cx1) * 3 + c]
+                    val k = (k00 + (k10 - k00) * tx) * (1 - ty) + (k01 + (k11 - k01) * tx) * ty
+                    rgb = (rgb shl 8) or (sample[c] + k).roundToInt().coerceIn(0, 255)
                 }
-                out[(y - y0) * w + col] = rgb
+                out[(y - y0) * w + x] = rgb
             }
         }
     }
@@ -773,6 +897,7 @@ class SphereStitcher(
         private const val MAX_SHIFT_DEG = 8.0
         private const val MAX_CORRECTION_DEG = 10.0
         private const val POSE_PRIOR = 0.02
+        private const val NEIGHBOUR_LINK = 0.05
         private const val MIN_FOCAL_GAIN = 0.004
         private const val MIN_WIDE_FOCAL_GAIN = 0.03
         private const val GAIN_NOISE = 10.0
@@ -780,6 +905,10 @@ class SphereStitcher(
         private const val MIN_GAIN = 0.6
         private const val MAX_GAIN = 1.6
         private const val GAP_GREY = 128f
+        private const val BLEND_CELL = 16
+        private const val SEAM_SLOTS = 6
+        private const val MASK_RADIUS = 3
+        private const val LOW_RADIUS = 2
     }
 }
 

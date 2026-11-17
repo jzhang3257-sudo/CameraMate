@@ -78,9 +78,11 @@ object PanoramaStitching {
             ensureActive()
             val stitcher = SphereStitcher(shots, manifest.fieldOfView, outWidth)
             stitcher.align(tick = { ensureActive() }, progress = { progress(0.2f + 0.3f * it.toFloat()) })
+            stitcher.prepareBlend(tick = { ensureActive() })
+            progress(0.6f)
             val bitmap = createBitmap(stitcher.outWidth, stitcher.outHeight)
             try {
-                renderInto(stitcher, bitmap) { progress(0.5f + 0.4f * it) }
+                renderInto(stitcher, bitmap) { progress(0.6f + 0.3f * it) }
                 val jpeg = ByteArrayOutputStream(8 shl 20).also { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
                 ensureActive()
                 pending.writeBytes(PanoramaXmp.insert(jpeg, stitcher.outWidth, stitcher.outHeight))

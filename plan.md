@@ -25,6 +25,7 @@ Keep this list short. Each team member should have no more than one or two activ
 |----|------|------|-------|----------------|
 | T-15 | Route captured or selected photos to analysis and AI enhancement | AC-14: three-style request, local previews, comparison, selection/save and recovery | Jingqi Xu | [#6](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/6) |
 | T-18 | Guided spherical panorama capture and on-phone stitching for 360° walk-in | AC-15: sphere shot plan, sensor-guided auto capture, exposure/white-balance lock, app-private shots with pose manifest. AC-16: on-phone stitching into a 4096 × 2048 Photo Sphere JPEG | Junkai Zhang | `feature/T-18-sphere-panorama-capture` |
+| T-19 | Improve 360° stitch seams after the first phone test | AC-16 (T-19 points): seams that avoid objects, wide brightness blend at seams, textureless shots follow matched neighbours | Junkai Zhang | `fix/T-19-stitch-seams` |
 
 ## Next
 
