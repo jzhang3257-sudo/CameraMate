@@ -266,3 +266,60 @@ Historical prototype testing includes OnePlus 13R. On 2026-10-27, the T-06 debug
 ## T-15 implementation · three-style photo enhancement
 
 The canonical `code/app/src/main/resources/enhancement-rules.json` supplies style bounds and editing intentions to Android and Python. Both generate the response schema and prompt from these rules and strictly validate style uniqueness and ranges. AI Compose retains its separate protocol. SessionViewModel owns photo request state, one repair budget, source identity, cached result paths, selection, expansion, scroll and per-style save state. A confirmed upload sends a bounded JPEG; small local previews are checked against the original and each other using pixel differences and additional clipping. Only the selected style is rendered at the existing 2048-pixel output limit for gallery save. PhotoStorage publishes pending MediaStore entries and cleans failed work. The original remains immutable. UI comparison uses bounded previews and preserves its view hierarchy while expanding.
+
+## T-18 implementation · guided spherical panorama capture
+
+Implements [AC-15](./spec.md#ac-15--guided-spherical-panorama-capture-t-18). Capture only; stitching and the walk-in viewer are separate tasks.
+
+| Piece | File | Job |
+|---|---|---|
+| Shot plan and pose maths | `domain/logic/SpherePanorama.kt` | `SpherePlanner` puts rings at 0° and ±45° (0°, ±30°, ±60° for a vertical FOV under 60°) plus straight up and down. Each ring's count keeps 30 % overlap at the frame centre, and odd rings are offset half a step. `LensGeometry` derives the 4:3 portrait FOV from sensor size, focal length and zoom (fallback 50° × 64°). `PhoneOrientation` turns the rotation matrix into camera axis, yaw, pitch, roll and screen projection. `CaptureGate` triggers a shot within 3.5° of the next target, at under 12° roll (ignored at the poles) and under 8°/s, after a 250 ms dwell. |
+| Camera | `camera/PanoramaCamera.kt` | Binds Preview and ImageCapture at 4:3 with no viewfinder crop, chooses the minimum zoom ratio (ultra-wide where the phone exposes it), and locks AE and AWB through Camera2 interop where available. `releaseControls()` in `onPause` clears the locks and returns to 1x before the main screen can bind again. |
+| Screen | `ui/panorama/SphereCaptureActivity.kt`, `SphereGuideOverlay.kt` | Portrait-only Activity. The `TYPE_GAME_ROTATION_VECTOR` sensor (falling back to `TYPE_ROTATION_VECTOR`) drives the dots. The preview uses FIT_CENTER, so the overlay knows exactly where the captured frame is on screen. |
+| State | `ui/viewmodel/SphereCaptureViewModel.kt` | Session folder, plan, start yaw, captured shots and the capturing flag; survives configuration changes. |
+| Storage | `data/local/PanoramaStorage.kt` | `files/panoramas/<yyyyMMdd-HHmmss>/shot_NN.jpg` plus `capture.json` (version 1). The manifest holds FOV, zoom, lock status, start yaw, targets, and each shot's yaw/pitch/roll and rotation matrix; it is rewritten after every shot or undo. ZIP export goes through the existing FileProvider (`panoramas/` path). |
+
+**Camera handoff.** `CameraSession.close()` now unbinds only its own use cases instead of `unbindAll()`. The main screen's `onStop` runs after the capture screen has already bound the camera, so `unbindAll()` would have torn down the new binding. The main screen still unbinds everything before it binds again.
+
+**Known limits.** Target placement on screen depends on the reported FOV; auto-capture uses angles only, so it is unaffected. A slightly wrong FOV changes only the overlap. Large-screen devices may ignore the portrait lock on Android 16, and the overlay assumes portrait. Pausing the screen re-locks exposure on resume, which can shift brightness between shots.
+
+### Stitching on the phone (AC-16)
+
+Implements [AC-16](./spec.md#ac-16--stitch-a-360-photo-on-the-phone-t-18).
+
+**Decision.** The set is stitched on the phone by our own Kotlin pipeline, seeded by the recorded poses.
+
+| Option | Why it was or was not chosen |
+|---|---|
+| Phone, own pipeline (chosen) | Nothing leaves the phone, which matches AC-15 and the scoring decision. The demo works offline with no laptop server. `capture.json` already gives every shot's rotation and the lens FOV, so alignment needs only corrections, not a search from scratch. No new library, so the APK stays the same size. |
+| Phone, OpenCV `Stitcher` | Adds roughly 20–30 MB of native code per ABI. It matches features only, so it ignores the poses and often fails on plain ceilings, floors and sky, which a full sphere always contains. Twenty or more 12 MP shots take minutes on mid-range phones. |
+| Laptop backend (Python + OpenCV) | Easiest to write, but it needs an upload with consent, a running server and a network path from the phone. The backend is a stdlib-only local development service with no public deployment (see `code/backend/README.md`). |
+
+| Piece | File | Job |
+|---|---|---|
+| Stitcher | `domain/logic/SphereStitcher.kt` | Pure Kotlin, unit-tested with no Android dependency (see the pipeline below). |
+| Loading and output | `data/local/PanoramaStitching.kt` | Reads `capture.json`. Decodes each shot with its EXIF orientation applied, at about the output's detail and under 14 M pixels in total. Renders 64-row strips on all cores into one bitmap and writes `panorama.jpg` (JPEG quality 90), plus `stitch.json` with the focal scale, matched pairs, per-shot corrections, gains and time. **Save to Photos** copies the file through MediaStore unchanged, so the XMP is kept. |
+| Photo Sphere metadata | `data/local/PanoramaXmp.kt` | Adds a GPano XMP APP1 segment (`ProjectionType=equirectangular`, full and cropped size 4096 × 2048) after the JFIF header. |
+| State and screen | `SphereCaptureViewModel`, `SphereCaptureActivity` | `StitchState` (Idle, Running, Done, Failed) lives in the ViewModel, so a running stitch survives rotation. The Finish dialog gains **Make 360° photo**. A full-screen page then shows progress with Cancel, or the flat preview with **Save to Photos**, **Share** and **Done**. The camera and rotation sensor are off while that page is shown. Leaving the screen cancels a running stitch. |
+
+**Pipeline.** Every step can be cancelled.
+
+1. **Camera model.** Pinhole camera with the recorded FOV. Each shot's rotation is its `rotationMatrix` turned by `-startYawDeg`, so longitude 0 is the start direction and longitude grows clockwise.
+2. **Wide focal search.** Focal scales from 0.5× to 2× are tried with the sensor poses, allowing a shift of up to 8°. This catches cameras whose reported FOV is far off. The emulator's virtual-scene camera reports 88° × 104°, but its pictures span about 52° × 66°.
+3. **Pose correction.** For each pair of overlapping shots, both are rendered onto a shared tangent plane centred between their axes, as grey patches. A coarse-to-fine search for shift and in-plane rotation maximises normalised cross-correlation, with a parabola for sub-pixel precision. A match is kept only with NCC ≥ 0.5, enough overlap and enough texture; a shift (tx, ty) and turn φ become the rotation Δ = −ty·e1 + tx·e2 + φ·m. One least-squares solve gives a small rotation per shot (δj − δi = Δij), with a weak pull towards the sensor pose so that textureless shots and the overall heading stay put. The pass runs twice.
+4. **Fine focal search.** Between the two pose passes, the focal scale is refined in 2 % steps, with a parabola, on the matched pairs only.
+5. **Gains.** Per-shot RGB gains come from the mean colour of matched overlaps (least squares with a prior of 1, limited to 0.6–1.6).
+6. **Blend.** The output is equirectangular, 4096 × 2048. Each pixel takes every covering shot, weighted by distance from the frame edge. The low band (two box blurs) comes from the weighted mix and the detail from the best-weighted shot, so seams are soft without ghosting. Uncovered pixels are neutral grey.
+
+**Testing.** `SphereStitcherTest` renders synthetic spheres through the planned poses and checks the following:
+- Poses disturbed by up to 2° are recovered to within 0.3°.
+- A field of view recorded 6 % too wide is detected.
+- A 25 % brighter shot is evened out.
+- The stitched image matches the scene with no gaps.
+- A featureless scene keeps the sensor poses.
+- The XMP is written and read back correctly.
+
+**Known limits.**
+- **Parallax:** turning around the body instead of the lens leaves ghosting near close objects.
+- **Gaps:** a set planned from a wrong FOV can leave gaps that stitching cannot fill; the emulator does this, see TESTING.md.
+- **Memory:** stitching needs roughly 60 MB of Java heap for the shots plus a 32 MB bitmap.

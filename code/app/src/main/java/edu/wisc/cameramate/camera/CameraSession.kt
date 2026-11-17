@@ -96,7 +96,9 @@ class CameraSession(private val context: Context) {
     }
 
     fun close() {
-        provider?.unbindAll()
+        // Unbind only this screen's use cases: another screen (360° capture) may already own the camera.
+        listOfNotNull<androidx.camera.core.UseCase>(previewUseCase, capture).takeIf { it.isNotEmpty() }
+            ?.let { provider?.unbind(*it.toTypedArray()) }
         camera = null
         capture = null
         previewUseCase = null

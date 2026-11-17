@@ -892,7 +892,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         controlsPanel.addView(exposure, LayoutParams(-1, dp(42)))
         val links = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         links.addView(button("Choose photo", false) { controlsOpen = false; controlsPanel.visibility = GONE; events.choose() }, LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) })
-        links.addView(button("Settings", false) { controlsOpen = false; controlsPanel.visibility = GONE; events.settings() }, LayoutParams(0, dp(40), 1f))
+        links.addView(button("Settings", false) { controlsOpen = false; controlsPanel.visibility = GONE; events.settings() }, LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) })
+        // T-18: spherical panorama capture opens as its own screen.
+        links.addView(
+            button(context.getString(R.string.sphere_open), false) { controlsOpen = false; controlsPanel.visibility = GONE; events.sphere() }
+                .apply { contentDescription = context.getString(R.string.sphere_open_description) },
+            LayoutParams(0, dp(40), 1f)
+        )
         controlsPanel.addView(links, LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
         controlsPanel.bringToFront()
     }
@@ -1068,7 +1074,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val cancel: () -> Unit,
         val reset: () -> Unit,
         val fix: () -> Unit,
-        val settings: () -> Unit
+        val settings: () -> Unit,
+        val sphere: () -> Unit
     )
 }
 
