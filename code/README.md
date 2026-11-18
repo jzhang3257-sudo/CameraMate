@@ -1,6 +1,6 @@
 # CameraMate
 
-An Android camera prototype with on-device FrameSense scoring and cloud AI Compose.
+An Android camera prototype with on-device FrameSense scoring, cloud AI Compose and photo enhancement, and 360° capture, stitching and viewing.
 
 ## Version 0.1 snapshot
 
@@ -13,17 +13,20 @@ package version **0.4 (versionCode 4)**. See [CHANGELOG.md](CHANGELOG.md) for th
 - **Fix it** applies the supported zoom/EV from the latest score in one tap; the same button then offers **Undo fix**.
 - Live CameraX preview, front/rear camera switching, tap-to-focus and AF/AE metering.
 - Device-supported zoom presets, pinch-to-zoom, exposure-compensation steps, flash modes and composition grid.
-- AI Compose asks for confirmation before sending a preview frame to OpenRouter/Gemini. Photo enhancement is unavailable.
+- AI Compose asks for confirmation before sending a preview frame to OpenRouter/Gemini.
+- **Enhance photo** asks for confirmation, then uploads a preview to create Natural, Vivid and Cinematic versions shown next to the original; the selected version can be saved and the original is never changed.
 - **Reset** restores 1x, 0 EV and continuous autofocus.
 - **Take photo** captures into app-private storage; choose **Save to Photos** to add it to the system gallery.
 - **Choose photo** copies a selected image into app-private working storage without requiring camera access.
-- Existing enhanced results can still be viewed and saved; creating new enhanced results is unavailable in this build.
 - Resume the most recent working photo; retain selection and camera settings across activity recreation.
 - Display short advice and progress/cancellation controls instead of raw JSON or provider configuration.
+- **360°** (in Camera controls) plans shots over the whole sphere and takes each one automatically when the phone points at the next dot and is held steady, with Undo and exposure/white-balance lock where supported.
+- **Make 360° photo** stitches a complete set on the phone into a 4096 × 2048 photo with Photo Sphere metadata; **Save to Photos** and **Share** are explicit actions, and the shots can be shared as a ZIP.
+- **View in 360°** and **Open 360° photo** show a 360° photo as a sphere to look around by dragging, pinching or moving the phone.
 
 ## Storage and cloud composition
 
-AI Compose requires Internet access and sends a preview frame only after confirmation. For a debug build, configure `OPENROUTER_API_KEY` in the environment or `backend/.env`. The debug credential is embedded in the APK, so do not distribute it. Release builds require a configured HTTPS backend. Captured photos stay in app-private storage until the user chooses Save to Photos; separate gallery apps may back them up. Scoring runs on the phone and never uploads or stores the frame; Manual and photo results are saved in the local Room history, Live refreshes are not. The FrameSense model is an experimental baseline and its thresholds are provisional.
+AI Compose requires Internet access and sends a preview frame only after confirmation. For a debug build, configure `OPENROUTER_API_KEY` in the environment or `backend/.env`. The debug credential is embedded in the APK, so do not distribute it. Release builds require a configured HTTPS backend. Captured photos stay in app-private storage until the user chooses Save to Photos; separate gallery apps may back them up. Scoring runs on the phone and never uploads or stores the frame; Manual and photo results are saved in the local Room history, Live refreshes are not. 360° shots, stitched photos and opened 360° photos stay in app-private `files/panoramas/` and are not uploaded. The FrameSense model is an experimental baseline and its thresholds are provisional.
 
 ## Build and run
 
@@ -50,6 +53,9 @@ The optional backend is used only when a service URL is configured; the default 
 - `ComposePlan`, `AdjustmentPlan`, `StrictJson`: strict parsing, schemas and numeric validation.
 - `CompositionGeometry`: subject coordinate remapping and letterbox exclusion.
 - `ImagePipeline`, `PhotoImport`, `PhotoPreview`, `PhotoStorage`: image decoding, editing, comparison and export.
+- `SphereCaptureActivity`, `SphereGuideOverlay`, `PanoramaCamera`, `SpherePanorama`, `PanoramaStorage`: 360° shot plan, guided capture and the shot-set files.
+- `SphereStitcher`, `SphereSeams`, `PanoramaStitching`, `PanoramaXmp`: on-phone 360° stitching, seam choice and Photo Sphere metadata.
+- `PanoramaViewerActivity`, `SphereRenderer`, `SphereView`: OpenGL ES 360° viewer.
 - `backend/`: historical Python service, schemas and contract tests; available for the app when configured.
 
 ## Validation and limits
@@ -67,6 +73,8 @@ The app cannot move the phone or change the original optics of an imported photo
 Postprocessed JPEGs have a maximum long edge of 2048 pixels; imports are limited to 40 MB.
 Working images remain in app-private storage until app data is cleared or the app is uninstalled.
 No video, RAW capture, manual ISO/shutter controls, continuous AI streaming or public backend deployment is included.
+
+360° capture and stitching ran on a team phone on 2026-11-16 and 2026-11-17: eye-level seams are clean, but plain ceilings still show brightness patches and stepped seams, and close objects show parallax. The emulator's virtual camera reports the wrong field of view, so 360° quality must be judged on a phone. See [docs/TESTING.md](../docs/TESTING.md).
 
 ## References
 
