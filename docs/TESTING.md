@@ -1,6 +1,83 @@
 # Testing
 
-## T-20 in-app 360° viewer — 2026-11-16
+**Owns:** how each acceptance criterion is verified, and the latest results.
+**Does not own:** the criteria themselves (see [spec.md](../spec.md)) or test commands (see [README](../README.md#checks)).
+
+**Due:** M3 (started) · M4 (complete)
+
+[Back to INDEX](../INDEX.md)
+
+---
+
+## Acceptance Criteria Verification
+
+Refer to criteria by ID; do not restate them here. Every must-have criterion needs at least one entry. Unit tests use JUnit 4 on the JVM (`testDebugUnitTest`); instrumentation tests use AndroidX Test (`connectedDebugAndroidTest`). Details for each entry are in the [verification log](#verification-log-by-task) below.
+
+| AC | Method | Test Name or Manual Steps | Last Result | Date |
+|----|--------|---------------------------|-------------|------|
+| AC-01 | Manual | Fresh install → first-use explanation → camera; check the explanation of guidance and image handling | Not run | — |
+| AC-02 | Manual | Deny camera permission; check the recovery page and its options | Partial: the denied-permission page was shown on the emulator (T-13); the path was not rechecked after T-17 | 2026-10-31 |
+| AC-03 | Manual | Open the camera after the welcome page and after a Back-exit/reopen; check the live preview and controls (T-17, rechecked under T-18) | Pass (emulator) | 2026-11-16 |
+| AC-04 | Manual | Manual mode → Score this view; preview stays live, score appears (T-09 to T-11) | Pass (emulator) | 2026-10-31 |
+| AC-05 | Unit | `ShotScoringTest` (score mapping, bands, Start here priority) | Pass | 2026-10-31 |
+| AC-05 | Manual | Score card shows overall score, band, three dimension scores and one Start here line | Pass (emulator) | 2026-10-31 |
+| AC-06 | Unit | `ShotScoringTest` (zoom/EV targets, unsupported controls) | Pass | 2026-10-31 |
+| AC-07 | Manual | Fix it · +0.5 EV, then Undo fix (the zoom fix was covered only by unit tests; the emulator supports 1.0x only) | Pass (emulator) | 2026-10-31 |
+| AC-07 | UI | `CameraControlTest.nonNeutralControlsReachTheLiveCamera` | Fail: timed out waiting for 2× zoom on the Pixel_10 emulator | 2026-11-02 |
+| AC-08 | Manual | Live mode: refresh about every 3 s; no inference during a 10 s pause or 8 s in the background; Resume restarts | Pass (emulator) | 2026-10-31 |
+| AC-09 | UI | `PhotoStorageTest` (save to MediaStore, original preserved) | Pass | 2026-11-02 |
+| AC-09 | Manual | Capture → saved image with the viewfinder aspect ratio → Take another (T-06 subset; full save/retake not checked) | Partial | 2026-10-27 |
+| AC-10 | UI | `PhotoImportTest` (import format and EXIF) | Pass | 2026-11-02 |
+| AC-10, AC-11 | Manual | Capture → Score this photo: photo score with "Next time" advice, no Fix button, photo unchanged | Partial: picker-to-score journey not run | 2026-10-31 |
+| AC-12 | Unit | `ShotScoringTest` (invalid model output) | Pass | 2026-10-31 |
+| AC-12 | Manual | Force a model failure and check retry/return/continue | Not run | — |
+| AC-13 | Manual | Switch Manual/Live and open/close Settings; check the camera mode and live preview are kept (T-06 demo scores; Settings back arrow under T-17) | Partial | 2026-11-01 |
+| AC-14 | UI | `EnhancementFlowTest`, `ImagePipelineTest`, `PhotoStorageTest`, `PhotoImportTest` (15 tests with generated images and simulated responses) | Pass | 2026-11-02 |
+| AC-14 | Unit | Backend `python -m unittest` (19 tests: style bounds, fields, duplicates, schema/prompt agreement) | Pass | 2026-11-02 |
+| AC-14 | Manual | Real-photo quality calibration and a live provider request | Not run | — |
+| AC-15 | Unit | `SpherePanoramaTest` (11 tests: sphere coverage, shot counts, FOV, pose/projection, capture gate, manifest) | Pass | 2026-11-16 |
+| AC-15 | Manual | Emulator: 360° button, Start, auto-capture, Undo, leave dialog (Keep shooting / Discard / Keep and leave), Finish, Share ZIP | Pass (emulator) | 2026-11-17 |
+| AC-15 | Manual | Phone: three living-room sets captured to completion | Pass | 2026-11-17 |
+| AC-16 | Unit | `SphereStitcherTest` (8 tests: pose recovery to 0.3°, focal scale, gains, scene match without gaps, featureless scene, seams keep objects whole, XMP) | Pass | 2026-11-16 |
+| AC-16 | Manual | Emulator: Make 360° photo → progress → preview → Save to Photos (4096 × 2048 with GPano) → Done | Pass (emulator; quality not judgeable, see Known Issues) | 2026-11-17 |
+| AC-16 | Manual | Phone: stitch two new sets and inspect seams and brightness | Fail: eye level is whole, but the ceiling shows brightness patches, stepped seams and a hard line at the straight-up shot | 2026-11-17 |
+| AC-17 | Unit | `SphereViewTest` (5 tests: mesh layout, start view, drag direction and limits, motion mode, 2:1 check) | Pass | 2026-11-17 |
+| AC-17 | Manual | Emulator: open a phone panorama, drag, look up, double tap, Move phone / Use touch, Back; Open 360° photo with a 360° photo and with a normal photo | Pass (emulator) | 2026-11-17 |
+| AC-17 | Manual | Pinch zoom, motion mode on a phone, and View in 360° after a fresh stitch | Not run | — |
+
+*Method:* Unit · UI (automated) · Manual. Name the test framework in each test entry or in [design.md](../design.md#5-tech-stack).
+
+## Quality Requirements Verification
+
+| QR | How It Was Checked | Last Result | Date |
+|----|--------------------|-------------|------|
+| QR-01 | 360° capture and stitching on one team phone; camera, permission and recovery checks on the iQOO Z1, OnePlus 13R and Samsung S24 Ultra not yet done | Partial | 2026-11-17 |
+| QR-02 | Live mode paused for 10 s and app in the background for 8 s; no inference events in logcat; Resume restarts sampling | Pass (emulator) | 2026-10-31 |
+| QR-03 | TalkBack walkthrough | Not run | — |
+| QR-04 | Enhancement cancellation, 401 without repair and source replacement keep the original (instrumentation); forced model failure and 360° stitch cancellation not run | Partial | 2026-11-02 |
+
+## Devices and Configurations Tested
+
+- Medium Phone emulator, API 36, x86_64, virtual-scene back camera (zoom 1.0x only); JDK 21 builds (T-06 to T-11, T-17).
+- Pixel_10 emulator, Android 17 / API 37, arm64; Java 17 builds (T-15).
+- CS407_Pixel10 emulator, API 37, x86_64, virtual-scene back camera; JDK 21 builds (T-18 to T-20). Its camera reports an 88° × 104° field of view, but its pictures span about 52° × 66°, so 360° stitch quality cannot be judged on it.
+- A team member's Android phone (model not recorded) for 360° capture, stitching and saving (T-18, T-19), 2026-11-16 and 2026-11-17.
+- OnePlus 13R for historical prototype testing before the import (see [code/README.md](../code/README.md#validation-and-limits)).
+
+## Known Issues
+
+- AC-16: on the phone, plain white ceilings show blocky brightness patches and stepped seams, the straight-up shot can meet the 45° ring along a hard line, and close objects show parallax; see the T-19 log. No GitLab issue yet.
+- AC-16, AC-17: the CS407_Pixel10 emulator's camera reports the wrong field of view, so its 360° sets leave gaps and misalign; use a phone to judge quality.
+- AC-07: `CameraControlTest.nonNeutralControlsReachTheLiveCamera` fails on the Pixel_10 emulator (2× zoom not reached).
+- `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` fails in local runs ("Can't reach photo enhancement"); it needs network access.
+- `detekt` and `ktlintCheck` report pre-existing issues in older files.
+- Once, the main camera switched to the front camera after the controls panel was opened; not reproduced (T-18 log).
+
+## Verification Log by Task
+
+Newest first. These are the detailed records behind the tables above.
+
+### T-20 in-app 360° viewer — 2026-11-16
 
 Assisted by Anthropic Claude. Branch `feature/T-20-panorama-viewer` from `main` at ab9348e.
 
@@ -16,7 +93,8 @@ Assisted by Anthropic Claude. Branch `feature/T-20-panorama-viewer` from `main` 
   - `onlyTwoToOnePhotosCountAsThreeSixty` covers the 2:1 check. Full suite: 90 tests, 89 pass; the one failure is the existing `DirectAiRequestTest`.
 - **Repeated taps on the photo pickers (2026-11-17).** Before the fix, three quick taps on the camera screen's gallery thumbnail stacked two pickers, and Back had to be pressed once per picker. After it, four quick taps opened one picker and one Back returned to the camera. Three taps on **Open 360° photo** also opened one picker, and one Back returned to the 360° screen.
 - **Not yet tested:** opening through **View in 360°** after a fresh stitch (needs a complete capture), pinch zoom (the emulator's two-finger input was not used), and motion mode on a real phone.
-## T-19 stitch seams — 2026-11-16
+
+### T-19 stitch seams — 2026-11-16
 
 Assisted by Anthropic Claude. Branch `fix/T-19-stitch-seams` from `main` at ab9348e.
 
@@ -30,7 +108,7 @@ Assisted by Anthropic Claude. Branch `fix/T-19-stitch-seams` from `main` at ab93
   - These are follow-up work. The original shots of these sets were not exported.
 - **Not yet tested:** stitch time on a phone, and a re-stitch of a phone set on the desktop (it needs the set's ZIP).
 
-## T-18 guided spherical panorama capture — 2026-11-16
+### T-18 guided spherical panorama capture — 2026-11-16
 
 Assisted by Anthropic Claude. Branch `feature/T-18-sphere-panorama-capture` from `main` at 83d3d6f.
 
@@ -43,7 +121,7 @@ Assisted by Anthropic Claude. Branch `feature/T-18-sphere-panorama-capture` from
 - Emulator flow checks after the lint fix (pose set by injecting acceleration, so only targets at the start yaw can be reached): Start takes the horizon shot automatically; tilting 45° down takes the next one (2 / 18). **Undo** returns to 1 / 18 and deletes `shot_11.jpg`. Back and ‹ both open the leave dialog, which reads "1 of 18 shots taken." **Keep shooting** stays on the screen. **Discard** deletes the set folder and returns to a live back-camera preview. **Keep and leave** keeps the folder with `complete: false` and returns to a live back-camera preview. The front-camera switch noted above did not recur in five more openings of the controls panel.
 - Finish and Share ZIP on the emulator: the user turned the emulated phone with Extended controls → Virtual sensors → Device Pose for 16 shots. The straight-up and straight-down shots were then completed by injecting acceleration, because the Device Pose sliders stop at about 80° pitch. Finish opened the dialog; Share ZIP opened the system share sheet with `<id>.zip`.
 
-### Stitching on the phone (AC-16), 2026-11-16
+#### Stitching on the phone (AC-16), 2026-11-16
 
 - `SphereStitcherTest` (7 tests) renders synthetic spheres through the planned poses. Poses disturbed by up to 2° are recovered to within 0.3°; a field of view recorded 6 % too wide is found as 1.06 ± 0.015; a 25 % brighter shot gets a gain of 0.8 ± 0.05; the stitched image matches the scene (mean error < 6 levels) with no gaps; a featureless scene keeps the sensor poses; the GPano XMP is written and read back. The full suite runs 85 tests and 84 pass; the one failure is the existing `DirectAiRequestTest`. `lintDebug`: 0 errors, 53 warnings, none in T-18 code.
 - On the Pixel 10 emulator: Finish → **Make 360° photo** showed progress and then the flat preview. The stitch took 25.4 s for 18 shots at 4096 × 2048. **Save to Photos** created `Pictures/CameraMate/CameraMate_360_<id>.jpg` (4096 × 2048, GPano `ProjectionType=equirectangular` present), and the button changed to "Saved to Photos". **Done** returned to a live back-camera preview. No crash.
@@ -51,7 +129,7 @@ Assisted by Anthropic Claude. Branch `feature/T-18-sphere-panorama-capture` from
 - **Not yet tested:** stitch quality, time and memory on a real phone, and opening the saved photo in Google Photos' 360° viewer.
 - **Not yet tested on a device:** auto-capture feel and thresholds, AE/AWB lock behaviour, the minimum zoom ratio on the iQOO Z1, OnePlus 13R and S24 Ultra, return to the main camera after Finish, ZIP sharing, and stitching quality of the captured sets.
 
-## T-15 three-style enhancement — 2026-11-02
+### T-15 three-style enhancement — 2026-11-02
 
 Implemented with OpenAI Codex assistance. Validation uses Java 17 and the existing Pixel_10 arm64 emulator (Android 17 / API 37); no physical phone is attached. No real photo or paid cloud request was sent during these tests.
 
@@ -62,15 +140,15 @@ Implemented with OpenAI Codex assistance. Validation uses Java 17 and the existi
 - AI Compose and scoring model/geometry contracts pass their JVM regression tests. A real Compose service request, real shutter-to-enhance capture and picker-to-enhance user journeys were not exercised end-to-end. The two page states are tested with generated source files; existing import and rendering tests separately pass.
 - Memory is bounded by four <=720-edge comparison bitmaps (at most ~7.9 MiB for square ARGB images), shared by the expanded view. Quality analysis uses <=256-edge arrays. The prior single-photo bitmap cache is cleared when comparison starts; full-size rendering (<=2048 edge) happens only on save. No device heap/low-memory profiling was performed.
 
-### Remaining acceptance work / limits
+#### Remaining acceptance work / limits
 
 - Portrait, landscape, night, snow and already-saturated **real-photo calibration has not been performed**: the repository has no representative photo fixtures. `EnhancementQuality` thresholds are provisional (mean RGB difference >=1.5 from source, >=2.0 between styles; at most 8 percentage points additional highlight or shadow clipping relative to source). Synthetic fixtures establish deterministic behavior, not subjective quality. Review and tune these values on actual photos before claiming the visual-quality criterion complete.
 - Provider acceptance of the generated conditional style schema and actual model output quality/latency still require a confirmed live request; no local preset fallback is used. A failed strict or rendered check gets at most one repair, then preserves the original with Retry.
 - Test portrait/landscape orientation and full system process death on physical phones. Activity recreation and SavedStateHandle restoration are covered; process-kill recovery, TalkBack and storage-full error injection remain untested.
 - Failed gallery writes delete their pending MediaStore entry; failed preview work deletes its private directory. These cleanup paths are implemented but have not been forced under a full-storage device condition.
-- The user subsequently requested commit and push to the current branch on 2026-11-02. Branch rename and merge remain outside this task. T-15 remains active pending these acceptance checks and team review.
+- The user subsequently requested commit and push to the current branch on 2026-11-02. Branch rename and merge remain outside this task. T-15 remains active pending these acceptance checks and team review. (T-15 was later merged as !16 on 2026-11-09.)
 
-## T-17 camera preview and navigation fixes (#19) — 2026-11-01
+### T-17 camera preview and navigation fixes (#19) — 2026-11-01
 
 Built on `fix/T-17-camera-preview-bugs` (from `main` at 6a3b0fb) with Gradle JDK 21 and run on the Medium Phone API 36 x86_64 emulator. Assisted by Anthropic Claude.
 
@@ -83,7 +161,7 @@ Built on `fix/T-17-camera-preview-bugs` (from `main` at 6a3b0fb) with Gradle JDK
 - Not verified: physical phones and the permission-denied path after these changes.
 - 2026-11-16: merged `main` at 83d3d6f (T-15, T-16) into the branch; the merged build compiles. The checks above were not repeated after the merge.
 
-## T-09 to T-11 on-device scoring and Fix it — 2026-10-31
+### T-09 to T-11 on-device scoring and Fix it — 2026-10-31
 
 Built from `code/` with Gradle JDK 21 (JetBrains Runtime 21.0.11) and run on the Medium Phone API 36 x86_64 emulator (virtual-scene back camera; its zoom range is 1.0x only, so the zoom suggestion and zoom fix were exercised only in unit tests). Assisted by Anthropic Claude.
 
@@ -97,7 +175,7 @@ Built from `code/` with Gradle JDK 21 (JetBrains Runtime 21.0.11) and run on the
 - Model-swap refactor (`ShotScorer` / `CropRankerSpec`), same day: 60 unit tests pass, including `CropRankerSpecTest` and two calibration tests. On the emulator, Score this view logged `Scored 37 views with framesense-mnv3s-baseline-1`, so the model loaded through the spec and passed the input/output shape check; the result was written to Room. The mismatch error path, for a model whose shape does not match its spec, was not exercised.
 - Not yet verified: physical phones (iQOO Z1, OnePlus 13R, Samsung S24 Ultra), the zoom fix on a device with optical/digital zoom, the dashed Better frame on a real scene, AC-12 with a forced model failure, and TalkBack (QR-03). Score calibration has not been reviewed against human judgement.
 
-## T-08 local history and AI Compose — 2026-10-30
+### T-08 local history and AI Compose — 2026-10-30
 
 - The user reports running the updated app without an obvious problem. Specific database persistence, camera controls, and cloud request results were not supplied and are not claimed as verified.
 - An earlier Room-only Android Studio `:app:assembleDebug` build succeeded before the subsequent cloud and UI changes.
@@ -105,11 +183,11 @@ Built from `code/` with Gradle JDK 21 (JetBrains Runtime 21.0.11) and run on the
 - Still to verify: a manual or photo demo score persists across restart; AI Compose confirms before sending, cancellation sends nothing, and a configured service returns and applies a valid plan. Capture remains app-private until the user saves to Photos; enhancement is unavailable.
 - A separate gallery or backup application may synchronize photos saved to the device gallery according to its settings.
 
-## T-05 migration status
+### T-05 migration status
 
-No fresh build, automated tests or device checks were performed for this migration. Historical prototype verification is recorded in [code/README.md](../code/README.md#validation-and-limits); it does not establish that the migrated branch passes. The template examples below are not actual test results.
+No fresh build, automated tests or device checks were performed for this migration. Historical prototype verification is recorded in [code/README.md](../code/README.md#validation-and-limits); it does not establish that the migrated branch passes.
 
-## T-06 UI checks — 2026-10-27
+### T-06 UI checks — 2026-10-27
 
 Checked on the Medium Phone API 36 emulator with JDK 21. The debug build and installation succeeded in Android Studio.
 
@@ -119,44 +197,12 @@ Checked on the Medium Phone API 36 emulator with JDK 21. The debug build and ins
 - Camera-mode demonstration: Manual/Live controls appear before capture. Manual generates one sample score when requested. Live updates randomized sample scores about every three seconds; Pause retained all four displayed values across a wait longer than two update intervals, and Resume generated a fresh result. These are UI demonstrations, not real inference or completed AC-08 coverage.
 - Source navigation: capturing from Live opens Original with Live camera available separately from the guidance modes. A requested photo score stayed unchanged across a Live update interval. Returning through Live camera restored the selected Live mode; switching to Manual cleared the camera score and enabled Score this view. Photo operations remain separate swipe pages, and the enhancement page displays its AI upload notice. Enhanced-image comparison was not exercised.
 
-## T-07 package organization — 2026-10-29
+### T-07 package organization — 2026-10-29
 
 - Android Studio `:app:assembleDebug`: **Pass** on Medium Phone API 36 / configured JDK. The build reported one Kotlin warning at `ui/camera/ViewfinderOverlay.kt:52`.
 - Install/run action: installation completed successfully on the Medium Phone API 36 target. The camera and photo interaction flows were not manually rechecked after the package move.
 - No unit or instrumentation tests were run for T-07.
 
-**Owns:** how each acceptance criterion is verified, and the latest results.
-**Does not own:** the criteria themselves (see [spec.md](../spec.md)) or test commands (see [README](../README.md#checks)).
+### Verification summary moved from design.md — 2026-10-31
 
-**Due:** M3 (started) · M4 (complete)
-
-[Back to INDEX](../INDEX.md)
-
----
-
-## Acceptance Criteria Verification
-
-Refer to criteria by ID; do not restate them here. Every must-have criterion needs at least one entry.
-
-| AC | Method | Test Name or Manual Steps | Last Result | Date |
-|----|--------|---------------------------|-------------|------|
-| *AC-01 (example)* | *Unit* | *`AddTaskViewModelTest.savesTrimmedTitleOnce`* | *Pass* | *[date]* |
-| *AC-03 (example)* | *Manual* | *Save two tasks, force-stop the app, enable airplane mode, relaunch; confirm both tasks appear.* | *Pass* | *[date]* |
-| AC-[xx] | [Unit / UI / Manual] | [test name or steps] | [Pass / Fail] | [date] |
-
-*Method:* Unit · UI (automated) · Manual. Name the test framework in each test entry or in [design.md](../design.md#5-tech-stack).
-
-## Quality Requirements Verification
-
-| QR | How It Was Checked | Last Result | Date |
-|----|--------------------|-------------|------|
-| QR-[xx] | [steps or tool] | [Pass / Fail] | [date] |
-
-## Devices and Configurations Tested
-
-- [e.g., Pixel 8 emulator, API 35, light and dark theme]
-- [e.g., Physical device model, API level]
-
-## Known Issues
-
-[Link to open GitLab issues labeled `bug`, or list them briefly with their AC IDs.]
+Historical prototype testing includes OnePlus 13R. On 2026-10-27, the T-06 debug build and installation passed on the Medium Phone API 36 emulator using JDK 21. Selected scoring-UI, mode-switching, pause/resume, source-navigation, focus and capture checks are recorded below. Automated tests and lint have not been rerun for T-06; real scoring, enhanced-image comparison and complete course acceptance coverage are not claimed as verified. On 2026-10-31, T-09 to T-11 on-device scoring was built, unit-tested and exercised on the same emulator; it has not yet been run on a physical phone.

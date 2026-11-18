@@ -28,6 +28,97 @@ flowchart LR
     PHOTO --> MEDIA[Android MediaStore]
 ```
 
+### Current implementation
+
+The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-aware coroutines. It does not use the course starter's Jetpack Compose UI. Source files are grouped under `edu.wisc.cameramate` by presentation, camera, data, domain, and shared media/JSON responsibilities:
+
+| Package | Responsibility | Main classes |
+|----------|----------------|--------------|
+| `ui` | Activity entry point and app-level UI coordination | `MainActivity` |
+| `ui.camera` | Camera screen, camera controls, viewfinder overlay, and score wording | `CameraScreen`, `CameraControls`, `ViewfinderOverlay`, `ScoreText` |
+| `ui.photo` | Photo preview presentation | `PhotoPreview` |
+| `ui.viewmodel` | Retained camera/session, latest score, and fix/undo state; 360° capture and stitch state | `SessionViewModel`, `SphereCaptureViewModel` |
+| `ui.panorama` | 360° capture screen, stitch progress/result page and 360° viewer | `SphereCaptureActivity`, `SphereGuideOverlay`, `PanoramaViewerActivity`, `SphereRenderer` |
+| `camera` | CameraX binding, capture, focus, zoom, and exposure controls; 360° capture camera with AE/AWB lock | `CameraSession`, `PanoramaCamera` |
+| `data.local` | Photo import, local working files, export, and score history; 360° shot sets, stitching I/O and Photo Sphere metadata | `PhotoImport`, `PhotoStorage`, `AnalysisHistoryRepository`, `PanoramaStorage`, `PanoramaStitching`, `PanoramaXmp` |
+| `data.ml` | On-device model inference with ONNX Runtime and the choice of model | `ShotScorer`, `ShotScorers`, `CropRankerScorer`, `CropRankerSpec` |
+| `data.remote` | Client for configured cloud composition requests | `DirectAiRequest`, `EnhancementClient` |
+| `domain.model` | Scoring result, composition/adjustment plan and 360° shot contracts | `ShotScore`, `ComposePlan`, `EnhancementSet` (legacy `AdjustmentPlan` remains for old edits), `SphereShot` |
+| `domain.logic` | Scoring rules, camera feedback, and composition geometry; 360° shot plan, stitching, seams and viewer maths | `ShotScoring`, `CameraFeedback`, `CompositionGeometry`, `SpherePanorama`, `SphereStitcher`, `SphereSeams`, `SphereView` |
+| `image` | Bounded bitmap decoding and local image adjustments | `ImagePipeline` |
+| `core.json` | Strict JSON parsing shared by plan validation | `StrictJson` |
+
+This package move clarifies file ownership but does not yet make the layers independently replaceable: `MainActivity` still coordinates several UI, camera, and photo flows. The plan and adjustment models currently include their JSON parsing/serialization contract, and camera feedback consumes camera-result JSON.
+
+`MainActivity` coordinates user actions, the lifecycle-bound Live timer, and one pending score job that is separate from other camera work, so scoring never blocks capture or camera controls. `SessionViewModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. `MainActivity` obtains a `ShotScorer` from `ShotScorers`; `CropRankerScorer` runs the model off the main thread; `ShotScoring` turns model outputs and frame brightness into a `ShotScore` and is plain Kotlin covered by unit tests. The camera UI classes render the filled preview, translucent score card, source/mode controls and swipe actions.
+
+AI Compose asks for confirmation before sending a preview to the configured service through `EnhancementClient`; its restored route still needs an end-to-end test. Photo enhancement confirms a photo-preview upload and renders three style plans locally; see [Photo enhancement](#photo-enhancement-t-15) below. Manual focus, zoom and exposure controls remain available. The app cannot physically move the phone or guarantee optical lens switching.
+
+Photo import and saving use `data.local.PhotoImport` and `data.local.PhotoStorage`. Originals are preserved. Working files remain in app-private storage; a user can explicitly save a photo to Android media storage.
+
+### Photo enhancement (T-15)
+
+The canonical `code/app/src/main/resources/enhancement-rules.json` supplies style bounds and editing intentions to Android and Python. Both generate the response schema and prompt from these rules and strictly validate style uniqueness and ranges. AI Compose retains its separate protocol. SessionViewModel owns photo request state, one repair budget, source identity, cached result paths, selection, expansion, scroll and per-style save state. A confirmed upload sends a bounded JPEG; small local previews are checked against the original and each other using pixel differences and additional clipping. Only the selected style is rendered at the existing 2048-pixel output limit for gallery save. PhotoStorage publishes pending MediaStore entries and cleans failed work. The original remains immutable. UI comparison uses bounded previews and preserves its view hierarchy while expanding.
+
+### 360° capture, stitching and viewing (T-18 to T-20)
+
+Implements AC-15, AC-16 and AC-17 in [spec.md](./spec.md#3-acceptance-criteria). Why the set is stitched on the phone is recorded under [Design Decisions](#6-design-decisions); test results are in [TESTING.md](./docs/TESTING.md).
+
+**Capture (AC-15, T-18).**
+
+| Piece | File | Job |
+|---|---|---|
+| Shot plan and pose maths | `domain/logic/SpherePanorama.kt` | `SpherePlanner` puts rings at 0° and ±45° (0°, ±30°, ±60° for a vertical FOV under 60°) plus straight up and down. Each ring's count keeps 30 % overlap at the frame centre, and odd rings are offset half a step. `LensGeometry` derives the 4:3 portrait FOV from sensor size, focal length and zoom (fallback 50° × 64°). `PhoneOrientation` turns the rotation matrix into camera axis, yaw, pitch, roll and screen projection. `CaptureGate` triggers a shot within 3.5° of the next target, at under 12° roll (ignored at the poles) and under 8°/s, after a 250 ms dwell. |
+| Camera | `camera/PanoramaCamera.kt` | Binds Preview and ImageCapture at 4:3 with no viewfinder crop, chooses the minimum zoom ratio (ultra-wide where the phone exposes it), and locks AE and AWB through Camera2 interop where available. `releaseControls()` in `onPause` clears the locks and returns to 1x before the main screen can bind again. |
+| Screen | `ui/panorama/SphereCaptureActivity.kt`, `SphereGuideOverlay.kt` | Portrait-only Activity. The `TYPE_GAME_ROTATION_VECTOR` sensor (falling back to `TYPE_ROTATION_VECTOR`) drives the dots. The preview uses FIT_CENTER, so the overlay knows exactly where the captured frame is on screen. |
+| State | `ui/viewmodel/SphereCaptureViewModel.kt` | Session folder, plan, start yaw, captured shots and the capturing flag; survives configuration changes. |
+| Storage | `data/local/PanoramaStorage.kt` | `files/panoramas/<yyyyMMdd-HHmmss>/shot_NN.jpg` plus `capture.json` (version 1). The manifest holds FOV, zoom, lock status, start yaw, targets, and each shot's yaw/pitch/roll and rotation matrix; it is rewritten after every shot or undo. ZIP export goes through the existing FileProvider (`panoramas/` path). |
+
+**Camera handoff.** `CameraSession.close()` now unbinds only its own use cases instead of `unbindAll()`. The main screen's `onStop` runs after the capture screen has already bound the camera, so `unbindAll()` would have torn down the new binding. The main screen still unbinds everything before it binds again.
+
+**Stitching (AC-16, T-18 and T-19).**
+
+| Piece | File | Job |
+|---|---|---|
+| Stitcher | `domain/logic/SphereStitcher.kt` | Pure Kotlin, unit-tested with no Android dependency (see the pipeline below). |
+| Loading and output | `data/local/PanoramaStitching.kt` | Reads `capture.json`. Decodes each shot with its EXIF orientation applied, at about the output's detail and under 14 M pixels in total. Renders 64-row strips on all cores into one bitmap and writes `panorama.jpg` (JPEG quality 90), plus `stitch.json` with the focal scale, matched pairs, per-shot corrections, gains and time. **Save to Photos** copies the file through MediaStore unchanged, so the XMP is kept. |
+| Photo Sphere metadata | `data/local/PanoramaXmp.kt` | Adds a GPano XMP APP1 segment (`ProjectionType=equirectangular`, full and cropped size 4096 × 2048) after the JFIF header. |
+| State and screen | `SphereCaptureViewModel`, `SphereCaptureActivity` | `StitchState` (Idle, Running, Done, Failed) lives in the ViewModel, so a running stitch survives rotation. The Finish dialog gains **Make 360° photo**. A full-screen page then shows progress with Cancel, or the flat preview with **Save to Photos**, **Share** and **Done**. The camera and rotation sensor are off while that page is shown. Leaving the screen cancels a running stitch. |
+
+**Pipeline.** Every step can be cancelled.
+
+1. **Camera model.** Pinhole camera with the recorded FOV. Each shot's rotation is its `rotationMatrix` turned by `-startYawDeg`, so longitude 0 is the start direction and longitude grows clockwise.
+2. **Wide focal search.** Focal scales from 0.5× to 2× are tried with the sensor poses, allowing a shift of up to 8°. This catches cameras whose reported FOV is far off. The emulator's virtual-scene camera reports 88° × 104°, but its pictures span about 52° × 66°.
+3. **Pose correction.** For each pair of overlapping shots, both are rendered onto a shared tangent plane centred between their axes, as grey patches. A coarse-to-fine search for shift and in-plane rotation maximises normalised cross-correlation, with a parabola for sub-pixel precision. A match is kept only with NCC ≥ 0.5, enough overlap and enough texture; a shift (tx, ty) and turn φ become the rotation Δ = −ty·e1 + tx·e2 + φ·m. One least-squares solve gives a small rotation per shot (δj − δi = Δij), with a weak pull towards the sensor pose so that textureless shots and the overall heading stay put. The pass runs twice.
+4. **Fine focal search.** Between the two pose passes, the focal scale is refined in 2 % steps, with a parabola, on the matched pairs only.
+5. **Gains.** Per-shot RGB gains come from the mean colour of matched overlaps (least squares with a prior of 1, limited to 0.6–1.6).
+6. **Seams and blend (T-19).** The output is equirectangular, 4096 × 2048, built from a grid of 16-pixel cells (`domain/logic/SphereSeams.kt`).
+   - Each cell keeps up to six covering shots, with their colour and their feather weight.
+   - `SeamLabeler` gives each cell one shot by α-expansion graph cuts (Dinic maximum flow). The data term prefers the shot whose centre is nearest, and the seam term is how much two neighbouring shots disagree at both cells. Seams therefore run along floor, wall or sky where shots agree, and an object that looks different in two shots (nearby furniture seen with parallax) stays whole in one of them.
+   - Detail comes from the labelled shots of the four nearest cell centres, bilinearly weighted, so a seam fades over one cell instead of stepping.
+   - The low band is a window-weighted mix (± 3 cells) of the labelled shots, then blurred (two box blurs of ± 2 cells), so brightness changes over about ± 100 pixels around a seam.
+   - Uncovered pixels are neutral grey.
+   - The first version (T-18) blended detail from the best-weighted shot with only an 8-pixel transition; a phone test showed hard brightness steps and furniture cut in half.
+7. **Pose links (T-19).** Overlaps that cannot be matched still link their two shots weakly (weight 0.05 against about 0.2–0.8 for a match), so a shot with only plain overlaps follows its neighbours' drift correction.
+
+**Viewer (AC-17, T-20).**
+
+| Piece | File | Job |
+|---|---|---|
+| Sphere and view maths | `domain/logic/SphereView.kt` | `SphereMesh` builds a 48 × 96 unit sphere with texture coordinates in the stitcher's layout: u = (lon + 180°) / 360°, v = (90° − lat) / 180°, start direction at u = 0.5. The seam column is duplicated, so the texture never wraps. `SphereViewState` holds yaw, pitch (limited to ±89°) and field of view (30°–100°, default 80°), and produces column-major view and projection matrices. Dragging moves the picture with the finger. Motion mode uses the rotation-sensor matrix as a window into the room, with a yaw offset chosen when it starts so the view does not jump; dragging then turns only that offset. Pure Kotlin, unit-tested. |
+| Renderer | `ui/panorama/SphereRenderer.kt` | OpenGL ES 2.0, one textured draw call per frame, rendered only when something changes. The photo is uploaded within `GL_MAX_TEXTURE_SIZE` (halved if needed; the sides are powers of two, so mipmaps are kept) and uploaded again after a lost context. |
+| Screen | `ui/panorama/PanoramaViewerActivity.kt` | Portrait, full screen. Drag, pinch and double-tap gestures, plus a **Move phone** / **Use touch** button, which is hidden without a rotation sensor. The rotation sensor runs only in motion mode while the screen is resumed. The activity opens only files inside `files/panoramas/` (canonical-path check) and is not exported. It is reached from **View in 360°** on the stitched result page, or from **Open 360° photo** on the 360° screen before Start. That button uses the system photo picker, and `PanoramaStorage.openForViewing` copies the chosen photo into `panoramas/opened/`, replacing the previous copy, after checking that it is 2:1 (`isEquirectangularSize`, within 1 %; at most 64 MB). |
+
+**Known limits.**
+
+- Target placement on screen depends on the reported FOV; auto-capture uses angles only, so it is unaffected. A slightly wrong FOV changes only the overlap.
+- Large-screen devices may ignore the portrait lock on Android 16; the capture overlay and the viewer's motion mode assume portrait.
+- Pausing the capture screen re-locks exposure on resume, which can shift brightness between shots.
+- **Parallax:** turning around the body instead of the lens leaves ghosting near close objects.
+- **Gaps:** a set planned from a wrong FOV can leave gaps that stitching cannot fill; the emulator does this, see TESTING.md.
+- **Memory:** stitching needs roughly 60 MB of Java heap for the shots plus a 32 MB bitmap.
+- Older panoramas open through the photo picker, so only ones saved with **Save to Photos**, or taken by other 360° cameras, can be reopened. Panoramas that were stitched but not saved are not listed.
+
 ## 2. UI
 
 | Screen | Purpose | Acceptance Criteria Supported |
@@ -44,8 +135,11 @@ flowchart LR
 | S10 Settings and help | Toggle guidance, reset camera settings, explain modes, and return to the prior camera state | AC-13 |
 | S11 Camera permission unavailable | Offer device settings, photo selection, or retry | AC-02 |
 | S12 Guidance unavailable | Clear the failed score; offer retry, return to the source, or continue without guidance | AC-12 |
+| S13 360° capture | Plan and auto-capture the shot set; Undo, Finish and the leave dialog; Open 360° photo before Start | AC-15, AC-17 |
+| S14 360° stitch and result | Stitch progress with Cancel; flat preview with View in 360°, Save to Photos, Share and Done | AC-16, AC-17 |
+| S15 360° viewer | Look around a stitched or chosen 360° photo by touch or by moving the phone | AC-17 |
 
-The table above describes the approved wireframe target, not a claim that all screens are implemented. The current app provides camera preview, capture, photo selection, and on-device scoring (T-11). Manual scores one view when requested; Live rescores about every three seconds and can pause/resume; a captured or selected photo can be scored for future-shot advice. Three-style enhancement is implemented under T-15; setup (S01), settings/help and other planned flows still have gaps.
+The table above describes the approved wireframe target, not a claim that all screens are implemented. The current app provides camera preview, capture, photo selection, and on-device scoring (T-11). Manual scores one view when requested; Live rescores about every three seconds and can pause/resume; a captured or selected photo can be scored for future-shot advice. Three-style enhancement is implemented under T-15; setup (S01), settings/help and other planned flows still have gaps. S13–S15 are implemented as separate screens; see [360° capture, stitching and viewing](#360-capture-stitching-and-viewing-t-18-to-t-20).
 
 In the current UI, Manual/Live controls appear above the camera preview before capture. Original/Enhanced/Live camera controls select the photo or camera source after a photo exists; they do not select the scoring mode. Camera and photo action buttons share a swipe pager that displays one full button at a time and preserves the selected page during score refreshes. Status occupies one line; tapping Info opens the full message. The preview uses FILL_CENTER, camera controls use a translucent gradient, capture uses the viewfinder aspect ratio, and tap focus maps through PreviewView for the filled frame.
 
@@ -82,6 +176,11 @@ flowchart LR
     S04 --> S10
     S05 --> S10
     S09 --> S02
+    S02 --> S13[360° capture]
+    S13 --> S14[Stitch and result]
+    S14 --> S15[360° viewer]
+    S13 --> S15
+    S14 --> S02
 ```
 
 In the planned workflow, settings returns to the camera state and mode from which it was opened. Capture cancels an in-flight manual score. Pausing Live or leaving the camera stops analysis. Permission and analysis failures preserve a path back to the camera or source photo.
@@ -114,6 +213,8 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 |--------------------------------|---------------------|-------------------|
 | `MainActivity` and `SessionViewModel` (current implementation) | Preview readiness, active operation, pending score, camera controls, source photo, prior edit, latest `ShotScore` and the camera settings it was scored with, settings before an active fix, Manual/Live selection and pause state | Capture (cancels a pending score), cancel, reset, import/export, score view/photo, switch guidance mode, pause/resume, Fix it / Undo, and return to camera |
 | Planned analysis state holder (T-14) | Idle, loading, result and recoverable error as one observable state; today this state is spread across `MainActivity` and `SessionViewModel` | Coordinate score requests, cancellation, capture, mode changes, pause/resume and applying supported suggestions |
+| `SphereCaptureViewModel` (T-18, T-19) | Session folder, shot plan, start heading, captured shots, capturing flag, and `StitchState` (Idle, Running with progress, Done with the photo and its saved flag, Failed) | Start, shot taken, Undo, leave, Make 360° photo, Cancel, Save to Photos |
+| `SphereViewState` (T-20, held by `PanoramaViewerActivity`) | Heading, pitch, zoom and whether motion mode is on | Drag, pinch, double tap, Move phone / Use touch, rotation-sensor updates |
 
 ## 4. Storage and Data
 
@@ -124,6 +225,9 @@ Also export a **512 × 512 px, 32-bit PNG** of the icon as `docs/assets/icon/ico
 | Scoring result (`ShotScore`) | Overall score, Lighting/Composition/Framing scores, Start here dimension, lighting issue, You move hints, supported zoom/EV targets, unsupported controls, better-frame box, photo flag, model version | On-device FrameSense scoring | Room `analysis_history` stores the scores, Start here label and advice text, result kind `ON_DEVICE_FRAMESENSE`, and a private photo path when available; image bytes remain files |
 | Image source | Camera frame or selected photo URI; captured original and save state | Camera preview, Android system photo picker, or capture action | Active workflow uses app-private files; a user may explicitly save a photo to MediaStore |
 | Camera settings (planned) | Supported zoom and exposure values and device-confirmed result | Current Android camera | In-memory camera state; no preference persistence is implemented |
+| 360° shot set | `shot_NN.jpg` (4:3, EXIF orientation) and `capture.json` version 1: field of view, zoom, lock status, start heading, targets, and each shot's yaw/pitch/roll and rotation matrix | 360° capture screen | App-private `files/panoramas/<yyyyMMdd-HHmmss>/`; the manifest is rewritten after every shot or Undo; ZIP export through the FileProvider `panoramas/` path |
+| Stitched 360° photo | `panorama.jpg`, a 4096 × 2048 equirectangular JPEG (quality 90) with GPano XMP; `stitch.json` with focal scale, matched pairs, per-shot corrections, gains and time | On-phone stitching | The set's folder; **Save to Photos** copies it unchanged to MediaStore as `Pictures/CameraMate/CameraMate_360_<id>.jpg` |
+| Opened 360° photo | One copy of a picked 2:1 photo (at most 64 MB) | System photo picker | App-private `files/panoramas/opened/`, replaced on each open |
 
 **How a frame is scored (T-10/T-11).** All constants are provisional and live in `ShotScoring`; they need calibration against real photos (see Open Questions in [spec.md](./spec.md#5-open-questions)).
 
@@ -176,6 +280,12 @@ The table below describes the current implementation, including the T-06 sample 
 | Local storage | Room score-history metadata, app-private working files and Android MediaStore for user-visible photos |
 | Network access | Internet access for optional AI Compose; debug builds can use a configured demo credential, while release builds require a configured backend |
 | Camera and build | CameraX 1.5.3; minSdk 29, compile/target SDK 36, Gradle 8.13; Java/Kotlin target 17, Gradle JDK 21 verified locally |
+| 360° capture | CameraX with Camera2 interop for the AE/AWB lock; the `TYPE_GAME_ROTATION_VECTOR` rotation sensor (falling back to `TYPE_ROTATION_VECTOR`) |
+| 360° stitching and viewing | The team's own Kotlin stitching pipeline (no extra library); OpenGL ES 2.0 for the sphere viewer |
+
+**Build and assets.** The current engineering baseline retains `edu.wisc.cameramate`, minSdk 29, SDK 36 and Java/Kotlin target 17. Earlier builds and Android Studio synchronization used Gradle 8.13 and Gradle JDK 21. The user reports that the updated app ran without an obvious problem; detailed database and cloud request checks remain pending. The starter used a different package and build configuration; the two configurations should not be combined.
+
+The course logo source remains in `docs/assets/icon`. T-05 retains the course launcher resources and references them in the imported manifest; launcher rendering has not been retested. Third-party notices and license files remain with the code.
 
 ## 6. Design Decisions
 
@@ -192,38 +302,12 @@ These are planned course product decisions retained from T-04. Some differ from 
 | Use the system photo picker and save captures only after explicit Save | Broad photo-library access or automatic upload/save | Expose only a selected image and preserve user control over image handling |
 | Keep post-shot evaluation as future-shot guidance, not photo editing | Add an automatic retouching workflow | Matches the project specification and keeps pre-shot guidance as the primary feature |
 | Overall score aggregation and model route | Rounded mean or calibrated weights; external API or team model | The PDF shows a rounded-mean example, but scoring weights, calibration and the model route remain open decisions |
+| Stitch 360° sets on the phone with the team's own pipeline, seeded by the recorded poses (T-18) | OpenCV `Stitcher` on the phone; a laptop backend with Python and OpenCV | Nothing leaves the phone, matching AC-15 and the scoring decision, and the demo works offline. `capture.json` already gives every shot's rotation and the lens FOV, so alignment needs only corrections. No new library, so the APK size is unchanged; OpenCV would add roughly 20–30 MB of native code per ABI, matches features only (ignoring the poses), often fails on plain ceilings, floors and sky, and takes minutes for twenty or more 12 MP shots on mid-range phones. The backend is a stdlib-only local development service with no public deployment (see `code/backend/README.md`) and would need an upload with consent, a running server and a network path from the phone |
+| Choose seams with graph cuts and blend brightness over a wide band (T-19) | A seam halfway between frame centres with an 8-pixel blend (T-18) | The first phone test showed hard brightness steps and furniture cut in half; seams should run where shots agree and brightness should change gradually |
+| Show 360° photos in the team's own OpenGL ES sphere viewer (T-20) | A WebView with a JavaScript viewer; a third-party panorama library | No network access or new dependency; the sphere uses the stitcher's layout directly, and motion mode reads the same rotation sensor as capture |
+| Reopen older 360° photos through the system photo picker and an app-private copy (T-20) | Storage permission to browse the gallery | Only the chosen photo is shared with the app, as in the photo-selection decision above |
 
-
-## Imported prototype implementation (T-05)
-
-## Current architecture
-
-The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-aware coroutines. It does not use the course starter's Jetpack Compose UI. Source files are grouped under `edu.wisc.cameramate` by presentation, camera, data, domain, and shared media/JSON responsibilities:
-
-| Package | Responsibility | Main classes |
-|----------|----------------|--------------|
-| `ui` | Activity entry point and app-level UI coordination | `MainActivity` |
-| `ui.camera` | Camera screen, camera controls, viewfinder overlay, and score wording | `CameraScreen`, `CameraControls`, `ViewfinderOverlay`, `ScoreText` |
-| `ui.photo` | Photo preview presentation | `PhotoPreview` |
-| `ui.viewmodel` | Retained camera/session, latest score, and fix/undo state | `SessionViewModel` |
-| `camera` | CameraX binding, capture, focus, zoom, and exposure controls | `CameraSession` |
-| `data.local` | Photo import, local working files, export, and score history | `PhotoImport`, `PhotoStorage`, `AnalysisHistoryRepository` |
-| `data.ml` | On-device model inference with ONNX Runtime and the choice of model | `ShotScorer`, `ShotScorers`, `CropRankerScorer`, `CropRankerSpec` |
-| `data.remote` | Client for configured cloud composition requests | `DirectAiRequest`, `EnhancementClient` |
-| `domain.model` | Scoring result and composition/adjustment plan contracts | `ShotScore`, `ComposePlan`, `EnhancementSet` (legacy `AdjustmentPlan` remains for old edits) |
-| `domain.logic` | Scoring rules, camera feedback, and composition geometry | `ShotScoring`, `CameraFeedback`, `CompositionGeometry` |
-| `image` | Bounded bitmap decoding and local image adjustments | `ImagePipeline` |
-| `core.json` | Strict JSON parsing shared by plan validation | `StrictJson` |
-
-This package move clarifies file ownership but does not yet make the layers independently replaceable: `MainActivity` still coordinates several UI, camera, and photo flows. The plan and adjustment models currently include their JSON parsing/serialization contract, and camera feedback consumes camera-result JSON.
-
-`MainActivity` coordinates user actions, the lifecycle-bound Live timer, and one pending score job that is separate from other camera work, so scoring never blocks capture or camera controls. `SessionViewModel` retains working state and guidance choices. `CameraSession` binds the camera and applies supported controls. `MainActivity` obtains a `ShotScorer` from `ShotScorers`; `CropRankerScorer` runs the model off the main thread; `ShotScoring` turns model outputs and frame brightness into a `ShotScore` and is plain Kotlin covered by unit tests. The camera UI classes render the filled preview, translucent score card, source/mode controls and swipe actions.
-
-AI Compose asks for confirmation before sending a preview to the configured service through `EnhancementClient`; its restored route still needs an end-to-end test. Photo enhancement confirms a photo-preview upload and renders three style plans locally; see the T-15 section below. Manual focus, zoom and exposure controls remain available. The app cannot physically move the phone or guarantee optical lens switching.
-
-Photo import and saving use `data.local.PhotoImport` and `data.local.PhotoStorage`. Originals are preserved. Working files remain in app-private storage; a user can explicitly save a photo to Android media storage.
-
-## Analysis service decision
+### Analysis service decision
 
 **Scoring (T-09, 2026-10-31):** the team chose its own FrameSense model, run on the phone, over a cloud vision API. Frames used for scoring never leave the device and are not stored; only the score metadata of user-requested results is written to Room. The model is the experimental GAICv2 baseline from the separate FrameSense project (official test split: MAE 0.635, mean per-image SRCC 0.149). Scores are guidance, not an objective photography standard, and the card says the model is experimental. Improving the model means retraining and replacing the ONNX asset; the `ShotScore` contract and UI do not change.
 
@@ -240,7 +324,7 @@ Run `testDebugUnitTest` afterwards: `CropRankerSpecTest` checks that the asset n
 
 **AI Compose** sends a camera preview frame to the configured service after confirmation; the prototype uses OpenRouter/Gemini. The debug build can use a configured demo credential; release builds require a configured HTTPS backend. Captured photos and Room history remain on the device. A user's separate gallery or backup app may synchronize a photo the user explicitly saves to Photos.
 
-## Current prototype differences
+### Current prototype differences
 
 | Planned course behavior | Current implementation |
 |---|---|
@@ -252,95 +336,3 @@ Run `testDebugUnitTest` afterwards: `CropRankerSpecTest` checks that the asset n
 | First-use analysis privacy explanation | The score card states that scoring is on-device; the first-use setup screen (AC-01) is not implemented |
 
 The specification remains the planned target. Importing the prototype does not mark these criteria complete or silently revise the final scope. Product decisions and follow-up tasks must resolve the differences.
-
-## Build and assets
-
-The current engineering baseline retains `edu.wisc.cameramate`, minSdk 29, SDK 36 and Java/Kotlin target 17. Earlier builds and Android Studio synchronization used Gradle 8.13 and Gradle JDK 21. The user reports that the updated app ran without an obvious problem; detailed database and cloud request checks remain pending. The starter used a different package and build configuration; the two configurations should not be combined.
-
-The course logo source remains in `docs/assets/icon`. T-05 retains the course launcher resources and references them in the imported manifest; launcher rendering has not been retested. Third-party notices and license files remain with the code.
-
-## Verification status
-
-Historical prototype testing includes OnePlus 13R. On 2026-10-27, the T-06 debug build and installation passed on the Medium Phone API 36 emulator using JDK 21. Selected scoring-UI, mode-switching, pause/resume, source-navigation, focus and capture checks are recorded in [docs/TESTING.md](./docs/TESTING.md). Automated tests and lint have not been rerun for T-06; real scoring, enhanced-image comparison and complete course acceptance coverage are not claimed as verified. On 2026-10-31, T-09 to T-11 on-device scoring was built, unit-tested and exercised on the same emulator; see [docs/TESTING.md](./docs/TESTING.md). It has not yet been run on a physical phone.
-
-## T-15 implementation · three-style photo enhancement
-
-The canonical `code/app/src/main/resources/enhancement-rules.json` supplies style bounds and editing intentions to Android and Python. Both generate the response schema and prompt from these rules and strictly validate style uniqueness and ranges. AI Compose retains its separate protocol. SessionViewModel owns photo request state, one repair budget, source identity, cached result paths, selection, expansion, scroll and per-style save state. A confirmed upload sends a bounded JPEG; small local previews are checked against the original and each other using pixel differences and additional clipping. Only the selected style is rendered at the existing 2048-pixel output limit for gallery save. PhotoStorage publishes pending MediaStore entries and cleans failed work. The original remains immutable. UI comparison uses bounded previews and preserves its view hierarchy while expanding.
-
-## T-18 implementation · guided spherical panorama capture
-
-Implements [AC-15](./spec.md#ac-15--guided-spherical-panorama-capture-t-18). Capture only; stitching and the walk-in viewer are separate tasks.
-
-| Piece | File | Job |
-|---|---|---|
-| Shot plan and pose maths | `domain/logic/SpherePanorama.kt` | `SpherePlanner` puts rings at 0° and ±45° (0°, ±30°, ±60° for a vertical FOV under 60°) plus straight up and down. Each ring's count keeps 30 % overlap at the frame centre, and odd rings are offset half a step. `LensGeometry` derives the 4:3 portrait FOV from sensor size, focal length and zoom (fallback 50° × 64°). `PhoneOrientation` turns the rotation matrix into camera axis, yaw, pitch, roll and screen projection. `CaptureGate` triggers a shot within 3.5° of the next target, at under 12° roll (ignored at the poles) and under 8°/s, after a 250 ms dwell. |
-| Camera | `camera/PanoramaCamera.kt` | Binds Preview and ImageCapture at 4:3 with no viewfinder crop, chooses the minimum zoom ratio (ultra-wide where the phone exposes it), and locks AE and AWB through Camera2 interop where available. `releaseControls()` in `onPause` clears the locks and returns to 1x before the main screen can bind again. |
-| Screen | `ui/panorama/SphereCaptureActivity.kt`, `SphereGuideOverlay.kt` | Portrait-only Activity. The `TYPE_GAME_ROTATION_VECTOR` sensor (falling back to `TYPE_ROTATION_VECTOR`) drives the dots. The preview uses FIT_CENTER, so the overlay knows exactly where the captured frame is on screen. |
-| State | `ui/viewmodel/SphereCaptureViewModel.kt` | Session folder, plan, start yaw, captured shots and the capturing flag; survives configuration changes. |
-| Storage | `data/local/PanoramaStorage.kt` | `files/panoramas/<yyyyMMdd-HHmmss>/shot_NN.jpg` plus `capture.json` (version 1). The manifest holds FOV, zoom, lock status, start yaw, targets, and each shot's yaw/pitch/roll and rotation matrix; it is rewritten after every shot or undo. ZIP export goes through the existing FileProvider (`panoramas/` path). |
-
-**Camera handoff.** `CameraSession.close()` now unbinds only its own use cases instead of `unbindAll()`. The main screen's `onStop` runs after the capture screen has already bound the camera, so `unbindAll()` would have torn down the new binding. The main screen still unbinds everything before it binds again.
-
-**Known limits.** Target placement on screen depends on the reported FOV; auto-capture uses angles only, so it is unaffected. A slightly wrong FOV changes only the overlap. Large-screen devices may ignore the portrait lock on Android 16, and the overlay assumes portrait. Pausing the screen re-locks exposure on resume, which can shift brightness between shots.
-
-### Stitching on the phone (AC-16)
-
-Implements [AC-16](./spec.md#ac-16--stitch-a-360-photo-on-the-phone-t-18).
-
-**Decision.** The set is stitched on the phone by our own Kotlin pipeline, seeded by the recorded poses.
-
-| Option | Why it was or was not chosen |
-|---|---|
-| Phone, own pipeline (chosen) | Nothing leaves the phone, which matches AC-15 and the scoring decision. The demo works offline with no laptop server. `capture.json` already gives every shot's rotation and the lens FOV, so alignment needs only corrections, not a search from scratch. No new library, so the APK stays the same size. |
-| Phone, OpenCV `Stitcher` | Adds roughly 20–30 MB of native code per ABI. It matches features only, so it ignores the poses and often fails on plain ceilings, floors and sky, which a full sphere always contains. Twenty or more 12 MP shots take minutes on mid-range phones. |
-| Laptop backend (Python + OpenCV) | Easiest to write, but it needs an upload with consent, a running server and a network path from the phone. The backend is a stdlib-only local development service with no public deployment (see `code/backend/README.md`). |
-
-| Piece | File | Job |
-|---|---|---|
-| Stitcher | `domain/logic/SphereStitcher.kt` | Pure Kotlin, unit-tested with no Android dependency (see the pipeline below). |
-| Loading and output | `data/local/PanoramaStitching.kt` | Reads `capture.json`. Decodes each shot with its EXIF orientation applied, at about the output's detail and under 14 M pixels in total. Renders 64-row strips on all cores into one bitmap and writes `panorama.jpg` (JPEG quality 90), plus `stitch.json` with the focal scale, matched pairs, per-shot corrections, gains and time. **Save to Photos** copies the file through MediaStore unchanged, so the XMP is kept. |
-| Photo Sphere metadata | `data/local/PanoramaXmp.kt` | Adds a GPano XMP APP1 segment (`ProjectionType=equirectangular`, full and cropped size 4096 × 2048) after the JFIF header. |
-| State and screen | `SphereCaptureViewModel`, `SphereCaptureActivity` | `StitchState` (Idle, Running, Done, Failed) lives in the ViewModel, so a running stitch survives rotation. The Finish dialog gains **Make 360° photo**. A full-screen page then shows progress with Cancel, or the flat preview with **Save to Photos**, **Share** and **Done**. The camera and rotation sensor are off while that page is shown. Leaving the screen cancels a running stitch. |
-
-**Pipeline.** Every step can be cancelled.
-
-1. **Camera model.** Pinhole camera with the recorded FOV. Each shot's rotation is its `rotationMatrix` turned by `-startYawDeg`, so longitude 0 is the start direction and longitude grows clockwise.
-2. **Wide focal search.** Focal scales from 0.5× to 2× are tried with the sensor poses, allowing a shift of up to 8°. This catches cameras whose reported FOV is far off. The emulator's virtual-scene camera reports 88° × 104°, but its pictures span about 52° × 66°.
-3. **Pose correction.** For each pair of overlapping shots, both are rendered onto a shared tangent plane centred between their axes, as grey patches. A coarse-to-fine search for shift and in-plane rotation maximises normalised cross-correlation, with a parabola for sub-pixel precision. A match is kept only with NCC ≥ 0.5, enough overlap and enough texture; a shift (tx, ty) and turn φ become the rotation Δ = −ty·e1 + tx·e2 + φ·m. One least-squares solve gives a small rotation per shot (δj − δi = Δij), with a weak pull towards the sensor pose so that textureless shots and the overall heading stay put. The pass runs twice.
-4. **Fine focal search.** Between the two pose passes, the focal scale is refined in 2 % steps, with a parabola, on the matched pairs only.
-5. **Gains.** Per-shot RGB gains come from the mean colour of matched overlaps (least squares with a prior of 1, limited to 0.6–1.6).
-6. **Seams and blend (T-19).** The output is equirectangular, 4096 × 2048, built from a grid of 16-pixel cells (`domain/logic/SphereSeams.kt`).
-   - Each cell keeps up to six covering shots, with their colour and their feather weight.
-   - `SeamLabeler` gives each cell one shot by α-expansion graph cuts (Dinic maximum flow). The data term prefers the shot whose centre is nearest, and the seam term is how much two neighbouring shots disagree at both cells. Seams therefore run along floor, wall or sky where shots agree, and an object that looks different in two shots (nearby furniture seen with parallax) stays whole in one of them.
-   - Detail comes from the labelled shots of the four nearest cell centres, bilinearly weighted, so a seam fades over one cell instead of stepping.
-   - The low band is a window-weighted mix (± 3 cells) of the labelled shots, then blurred (two box blurs of ± 2 cells), so brightness changes over about ± 100 pixels around a seam.
-   - Uncovered pixels are neutral grey.
-   - The first version (T-18) blended detail from the best-weighted shot with only an 8-pixel transition; a phone test showed hard brightness steps and furniture cut in half.
-7. **Pose links (T-19).** Overlaps that cannot be matched still link their two shots weakly (weight 0.05 against about 0.2–0.8 for a match), so a shot with only plain overlaps follows its neighbours' drift correction.
-
-**Testing.** `SphereStitcherTest` renders synthetic spheres through the planned poses and checks the following:
-- Poses disturbed by up to 2° are recovered to within 0.3°.
-- A field of view recorded 6 % too wide is detected.
-- A 25 % brighter shot is evened out.
-- The stitched image matches the scene with no gaps.
-- A featureless scene keeps the sensor poses.
-- The XMP is written and read back correctly.
-
-**Known limits.**
-- **Parallax:** turning around the body instead of the lens leaves ghosting near close objects.
-- **Gaps:** a set planned from a wrong FOV can leave gaps that stitching cannot fill; the emulator does this, see TESTING.md.
-- **Memory:** stitching needs roughly 60 MB of Java heap for the shots plus a 32 MB bitmap.
-
-## T-20 implementation · in-app 360° viewer
-
-Implements [AC-17](./spec.md#ac-17--look-around-a-360-photo-in-the-app-t-20).
-
-| Piece | File | Job |
-|---|---|---|
-| Sphere and view maths | `domain/logic/SphereView.kt` | `SphereMesh` builds a 48 × 96 unit sphere with texture coordinates in the stitcher's layout: u = (lon + 180°) / 360°, v = (90° − lat) / 180°, start direction at u = 0.5. The seam column is duplicated, so the texture never wraps. `SphereViewState` holds yaw, pitch (limited to ±89°) and field of view (30°–100°, default 80°), and produces column-major view and projection matrices. Dragging moves the picture with the finger. Motion mode uses the rotation-sensor matrix as a window into the room, with a yaw offset chosen when it starts so the view does not jump; dragging then turns only that offset. Pure Kotlin, unit-tested. |
-| Renderer | `ui/panorama/SphereRenderer.kt` | OpenGL ES 2.0, one textured draw call per frame, rendered only when something changes. The photo is uploaded within `GL_MAX_TEXTURE_SIZE` (halved if needed; the sides are powers of two, so mipmaps are kept) and uploaded again after a lost context. |
-| Screen | `ui/panorama/PanoramaViewerActivity.kt` | Portrait, full screen. Drag, pinch and double-tap gestures, plus a **Move phone** / **Use touch** button, which is hidden without a rotation sensor. The rotation sensor runs only in motion mode while the screen is resumed. The activity opens only `.jpg` files inside `files/panoramas/` (canonical-path check) and is not exported. It is reached from **View in 360°** on the stitched result page, or from **Open 360° photo** on the 360° screen before Start. That button uses the system photo picker, and `PanoramaStorage.openForViewing` copies the chosen photo into `panoramas/opened/`, replacing the previous copy, after checking that it is 2:1 (`isEquirectangularSize`, within 1 %; at most 64 MB). |
-
-**Known limits.**
-- Older panoramas open through the photo picker, so only ones saved with **Save to Photos**, or taken by other 360° cameras, can be reopened. Panoramas that were stitched but not saved are not listed.
-- Motion mode assumes portrait, like the capture screen.

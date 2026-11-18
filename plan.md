@@ -5,7 +5,7 @@
 
 **Only this file activates work.** A task may be started, by a teammate or an AI assistant, only when it appears under **Active Tasks**.
 
-**Due:** M2 · Update whenever a task starts, finishes, or is blocked.
+**Due:** M1 · Update whenever a task starts, finishes, or is blocked.
 
 [Back to INDEX](./INDEX.md)
 
@@ -13,9 +13,9 @@
 
 ## Current Milestone
 
-**M2**, due **2026-11-06** · Coordinator and Product Owner: see [docs/ROLES.md](./docs/ROLES.md)
+**M3**, due **2026-11-20** · Coordinator and Product Owner: see [docs/ROLES.md](./docs/ROLES.md)
 
-**Goal:** Deliver Manual scoring and supported one-click camera adjustment/reset (AC-04 to AC-07, AC-12), with the UI and implementation organized for continued M2 development.
+**Goal:** Deliver Live guidance and secondary photo evaluation (AC-01, AC-08, AC-10 to AC-13).
 
 ## Active Tasks
 
