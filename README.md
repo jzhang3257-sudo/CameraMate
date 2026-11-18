@@ -4,7 +4,7 @@
 
 CameraMate is an Android photography assistant that helps beginners improve their photos with scores and practical guidance for lighting, composition, and framing.
 
-Manual, Live and photo scoring run the team's experimental FrameSense model on the phone; frames are not uploaded or stored. **Fix it** applies the suggested zoom/EV in one tap, and **Undo fix** restores the previous settings. AI Compose uses OpenRouter/Gemini after user confirmation; its preview frame is uploaded. Photo enhancement is unavailable.
+Manual, Live and photo scoring run the team's experimental FrameSense model on the phone; frames are not uploaded or stored. **Fix it** applies the suggested zoom/EV in one tap, and **Undo fix** restores the previous settings. AI Compose uses OpenRouter/Gemini after user confirmation; its preview frame is uploaded. **Enhance photo** also asks first, then uploads a preview to create Natural, Vivid and Cinematic versions next to the unchanged original. **360°** guides the user through a full sphere of shots, stitches them on the phone into one 360° photo, and shows it in an in-app viewer; nothing is uploaded.
 
 **Start here:** [INDEX](./INDEX.md)
 
@@ -44,7 +44,7 @@ code/     App source code
 
 ## Checks
 
-Run these checks from the `code/` folder with a compatible Gradle JDK. Earlier T-06/T-07 build and emulator checks are recorded in [docs/TESTING.md](./docs/TESTING.md); the user reports the updated app ran without an obvious problem, while database persistence and a real Gemini request still need dedicated verification.
+Run these checks from the `code/` folder with a compatible Gradle JDK. Build, test and device results for each task are recorded in [docs/TESTING.md](./docs/TESTING.md).
 
 | Check | Command |
 |-------|---------|

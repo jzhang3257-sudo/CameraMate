@@ -1,7 +1,5 @@
 # Specification
 
-The imported prototype does not yet implement all planned behavior. See [current prototype differences](./design.md#current-prototype-differences).
-
 **Owns:** what the app should do and what counts as success.
 **Does not own:** technologies, storage, or class names (see [design.md](./design.md)); tasks and schedule (see [plan.md](./plan.md)).
 
@@ -10,6 +8,8 @@ The imported prototype does not yet implement all planned behavior. See [current
 [Back to INDEX](./INDEX.md)
 
 ---
+
+The imported prototype does not yet implement all planned behavior. See [current prototype differences](./design.md#current-prototype-differences).
 
 ## 1. Project Idea
 
@@ -57,6 +57,10 @@ Each criterion describes behavior visible to a tester without reading the implem
 | AC-11 | Explain post-shot feedback without editing | A photo result shows the overall and dimension scores, reasons, and concrete guidance for a future shot. The app offers view photo, choose another, and retake with guidance, but does not modify the photo. | US-07 | Should have |
 | AC-12 | Recover from analysis failure | When analysis fails or returns an invalid result, the previous score is cleared, the original camera or image source remains available, and the user can retry, return, or continue without guidance. | US-09 | Must have |
 | AC-13 | Switch modes without losing the camera workflow | Manual and Live are states of the same camera interface. Switching modes does not create a second capture workflow, and returning from settings restores the prior camera mode and state. | US-01, US-05 | Should have |
+| AC-14 | Offer optional three-style photo enhancement | After capture or import, **Enhance photo** asks for confirmation before uploading a preview, then shows exactly Natural, Vivid and Cinematic versions next to the unchanged original; camera settings are never changed. Each version differs visibly from the original and from the others without much extra highlight or shadow clipping. An invalid result is repaired at most once; network or sign-in failures and cancellation are not repaired. On failure the original is kept and Retry is offered. The original stays fixed on the left and the three styles scroll on the right; tapping any image expands it within the same area, and tapping again or × returns with the scroll position kept. The expanded image is what **Save** stores, each version keeps its own saved state, and **Take another** returns to the camera. Nothing changes before Enhance photo is tapped. Rotation keeps the selection and results; cancelling, leaving or replacing the source discards late responses. | — (see Open Questions) | Not set (see Open Questions) |
+| AC-15 | Guide capture of a full 360° shot set | **360°** in the camera controls opens a separate capture screen, and leaving it returns to a working camera preview. Before **Start** the screen explains how to stand and turn; Start is accepted only when the camera points near the horizon, then exposure and white balance are locked where the camera allows, and the screen says so when it cannot. Every planned shot appears as a dot at its real direction, the next dot is highlighted, and an arrow at the edge points to it when it is out of view. The dots cover the whole sphere, including straight up and straight down, with overlapping frames, using the widest zoom the phone offers. A shot is taken automatically, with a vibration, only when the centre ring rests on the next dot, the phone is upright (not required straight up or down) and held steady; a counter shows shots taken out of the total. **Undo** removes the last shot, and **Finish** becomes available only when every shot is taken. Shots and their pose record stay on the phone, are not uploaded or added to the gallery, and can be shared as a ZIP after Finish. Leaving early asks whether to keep shooting, discard the shots, or keep them and leave. Without camera permission or a rotation sensor, the screen explains why capture is unavailable. | US-10 | Should have |
+| AC-16 | Stitch a 360° photo on the phone | After Finish, **Make 360° photo** stitches the set on the phone; nothing is uploaded and the shots are unchanged. Progress is shown and stitching can be cancelled; cancelling or leaving discards the partial result and keeps the shots. The result is a 2:1 photo of 4096 × 2048 pixels covering the whole sphere, including straight up and straight down. Edges and straight lines continue across seams; where an overlap is too plain to match (a white ceiling, clear sky) the recorded direction is used instead of failing, and a wrongly reported field of view is corrected. Seams run where neighbouring shots agree (floor, wall, sky), so an object that looks different in two shots, such as nearby furniture, comes from one shot whole instead of being cut. Brightness is evened out over a wide band either side of each seam, so there is no hard edge or exposure step. A shot that cannot be matched follows its matched neighbours. The result is shown as a flat preview; **Save to Photos** stores it so that gallery apps supporting 360° photos open it as one, and **Share** opens the share sheet. An incomplete set cannot be stitched and the screen says so; any part no shot covers is neutral grey. On failure (unreadable shot, out of memory) the app explains, keeps the shots and offers to try again. Provisional target until measured on the team's phones: a 29-shot set in under 60 seconds. | US-10 | Should have |
+| AC-17 | Look around a 360° photo in the app | **View in 360°** on the stitched result opens a full-screen sphere view facing the direction the user faced at Start. Dragging turns the view with the picture following the finger; looking straight up and down works without the view flipping over. Pinching zooms between a wide and a close view, and a double tap returns to the start direction and zoom. **Move phone** makes the view follow the phone's rotation, starting without a jump, while dragging still turns it sideways; **Use touch** switches back, and motion mode is not offered without a rotation sensor. Before Start on the 360° screen, **Open 360° photo** opens the system photo picker (only the chosen photo is shared); a photo twice as wide as it is tall opens in the viewer, and any other photo is refused with a short explanation. Nothing is uploaded; if a photo cannot be read, the viewer says so and returns instead of showing a blank screen. | US-10 | Should have |
 
 ## 4. Quality Requirements
 
@@ -76,50 +80,4 @@ Each criterion describes behavior visible to a tester without reading the implem
 - What final weights combine lighting, composition, and framing into the overall score, and what calibration dataset or review process will determine them? The current equal weights and the thresholds in `ShotScoring` are provisional.
 - What measured latency, battery-use, and network-use thresholds will define acceptable Manual and Live performance?
 - Should guidance preferences persist across launches, and if so, which settings are stored locally?
-
-## AC-14 · Optional photo enhancement (T-15)
-
-After capture or import, Enhance photo confirms a cloud upload before requesting exactly Natural, Vivid and Cinematic parameter plans. Each satisfies its style-specific shared bounds; camera settings are excluded. Local previews must differ visibly from the original and each other without excessive additional highlight/shadow clipping. One repair is allowed for invalid results; network/authentication failures and cancellation do not repair. Failure preserves the original and offers retry.
-
-Comparison occupies the existing photo viewport: original fixed on the left, three vertically scrollable styles on the right. All four images expand within that viewport; tapping again or × returns with scroll position preserved. Expansion selects the version for the existing Save action, including the original, with independent saved states. Take another returns to camera. No UI changes before Enhance photo. Rotation restores selection/results after file checks; cancel, exit and source replacement discard stale responses.
-
-## AC-15 · Guided spherical panorama capture (T-18)
-
-Supports US-10. Capture only; [AC-16](#ac-16--stitch-a-360-photo-on-the-phone-t-18) stitches the set, and the interactive walk-in viewer is a later task.
-
-- From the camera controls panel, **360°** opens a separate capture screen. Leaving it returns to a working camera preview.
-- Before Start, the screen explains how to stand and turn. Start is accepted only with the camera aimed near the horizon. It then locks exposure and white balance where the camera supports it, and says so when it cannot.
-- Each planned shot appears as a dot in the viewfinder at its real direction. The next dot is highlighted, and an edge arrow points to it when it is out of view. The plan covers the whole sphere, including straight up and straight down, with overlapping frames; the widest zoom the phone offers keeps the count low.
-- A shot is taken automatically, with haptic feedback, only when the centre ring rests on the next dot, the phone is upright (except for the straight-up and straight-down shots) and it is held steady. The counter shows shots taken out of the total.
-- **Undo** removes the most recent shot. **Finish** becomes available when every shot is taken.
-- Shots and a `capture.json` pose record are saved only in app-private storage; nothing is uploaded or added to the gallery. After Finish, the user may share the set as a ZIP through the system share sheet.
-- Leaving before the set is complete asks whether to keep shooting, discard the shots, or keep them and leave.
-- Without camera permission or a rotation sensor, the screen explains why capture is unavailable instead of showing broken guidance.
-
-## AC-16 · Stitch a 360° photo on the phone (T-18)
-
-Supports US-10. Turns one complete AC-15 shot set into a single spherical photo. The interactive walk-in viewer is a later task.
-
-- After Finish, **Make 360° photo** stitches the set on the phone. Nothing is uploaded, and the shots and `capture.json` stay unchanged.
-- Stitching shows its progress and can be cancelled. Cancelling, or leaving the screen, discards the partial result and keeps the shots, so the user can try again.
-- The result is a 2:1 equirectangular JPEG of 4096 × 2048 pixels that covers the full sphere, including straight up and straight down.
-- Alignment starts from each shot's recorded pose and is corrected from the picture content where shots overlap, so edges and straight lines continue across seams. Where an overlap has too little detail to match, such as a plain ceiling or clear sky, the recorded pose is used instead of failing. If the camera's reported field of view is wrong, it is corrected from the overlaps too.
-- Brightness differences between shots are evened out, and seams are blended, so a set taken as AC-15 describes shows no hard edges or visible exposure steps.
-- (T-19) Seams run where overlapping shots agree, such as floor, wall or sky, and avoid cutting through objects that look different in two shots, such as nearby furniture seen with parallax. An object then comes from one shot, whole, instead of being split.
-- (T-19) Brightness is evened out over a wide band either side of each seam, so no hard brightness step is visible at a seam.
-- (T-19) A shot whose overlaps have too little detail to match follows the corrections of its matched neighbours instead of keeping its raw sensor pose.
-- The finished photo is shown as a flat preview. **Save to Photos** stores it in the gallery with Photo Sphere (GPano) metadata, so gallery apps that support 360° photos open it as one. **Share** hands it to the system share sheet. Saving and sharing are explicit actions, as in AC-09.
-- An incomplete set cannot be stitched; the screen says so instead of producing a photo with holes. Any part of the sphere no shot covers is filled with neutral grey.
-- If stitching fails, for example because a shot cannot be read or the phone runs out of memory, the app explains the problem, keeps the shots and offers to try again.
-- Target, provisional until measured on the team's phones: a 29-shot set stitches in under 60 seconds.
-
-## AC-17 · Look around a 360° photo in the app (T-20)
-
-Supports US-10. Shows a photo stitched under AC-16 as a sphere the user stands inside.
-
-- On the stitched result page, **View in 360°** opens the photo in a full-screen viewer, facing the direction the user faced at Start.
-- Dragging with one finger turns the view; the picture follows the finger. Looking straight up and straight down is possible, but the view never flips over. Pinching zooms between a wide and a close view; double-tapping returns to the start direction and zoom.
-- **Move phone** switches to motion mode: turning the phone turns the view, as if looking through it into the room. The view does not jump when motion mode starts, and dragging still turns it sideways. **Use touch** switches back.
-- The viewer reads only the stitched photo in app-private storage; nothing is uploaded. If the photo cannot be read, the viewer says so and returns, instead of showing a blank screen.
-- Without a rotation sensor, motion mode is not offered.
-- On the 360° screen, before Start, **Open 360° photo** opens the system photo picker, so only the chosen photo is shared with the app. A photo twice as wide as it is tall (an equirectangular 360° photo, such as one saved with Save to Photos or taken by another 360° camera) is copied into app-private storage, replacing the previous copy, and opened in the viewer. Any other photo is refused with a short explanation.
+- Which user story and priority does AC-14 (optional photo enhancement) serve? It was added with T-15 without a user story; US-07 asks for future-shot guidance, not edits.

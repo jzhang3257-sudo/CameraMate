@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — merged into `main` since Version 0.1
+
+Newest first. Task details are in [plan.md](../plan.md) and test results in [docs/TESTING.md](../docs/TESTING.md).
+
+- **T-20 (!20, 2026-11-17):** in-app 360° viewer (View in 360°, Open 360° photo, drag, pinch, double tap, Move phone); the photo picker opens once on repeated taps.
+- **T-19 (!19, 2026-11-17):** 360° seams chosen by graph cuts so objects stay whole, wider brightness blend, and plain shots follow their matched neighbours.
+- **T-18 (!18, 2026-11-16):** guided 360° capture and on-phone stitching into a 4096 × 2048 Photo Sphere JPEG.
+- **T-17 (!17, 2026-11-16):** live preview after full-screen pages, camera restart after reopening, and Back closes panels and pages first.
+- **T-15 (!16, 2026-11-09):** confirmed three-style photo enhancement (Natural, Vivid, Cinematic) with comparison and save.
+- **T-16 (!15, 2026-11-09):** explanation of photo handling before the first analysis.
+- **T-13 (!14, 2026-10-31):** score card, dimension details and shooting guidance UI.
+- **T-12 (!13, 2026-10-31):** ViewModel state for photo scoring.
+- **T-09 to T-11 (!12, 2026-10-31):** on-device FrameSense scoring and the one-tap Fix it / Undo fix.
+- **T-08 (!11, 2026-10-31):** local score history database.
+- **T-07 (!10, 2026-10-29):** camera UI and supporting code organized into packages.
+- **T-06 (!9, 2026-10-27):** Manual/Live sample-scoring modes and camera UI updates.
+- **T-05 (!6, 2026-10-27):** camera prototype imported into the course repository.
+
 ## Version 0.1 — 2026-10-19
 
 First shared GitHub milestone, collecting the current Android demo (package version 0.4).

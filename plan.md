@@ -5,7 +5,7 @@
 
 **Only this file activates work.** A task may be started, by a teammate or an AI assistant, only when it appears under **Active Tasks**.
 
-**Due:** M2 · Update whenever a task starts, finishes, or is blocked.
+**Due:** M1 · Update whenever a task starts, finishes, or is blocked.
 
 [Back to INDEX](./INDEX.md)
 
@@ -13,9 +13,9 @@
 
 ## Current Milestone
 
-**M2**, due **2026-11-06** · Coordinator and Product Owner: see [docs/ROLES.md](./docs/ROLES.md)
+**M3**, due **2026-11-20** · Coordinator and Product Owner: see [docs/ROLES.md](./docs/ROLES.md)
 
-**Goal:** Deliver Manual scoring and supported one-click camera adjustment/reset (AC-04 to AC-07, AC-12), with the UI and implementation organized for continued M2 development.
+**Goal:** Deliver Live guidance and secondary photo evaluation (AC-01, AC-08, AC-10 to AC-13).
 
 ## Active Tasks
 
@@ -29,6 +29,7 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
+| T-21 | Improve 360° stitching of plain ceilings and brightness after the second phone test | AC-16: brightness gains and seam choice that work without texture, so white ceilings show no patches, stepped seams or a hard line at the straight-up shot | Junkai Zhang | — |
 | T-14 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
 
 These M2 tasks are queued in GitLab and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.
