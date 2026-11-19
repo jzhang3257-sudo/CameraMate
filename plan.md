@@ -23,7 +23,7 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| T-21 | Improve 360° stitching of plain ceilings and brightness after the second phone test | AC-16: OpenCV exposure compensation, graph-cut seams and multi-band blending on the phone, fed with the aligned poses, so white ceilings show no patches, stepped seams or a hard line at the straight-up shot | Junkai Zhang | `fix/T-21-opencv-stitching` |
+| — | No active task. Move the next task here from **Next** when work starts. | | | |
 
 ## Next
 
@@ -76,6 +76,7 @@ Move tasks here when their work is complete. Record the merge request when avail
 | T-18 | Guided spherical panorama capture and on-phone stitching for 360° walk-in | 2026-11-16 | !18 | Anthropic Claude |
 | T-19 | Improve 360° stitch seams after the first phone test | 2026-11-17 | !19 | Anthropic Claude |
 | T-20 | In-app 360° viewer for stitched photos | 2026-11-17 | !20 | Anthropic Claude |
+| T-21 | Improve 360° stitching of plain ceilings and brightness after the second phone test | 2026-11-18 | !23 | Anthropic Claude |
 
 T-12 (#7) was merged before T-13 began. State transitions: Idle → Loading → Result on a current successful score, or Loading → RecoverableError on a current failure. A new score retries from error; cancel, mode change, capture, or leaving the screen returns to Idle. Stale results are discarded when the camera generation or settings change. T-13 drives the card from these states and adds an in-card Retry action. The 2026-10-31 UI reference guides the bottom camera controls, expandable dimension bars, direct photo actions, first-use explanation, permission recovery, photo feedback, and settings/history. The first five reference screens guide onboarding, Manual score card, expanded score drawer, Live Fix it / Undo card, and recoverable scoring error. The next four guide captured-photo confirmation, imported-photo feedback, settings/history, and camera-permission recovery. Captured photo scores stay on the confirmation page; imported photo scores open the feedback page. The emulator was checked for compact and expanded score layouts, captured-photo confirmation with a real score, settings/history, and the denied-permission page. Imported-photo feedback still requires a device interaction check. Cloud AI Compose is off by default and still requires confirmation before sending a frame.
 
