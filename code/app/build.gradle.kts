@@ -1,4 +1,7 @@
+import java.net.URI
+import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -7,6 +10,60 @@ plugins {
     id("org.jlleitschuh.gradle.ktlint")
     id("io.gitlab.arturbosch.detekt")
 }
+// OpenCV Android SDK for the native 360° blend (T-21). Its stitching module is only in the SDK's static libraries
+// (the Maven AAR leaves it out), so the SDK is downloaded once, checked and unpacked under code/.opencv/.
+val openCvVersion = "4.14.0"
+val openCvSha256 = "e8cfaf2e51f2e2127a6ede91718d1ef7587f8b6e62db922816e7c33a1f1116a7"
+val openCvSdk = rootProject.layout.projectDirectory.dir(".opencv/$openCvVersion")
+val prepareOpenCvSdk by tasks.registering {
+    description = "Downloads and unpacks the OpenCV Android SDK used by the native 360° blend."
+    val target = openCvSdk.asFile
+    val version = openCvVersion
+    val sha256 = openCvSha256
+    outputs.dir(target)
+    doLast {
+        if (File(target, "sdk/native/jni/OpenCVConfig.cmake").exists()) return@doLast
+        val zip = File(target.parentFile, "opencv-$version-android-sdk.zip")
+        target.parentFile.mkdirs()
+        fun digest(file: File): String = MessageDigest.getInstance("SHA-256").let { md ->
+            file.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    md.update(buffer, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
+        if (!zip.exists() || digest(zip) != sha256) {
+            val url = "https://github.com/opencv/opencv/releases/download/$version/opencv-$version-android-sdk.zip"
+            logger.lifecycle("Downloading $url")
+            val partial = File(zip.path + ".part")
+            URI(url).toURL().openStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
+            check(digest(partial) == sha256) { "The OpenCV SDK download does not match its SHA-256." }
+            zip.delete()
+            check(partial.renameTo(zip)) { "Could not save the OpenCV SDK download." }
+        }
+        // libs/ is only checked by OpenCV's CMake files; the app links the static libraries.
+        val keep = listOf("sdk/native/jni/", "sdk/native/libs/", "sdk/native/staticlibs/", "sdk/native/3rdparty/libs/")
+        val staging = File(target.parentFile, "$version.part").apply { deleteRecursively() }
+        ZipFile(zip).use { archive ->
+            for (entry in archive.entries()) {
+                val path = entry.name.substringAfter("OpenCV-android-sdk/", "")
+                if (entry.isDirectory || keep.none { path.startsWith(it) }) continue
+                val out = File(staging, path)
+                check(out.canonicalPath.startsWith(staging.canonicalPath)) { "Unexpected path in the OpenCV SDK." }
+                out.parentFile.mkdirs()
+                archive.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
+            }
+        }
+        target.deleteRecursively()
+        check(staging.renameTo(target)) { "Could not unpack the OpenCV SDK." }
+    }
+}
+tasks.configureEach { if (name.startsWith("configureCMake")) dependsOn(prepareOpenCvSdk) }
+
 android {
     namespace = "edu.wisc.cameramate"
     compileSdk = 36
@@ -19,6 +76,22 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // ONNX Runtime ships native libraries per ABI; keep phones (arm64) and the emulator (x86_64).
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        // 360° blending with OpenCV's static libraries (T-21); 16 KB page alignment for Android 15+ devices.
+        externalNativeBuild {
+            cmake {
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+                    "-DOpenCV_DIR=${openCvSdk.asFile.invariantSeparatorsPath}/sdk/native/jni"
+                )
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
     androidResources { noCompress += "onnx" }
     // Compress the large ONNX Runtime native library in the sideloaded APK; it is extracted at install time.
