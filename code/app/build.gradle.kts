@@ -115,9 +115,14 @@ android {
                 ?: secrets.getProperty("OPENROUTER_API_KEY", "").trim().trim('\"', '\'')
             require(demoKey.isEmpty() || demoKey.matches(Regex("[A-Za-z0-9_-]+"))) { "Invalid demo credential format" }
             buildConfigField("String", "DEMO_API_KEY", "\"$demoKey\"")
+            val falKey = providers.environmentVariable("FAL_KEY").orNull
+                ?: secrets.getProperty("FAL_KEY", "").trim().trim('"', '\'')
+            require(falKey.isEmpty() || falKey.matches(Regex("[A-Za-z0-9:_-]+"))) { "Invalid fal credential format" }
+            buildConfigField("String", "FAL_KEY", "\"$falKey\"")
         }
         release {
             buildConfigField("String", "DEMO_API_KEY", "\"\"")
+            buildConfigField("String", "FAL_KEY", "\"\"")
             val serviceUrl = providers.gradleProperty("cameraMateServiceUrl").orElse("").get()
             require(serviceUrl.isEmpty() || serviceUrl.matches(Regex("https://[A-Za-z0-9./:_-]+/"))) {
                 "cameraMateServiceUrl must be an HTTPS base URL ending in /"
@@ -144,6 +149,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.30.0")
+    // GPUPixel beauty engine (Apache-2.0, arm64/armeabi-v7a). The emulator x86_64 build falls back to the CPU path.
+    implementation(files("libs/gpupixel-release.aar"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")

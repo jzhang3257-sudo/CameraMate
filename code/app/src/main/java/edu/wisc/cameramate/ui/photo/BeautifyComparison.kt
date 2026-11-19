@@ -1,0 +1,206 @@
+/* Generated with the assistance of DeepSeek */
+package edu.wisc.cameramate.ui.photo
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
+import androidx.core.graphics.withSave
+import androidx.core.view.isNotEmpty
+import androidx.lifecycle.LifecycleCoroutineScope
+import edu.wisc.cameramate.R
+import edu.wisc.cameramate.image.ImagePipeline
+import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Before/after beauty preview: one bounded original and one result, a drag divider, and an
+ * accessible "Show original / Show result" toggle for TalkBack users who cannot drag.
+ */
+class BeautifyComparison(private val host: FrameLayout, private val scope: LifecycleCoroutineScope) {
+    private var path: String? = null
+    private var job: Job? = null
+    private var original: Bitmap? = null
+    private var result: Bitmap? = null
+    private var splitView: SplitView? = null
+    private var toggle: Button? = null
+
+    fun show(model: SessionViewModel, onChange: () -> Unit, onError: () -> Unit) {
+        val requested = model.beautifyPath ?: return clear()
+        if (path == requested && host.isNotEmpty()) {
+            splitView?.contentDescription = description()
+            val showingOriginal = splitView?.mode == SplitView.Mode.ORIGINAL
+            toggle?.text = host.context.getString(
+                if (showingOriginal) R.string.beautify_show_result else R.string.beautify_show_original
+            )
+            return
+        }
+        clear()
+        path = requested
+        job = scope.launch {
+            var before: Bitmap? = null
+            var after: Bitmap? = null
+            try {
+                withContext(Dispatchers.IO) {
+                    before = ImagePipeline.decode(File(requested, "original.jpg"), 720)
+                    after = ImagePipeline.decode(File(requested, "beautified.jpg"), 720)
+                }
+                ensureActive()
+                if (path != requested) return@launch
+                original = before
+                result = after
+                before = null
+                after = null
+                build(onChange)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                path = null
+                onError()
+            } finally {
+                before?.recycle()
+                after?.recycle()
+            }
+        }
+    }
+
+    private fun build(onChange: () -> Unit) {
+        val context = host.context
+        val split = SplitView(context, checkNotNull(original), checkNotNull(result)).apply {
+            contentDescription = description()
+        }
+        splitView = split
+        host.addView(split, FrameLayout.LayoutParams(-1, -1))
+        val button = Button(context).apply {
+            text = context.getString(R.string.beautify_show_original)
+            isAllCaps = false
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.argb(180, 14, 20, 24))
+                cornerRadius = (18 * resources.displayMetrics.density)
+                setStroke((1 * resources.displayMetrics.density).toInt(), Color.argb(120, 228, 238, 241))
+            }
+            contentDescription = context.getString(R.string.beautify_compare_accessibility)
+            setOnClickListener {
+                split.mode = if (split.mode == SplitView.Mode.ORIGINAL) SplitView.Mode.RESULT else SplitView.Mode.ORIGINAL
+                text = context.getString(if (split.mode == SplitView.Mode.ORIGINAL) R.string.beautify_show_result else R.string.beautify_show_original)
+                split.contentDescription = description()
+                onChange()
+            }
+        }
+        toggle = button
+        host.addView(
+            button,
+            FrameLayout.LayoutParams(dp(132), dp(36), Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+        )
+    }
+
+    private fun description(): String = host.context.getString(R.string.beautify_compare_description)
+
+    private fun dp(value: Int): Int = (value * host.resources.displayMetrics.density).toInt()
+
+    fun clear() {
+        job?.cancel()
+        path = null
+        host.removeAllViews()
+        splitView = null
+        toggle = null
+        original?.recycle()
+        result?.recycle()
+        original = null
+        result = null
+    }
+
+    private class SplitView(context: android.content.Context, private val before: Bitmap, private val after: Bitmap) : View(context) {
+        enum class Mode { COMPARE, ORIGINAL, RESULT }
+
+        var mode = Mode.COMPARE
+            set(value) {
+                field = value
+                invalidate()
+            }
+        private var split = 0.5f
+        private val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { isAntiAlias = true }
+        private val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(228, 238, 241)
+            strokeWidth = 2f * resources.displayMetrics.density
+        }
+        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 11f * resources.displayMetrics.scaledDensity
+            setShadowLayer(3f, 0f, 1f, Color.BLACK)
+        }
+        private val destination = RectF()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val scale = minOf(width.toFloat() / before.width, height.toFloat() / before.height)
+            val drawWidth = before.width * scale
+            val drawHeight = before.height * scale
+            val left = (width - drawWidth) / 2f
+            val top = (height - drawHeight) / 2f
+            destination.set(left, top, left + drawWidth, top + drawHeight)
+            canvas.drawBitmap(before, null, destination, paint)
+            when (mode) {
+                Mode.ORIGINAL -> Unit
+                Mode.RESULT -> canvas.drawBitmap(after, null, destination, paint)
+                Mode.COMPARE -> {
+                    val fraction = split.coerceIn(0f, 1f)
+                    canvas.withSave {
+                        clipRect(
+                            destination.left + destination.width() * fraction,
+                            destination.top,
+                            destination.right,
+                            destination.bottom
+                        )
+                        drawBitmap(after, null, destination, paint)
+                    }
+                    val x = destination.left + destination.width() * fraction
+                    canvas.drawLine(x, destination.top, x, destination.bottom, divider)
+                }
+            }
+            canvas.drawText(context.getString(R.string.beautify_compare_original), destination.left + 10f, destination.top + 20f, label)
+            val resultText = context.getString(R.string.beautify_compare_result)
+            canvas.drawText(resultText, destination.right - label.measureText(resultText) - 10f, destination.top + 20f, label)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    if (destination.width() > 0f) {
+                        split = ((event.x - destination.left) / destination.width()).coerceIn(0f, 1f)
+                        mode = Mode.COMPARE
+                        invalidate()
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    performClick()
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+    }
+}

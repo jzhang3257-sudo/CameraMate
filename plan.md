@@ -23,13 +23,15 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| — | No active task. Move the next task here from **Next** when work starts. | | | |
+| T-23 | AI Beautify (plan19's T-22): after confirmation, ask OpenRouter/Gemini for a strict region plan (smoothing/protect polygons, blemishes, strengths), render the plan locally with a detail-preserving guided filter and lip/eye/shaping, show a before/after preview with three strengths, save a separate 2048 px `_beautified` copy, and keep an On-device only fallback | AC-18, US-11 | Team | `feature/T-23-ai-beautify` |
 
 ## Next
 
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
 | T-22 | Check parallax before each 360° auto-capture | AC-15, AC-16: before a shot is taken, the live preview is matched against the overlapping shots already taken, with tilt taken from the sensor; the shot is taken only when the leftover misalignment from the phone having moved is under about 1°, and otherwise the screen says which way to move back. Runs on the phone without ARCore. The 2026-11-18 phone set showed about 3–13 cm of movement between neighbouring shots (2.8° median misalignment) | Junkai Zhang | — |
+
+T-23 is code-complete on its branch and its JVM tests pass. The AI region-plan contract, client, region rasterizer and local guided-filter renderer are implemented and a **live OpenRouter plan** has run on an arm64 emulator: Balanced `skinDifference 11.5`/variance 0.83, Strong 16.25/0.80, background ~0.7, preview 0.4–0.7 s, 2048 save 2.5 s. The first schema was too complex for Gemini and the hair protect region caused a forehead line; both are fixed (simplified provider schema, strict local validation; hair protect ignored). The prior GPUPixel path remains only as the On-device only fallback. A real phone (CPH2647) then ran the live flow and saved a 1268 × 2048 result (Balanced 11.7/variance 0.82; Strong 16.46/0.77; save 6.7 s). Before **Done**, the team still needs the skin matrix (deep/medium/light under warm/cool/low light), glasses/multiple faces, a 12 MP portrait save, a backend `/v1/beautify-advice` endpoint, and a TalkBack walk-through.
 
 Tasks here are queued and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.
 
@@ -48,8 +50,8 @@ Align these with the project deadlines on Canvas.
 | M1 | 2026-10-23 | Camera workflow and shared model interfaces | AC-02, AC-03, AC-09, AC-10; initial AC-05 result format | [ ] |
 | M2 | 2026-11-06 | Manual scoring and supported one-click camera adjustment/reset | AC-04 to AC-07, AC-12 | [ ] |
 | M3 | 2026-11-20 | Live guidance and secondary photo evaluation | AC-01, AC-08, AC-10 to AC-13 | [ ] |
-| M4 | 2026-12-04 | Refine usability and reliability, validate supported phones, and prepare a reproducible final demonstration | AC-01 to AC-13; QR-01 to QR-04 | [ ] |
-| Final | Poster due 2026-12-09; demos 2026-12-08 to 2026-12-10 | Submit the final poster and demonstrate a polished CameraMate build with documented results and limitations | AC-01 to AC-13; QR-01 to QR-04 | [ ] |
+| M4 | 2026-12-04 | Refine usability and reliability, validate supported phones, and prepare a reproducible final demonstration | AC-01 to AC-13, AC-18; QR-01 to QR-04 | [ ] |
+| Final | Poster due 2026-12-09; demos 2026-12-08 to 2026-12-10 | Submit the final poster and demonstrate a polished CameraMate build with documented results and limitations | AC-01 to AC-13, AC-18; QR-01 to QR-04 | [ ] |
 
 ## Done
 

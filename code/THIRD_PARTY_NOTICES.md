@@ -35,6 +35,20 @@ The downloaded reference repositories are development-only and excluded from the
 - Trained by the team's separate FrameSense project from torchvision's ImageNet-pretrained MobileNetV3-Small (BSD-3-Clause) on the GAICv2 grid-anchor cropping dataset.
 - GAICv2 was released by its authors for research use; check its terms before any non-course distribution of the model.
 
+## YuNet face detector (AI Beautify)
+- Asset: app/src/main/assets/face_detection_yunet_2023mar.onnx (227 KB, SHA-256 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4).
+- Source: https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet (OpenCV Zoo).
+- License: MIT (model directory LICENSE); Copyright (c) 2020 Shiqi Yu <shiqi.yu@gmail.com>.
+- Used unchanged through the existing ONNX Runtime Android build for on-device face boxes and five landmarks. No OpenCV `FaceDetectorYN` Java/C++ code is linked into the app.
+- Test portraits are not committed. The instrumented beauty test uses a synthetic skin-tone oval; any real phone-calibration portraits must be CC0, self-owned or otherwise cleared before being recorded in docs/TESTING.md.
+
+## GPUPixel beauty engine (AI Beautify)
+- Artifact: app/libs/gpupixel-release.aar, GPUPixel v1.3.1 for Android (SHA-256 c5fadeb934227d55c2c552b7f4d38e8b46200a545bafdcf541929aa2494b03fa).
+- Source: https://github.com/pixpark/gpupixel · documentation: https://gpupixel.pixpark.net/guide/intro
+- License: Apache-2.0; see licenses/Apache-2.0.txt. Copyright the GPUPixel authors.
+- Bundled native libraries: libgpupixel.so and libmars-face-kit.so (arm64-v8a and armeabi-v7a), plus lookup/makeup textures and the Mars-Face models face_det.mars_model / face_align.mars_model. CameraMate uses GPUPixel's BeautyFaceFilter for smoothing/whitening and does not invoke the bundled Mars-Face detector; YuNet supplies the five landmarks. The Mars-Face model files do not carry a separate license file inside the AAR; their terms should be reviewed before any non-course distribution.
+- The AAR has no x86_64 native libraries. The app keeps a CPU fallback for the x86_64 emulator and for devices where GPUPixel initialization fails.
+
 # 360° stitching
 
 ## OpenCV

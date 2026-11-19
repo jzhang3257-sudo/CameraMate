@@ -5,44 +5,66 @@ import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.*
-import edu.wisc.cameramate.data.remote.EnhancementClient
 import edu.wisc.cameramate.data.local.PhotoStorage
-import edu.wisc.cameramate.image.ImagePipeline
-import edu.wisc.cameramate.domain.model.EnhancementSet
-import edu.wisc.cameramate.domain.model.EnhancementRules
+import edu.wisc.cameramate.data.ml.FaceDetector
+import edu.wisc.cameramate.data.remote.BeautifyAdviceClient
+import edu.wisc.cameramate.data.remote.FalBeautifyClient
+import edu.wisc.cameramate.data.remote.EnhancementClient
+import edu.wisc.cameramate.domain.model.BeautifyAdvice
+import edu.wisc.cameramate.domain.model.BeautifyPlan
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
+import edu.wisc.cameramate.domain.model.EnhancementRules
 import edu.wisc.cameramate.domain.model.ShotScore
+import edu.wisc.cameramate.image.ImagePipeline
 import java.io.File
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Retains camera settings and photo selection across activity recreation. */
 class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     enum class EnhancementStatus { IDLE, LOADING, READY, ERROR, CANCELLED, SAVED, SAVE_ERROR }
+    enum class BeautifyStatus { IDLE, LOADING, READY, ERROR, CANCELLED, SAVE_ERROR }
     private val enhancementMutable = MutableStateFlow(EnhancementStatus.IDLE)
     val enhancementState = enhancementMutable.asStateFlow()
     private var enhancementJob: Job? = null
     private var generation = 0L
+    private val beautifyMutable = MutableStateFlow(BeautifyStatus.IDLE)
+    val beautifyState = beautifyMutable.asStateFlow()
+    private var beautifyJob: Job? = null
+    private var beautifyGeneration = 0L
+    private var beautifyPreviousStrength: Float? = null
     var enhancementStarted: Boolean
         get() = savedState["enhancementStarted"] ?: false
-        private set(value) { savedState["enhancementStarted"] = value }
+        private set(value) {
+            savedState["enhancementStarted"] = value
+        }
     var variantsPath: String?
         get() = savedState["variantsPath"]
-        private set(value) { savedState["variantsPath"] = value }
+        private set(value) {
+            savedState["variantsPath"] = value
+        }
     var selectedStyle: String
         get() = savedState["selectedStyle"] ?: "original"
-        private set(value) { savedState["selectedStyle"] = value }
+        private set(value) {
+            savedState["selectedStyle"] = value
+        }
     var expandedPhoto: Boolean
         get() = savedState["expandedPhoto"] ?: false
-        set(value) { savedState["expandedPhoto"] = value }
+        set(value) {
+            savedState["expandedPhoto"] = value
+        }
     var comparisonScroll: Int
         get() = savedState["comparisonScroll"] ?: 0
-        set(value) { savedState["comparisonScroll"] = value }
+        set(value) {
+            savedState["comparisonScroll"] = value
+        }
     private var savedStyles: String
         get() = savedState["savedStyles"] ?: ""
-        set(value) { savedState["savedStyles"] = value }
+        set(value) {
+            savedState["savedStyles"] = value
+        }
     val enhancing get() = enhancementMutable.value == EnhancementStatus.LOADING
     val hasVariants: Boolean get() = variantsPath?.let { path ->
         File(path, "variants.json").isFile && (EnhancementRules.styles + "original").all { File(path, "$it.jpg").isFile }
@@ -64,9 +86,296 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
             enhancementMutable.value = EnhancementStatus.READY
         }
     }
+    var beautifyStarted: Boolean
+        get() = savedState["beautifyStarted"] ?: false
+        private set(value) {
+            savedState["beautifyStarted"] = value
+        }
+    var beautifyPath: String?
+        get() = savedState["beautifyPath"]
+        private set(value) {
+            savedState["beautifyPath"] = value
+        }
+    var beautifyStrength: Float
+        get() = savedState["beautifyStrength"] ?: 0.75f
+        private set(value) {
+            savedState["beautifyStrength"] = value.coerceIn(0f, 1f)
+        }
+    var beautifyExpanded: Boolean
+        get() = savedState["beautifyExpanded"] ?: false
+        set(value) {
+            savedState["beautifyExpanded"] = value
+        }
+    var savedBeautified: Boolean
+        get() = savedState["savedBeautified"] ?: false
+        set(value) {
+            savedState["savedBeautified"] = value
+        }
+    var beautifyFaceCount: Int
+        get() = savedState["beautifyFaceCount"] ?: 0
+        private set(value) {
+            savedState["beautifyFaceCount"] = value.coerceIn(0, 8)
+        }
+    val beautifying get() = beautifyMutable.value == BeautifyStatus.LOADING
+    val hasBeautify: Boolean get() = beautifyPath?.let { path ->
+        File(path, "beautify.json").isFile && File(path, "original.jpg").isFile && File(path, "beautified.jpg").isFile
+    } == true
+
+    fun validateRestoredBeautify() {
+        if (beautifying) return
+        if (beautifyStarted && (original == null || !hasBeautify)) {
+            beautifyPath = null
+            beautifyExpanded = false
+            beautifyFaceCount = 0
+            beautifyMutable.value = BeautifyStatus.ERROR
+        } else if (hasBeautify) {
+            beautifyFaceCount = try {
+                BeautifyPlan.parse(File(checkNotNull(beautifyPath), "beautify.json").readText()).faces.size
+            } catch (e: Exception) {
+                android.util.Log.w("CameraMateBeautify", "Restored beauty JSON is invalid", e)
+                beautifyPath = null
+                beautifyStarted = false
+                beautifyMutable.value = BeautifyStatus.ERROR
+                0
+            }
+            if (beautifyMutable.value == BeautifyStatus.IDLE) beautifyMutable.value = BeautifyStatus.READY
+        }
+    }
+
+    /** Runs the on-device beauty pass; the caller confirms any replacement of an enhancement first. */
+    @Suppress("ComplexCondition")
+    fun beautify(detector: FaceDetector, strength: Float = beautifyStrength) {
+        val source = original ?: return
+        if (enhancing || saving || beautifying || hasVariants || hasBeautify) return
+        startBeautify(source, detector, strength, replace = false)
+    }
+
+    /** Uploads one preview for an AI region plan, then renders the plan locally. */
+    @Suppress("ComplexCondition")
+    fun beautifyWithAdvice(client: BeautifyAdviceClient, detector: FaceDetector, strength: Float = beautifyStrength) {
+        val source = original ?: return
+        if (enhancing || saving || beautifying || hasVariants || hasBeautify) return
+        val token = ++beautifyGeneration
+        val path = shotPath
+        beautifyStarted = true
+        beautifyStrength = strength
+        beautifyExpanded = false
+        savedBeautified = false
+        beautifyMutable.value = BeautifyStatus.LOADING
+        beautifyJob = viewModelScope.launch {
+            var prepared: File? = null
+            try {
+                val jpeg = withContext(kotlinx.coroutines.Dispatchers.IO) { ImagePipeline.encodeJpegForAnalysis(source) }
+                val advice = client.analyze(jpeg)
+                prepared = PhotoStorage.prepareBeautify(source, strength, detector, advice)
+                ensureActive()
+                if (beautifyGeneration != token || shotPath != path) return@launch
+                val committed = checkNotNull(prepared)
+                beautifyPath = committed.absolutePath
+                val plan = BeautifyPlan.parse(File(committed, "beautify.json").readText())
+                beautifyFaceCount = plan.faces.size
+                beautifyStrength = plan.strength.toFloat()
+                prepared = null
+                beautifyMutable.value = BeautifyStatus.READY
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CameraMateBeautify", "AI advice or beauty render failed", e)
+                if (beautifyGeneration == token && shotPath == path) {
+                    message = e.message ?: "AI Beautify couldn't analyze this photo. Your original is safe."
+                    beautifyMutable.value = BeautifyStatus.ERROR
+                }
+            } finally {
+                prepared?.deleteRecursively()
+            }
+        }
+    }
+
+    /** Uploads one preview to fal Nano Banana and stores the returned beauty image locally. */
+    @Suppress("ComplexCondition")
+    fun beautifyWithFal(client: FalBeautifyClient, detector: FaceDetector, strength: Float = beautifyStrength) {
+        val source = original ?: return
+        if (enhancing || saving || beautifying || hasVariants || hasBeautify) return
+        val token = ++beautifyGeneration
+        val path = shotPath
+        beautifyStarted = true
+        beautifyStrength = strength
+        beautifyExpanded = false
+        savedBeautified = false
+        beautifyMutable.value = BeautifyStatus.LOADING
+        beautifyJob = viewModelScope.launch {
+            var prepared: File? = null
+            try {
+                val jpeg = withContext(kotlinx.coroutines.Dispatchers.IO) { ImagePipeline.encodeJpegForAnalysis(source) }
+                val cloud = client.beautify(jpeg)
+                prepared = PhotoStorage.prepareFalBeautify(source, cloud, strength, detector)
+                ensureActive()
+                if (beautifyGeneration != token || shotPath != path) return@launch
+                val committed = checkNotNull(prepared)
+                beautifyPath = committed.absolutePath
+                val plan = BeautifyPlan.parse(File(committed, "beautify.json").readText())
+                beautifyFaceCount = plan.faces.size
+                beautifyStrength = plan.strength.toFloat()
+                prepared = null
+                beautifyMutable.value = BeautifyStatus.READY
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CameraMateBeautify", "fal beauty failed", e)
+                if (beautifyGeneration == token && shotPath == path) {
+                    message = e.message ?: "AI Beautify couldn't process this photo. Your original is safe."
+                    beautifyMutable.value = BeautifyStatus.ERROR
+                }
+            } finally {
+                prepared?.deleteRecursively()
+            }
+        }
+    }
+
+    /** Re-renders the preview at a new strength after a short UI debounce. */
+    fun applyBeautifyStrength(detector: FaceDetector, strength: Float) {
+        val source = original ?: return
+        beautifyStrength = strength
+        if (saving || beautifying || !hasBeautify) return
+        val directory = beautifyPath
+        val cloud = directory?.let { path ->
+            val file = File(path, "cloud.jpg")
+            if (file.isFile) file.readBytes() else null
+        }
+        val advice = if (cloud == null) {
+            directory?.let { path ->
+                val file = File(path, "advice.json")
+                if (file.isFile) runCatching { BeautifyAdvice.parse(file.readText()) }.getOrNull() else null
+            }
+        } else {
+            null
+        }
+        startBeautify(source, detector, strength, replace = true, advice = advice, cloud = cloud)
+    }
+
+    private fun startBeautify(
+        source: File,
+        detector: FaceDetector,
+        strength: Float,
+        replace: Boolean,
+        advice: BeautifyAdvice? = null,
+        cloud: ByteArray? = null
+    ) {
+        val previousPath = if (replace) beautifyPath else null
+        val previousStrength = beautifyStrength
+        beautifyPreviousStrength = if (replace) previousStrength else null
+        val token = ++beautifyGeneration
+        val path = shotPath
+        beautifyStarted = true
+        beautifyStrength = strength
+        beautifyExpanded = false
+        savedBeautified = false
+        beautifyMutable.value = BeautifyStatus.LOADING
+        beautifyJob = viewModelScope.launch {
+            var prepared: File? = null
+            try {
+                prepared = if (cloud != null) {
+                    PhotoStorage.prepareFalBeautify(source, cloud, strength, detector)
+                } else {
+                    PhotoStorage.prepareBeautify(source, strength, detector, advice)
+                }
+                ensureActive()
+                if (beautifyGeneration != token || shotPath != path) return@launch
+                val committed = checkNotNull(prepared)
+                beautifyPath = committed.absolutePath
+                val plan = BeautifyPlan.parse(File(committed, "beautify.json").readText())
+                beautifyFaceCount = plan.faces.size
+                beautifyStrength = plan.strength.toFloat()
+                beautifyPreviousStrength = null
+                prepared = null
+                if (previousPath != null && previousPath != committed.absolutePath) File(previousPath).deleteRecursively()
+                beautifyMutable.value = BeautifyStatus.READY
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CameraMateBeautify", "Beautify failed", e)
+                if (beautifyGeneration == token && shotPath == path) {
+                    if (previousPath != null && hasBeautify) {
+                        beautifyStrength = previousStrength
+                        beautifyPreviousStrength = null
+                        beautifyMutable.value = BeautifyStatus.READY
+                    } else {
+                        beautifyMutable.value = BeautifyStatus.ERROR
+                    }
+                }
+            } finally {
+                prepared?.deleteRecursively()
+            }
+        }
+    }
+
+    fun cancelBeautify() {
+        beautifyGeneration++
+        beautifyJob?.cancel()
+        beautifyJob = null
+        if (beautifying) {
+            val previousStrength = beautifyPreviousStrength
+            beautifyPreviousStrength = null
+            if (hasBeautify) {
+                if (previousStrength != null) beautifyStrength = previousStrength
+                beautifyMutable.value = BeautifyStatus.READY
+            } else {
+                beautifyMutable.value = BeautifyStatus.CANCELLED
+            }
+        }
+    }
+
+    /** Clears the beauty preview without touching the original; used when switching edits or photos. */
+    fun clearBeautify() {
+        cancelBeautify()
+        beautifyPath = null
+        beautifyStarted = false
+        beautifyStrength = 0.75f
+        beautifyExpanded = false
+        savedBeautified = false
+        beautifyFaceCount = 0
+        beautifyPreviousStrength = null
+        beautifyMutable.value = BeautifyStatus.IDLE
+    }
+
+    fun clearBeautifyPreview() = clearBeautify()
+
+    fun clearEnhancementPreview() = clearEnhancement()
+
+    fun saveBeautified(context: android.content.Context, detector: FaceDetector) {
+        val source = original ?: return
+        val directory = beautifyPath?.let(::File) ?: return
+        if (saving || beautifying || savedBeautified) return
+        val photoIdentity = shotPath
+        val started = android.os.SystemClock.elapsedRealtime()
+        saving = true
+        viewModelScope.launch {
+            try {
+                val output = PhotoStorage.renderBeautifyFull(source, directory, detector)
+                PhotoStorage.save(context.applicationContext, output, "beautified")
+                if (shotPath == photoIdentity) {
+                    savedBeautified = true
+                    beautifyMutable.value = BeautifyStatus.READY
+                    android.util.Log.i(
+                        "CameraMateBeautify",
+                        "Saved beautified photo in ${android.os.SystemClock.elapsedRealtime() - started} ms"
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CameraMateBeautify", "Saving beautified photo failed", e)
+                beautifyMutable.value = BeautifyStatus.SAVE_ERROR
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    @Suppress("CyclomaticComplexMethod", "ComplexCondition")
     fun enhance(client: EnhancementClient) {
         val source = original ?: return
-        if (enhancing || saving || hasVariants) return
+        if (enhancing || saving || hasVariants || beautifyStarted) return
         enhancementStarted = true
         val token = ++generation
         val path = shotPath
@@ -92,11 +401,14 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
                 expandedPhoto = false
                 comparisonScroll = 0
                 enhancementMutable.value = EnhancementStatus.READY
-            } catch (e: CancellationException) { throw e
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("CameraMateEnhance", "Enhancement failed", e)
                 if (generation == token && shotPath == path) enhancementMutable.value = EnhancementStatus.ERROR
-            } finally { prepared?.deleteRecursively() }
+            } finally {
+                prepared?.deleteRecursively()
+            }
         }
     }
     fun cancelEnhancement() {
@@ -115,9 +427,11 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         savedStyles = ""
         enhancementMutable.value = EnhancementStatus.IDLE
     }
+
+    @Suppress("ComplexCondition")
     fun saveSelected(context: android.content.Context) {
         val source = original ?: return
-        if (saving || enhancing || selectedSaved) return
+        if (saving || enhancing || selectedSaved || beautifyStarted) return
         val style = selectedStyle
         val directory = variantsPath?.let(::File)
         val photoIdentity = shotPath
@@ -130,9 +444,13 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
                     if (style == "original") savedOriginal = true else savedStyles = (savedStyles.split(",") + style).filter { it.isNotBlank() }.distinct().joinToString(",")
                     enhancementMutable.value = EnhancementStatus.SAVED
                 }
-            } catch (e: CancellationException) { throw e
-            } catch (e: Exception) { enhancementMutable.value = EnhancementStatus.SAVE_ERROR
-            } finally { saving = false }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                enhancementMutable.value = EnhancementStatus.SAVE_ERROR
+            } finally {
+                saving = false
+            }
         }
     }
 
@@ -235,7 +553,10 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     var shotPath: String?
         get() = savedState["shotPath"]
         set(value) {
-            if (shotPath != value) clearEnhancement()
+            if (shotPath != value) {
+                clearEnhancement()
+                clearBeautify()
+            }
             savedState["shotPath"] = value
         }
 
@@ -280,6 +601,7 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         savedState["recentPhoto"] = Bundle().apply {
             for (key in PHOTO_STRINGS) putString(key, savedState.get<String>(key))
             for (key in PHOTO_FLAGS) putBoolean(key, savedState.get<Boolean>(key) ?: false)
+            for (key in PHOTO_FLOATS) putFloat(key, savedState.get<Float>(key) ?: 0.75f)
         }
     }
 
@@ -288,14 +610,26 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         val recent = savedState.get<Bundle>("recentPhoto") ?: return
         for (key in PHOTO_STRINGS) savedState[key] = recent.getString(key)
         for (key in PHOTO_FLAGS) savedState[key] = recent.getBoolean(key)
+        for (key in PHOTO_FLOATS) savedState[key] = recent.getFloat(key, 0.75f)
         liveResult = false
         message = "Your last photo and edit are ready."
         validateRestoredEnhancement()
+        validateRestoredBeautify()
     }
 
     private companion object {
-        val PHOTO_STRINGS = listOf("shotPath", "resultPath", "suggestion", "cameraSummary", "variantsPath", "selectedStyle", "savedStyles")
-        val PHOTO_FLAGS = listOf("imported", "showAdjusted", "savedOriginal", "savedEnhanced", "enhancementStarted")
+        val PHOTO_STRINGS = listOf("shotPath", "resultPath", "suggestion", "cameraSummary", "variantsPath", "selectedStyle", "savedStyles", "beautifyPath")
+        val PHOTO_FLAGS = listOf(
+            "imported",
+            "showAdjusted",
+            "savedOriginal",
+            "savedEnhanced",
+            "enhancementStarted",
+            "beautifyStarted",
+            "beautifyExpanded",
+            "savedBeautified"
+        )
+        val PHOTO_FLOATS = listOf("beautifyStrength")
     }
 
     private fun readCamera(key: String): CameraAdjustments {

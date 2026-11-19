@@ -4,6 +4,8 @@
 
 Newest first. Task details are in [plan.md](../plan.md) and test results in [docs/TESTING.md](../docs/TESTING.md).
 
+- **T-23 (plan19's T-22, branch `feature/T-23-ai-beautify`):** AI Beautify now asks OpenRouter/Gemini for a strict region plan (face/smoothing/protect polygons, blemish boxes, per-region strength/feather/texture and global lip/eye/blush/shaping) after an explicit upload confirmation. The phone rasterizes the polygons with its skin mask and renders a detail-preserving guided-filter/LUT/makeup result; the original and edit stay local. An On-device only option keeps the GPUPixel/CPU fallback and uploads nothing. JSON contracts, client, region renderer and 127 tests are in place; a live OpenRouter plan on the arm64 emulator produced Balanced/Strong previews (skinDifference 11.5/16.25, variance 0.83/0.80, background ~0.7) and a 2.5 s 2048 save. The real phone (CPH2647) then ran the same live flow and saved a 1268 × 2048 result (Balanced 11.7/variance 0.82, Strong 16.46/0.77, save 6.7 s).
+
 - **T-21 (!23, 2026-11-18):** 360° sets blended with OpenCV on the phone (colour gains per shot, graph-cut seams, multi-band blending), a dark result brightened, and every 360° shot exposed automatically as in the normal camera.
 - **T-20 (!20, 2026-11-17):** in-app 360° viewer (View in 360°, Open 360° photo, drag, pinch, double tap, Move phone); the photo picker opens once on repeated taps.
 - **T-19 (!19, 2026-11-17):** 360° seams chosen by graph cuts so objects stay whole, wider brightness blend, and plain shots follow their matched neighbours.
