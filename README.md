@@ -36,7 +36,7 @@ code/     App source code
 | Development tools | Android Studio and Gradle 8.13; Gradle JDK 21 verified locally; Java/Kotlin target 17 |
 | Language and SDK | Kotlin 2.2.21, native Android Views, CameraX, Android SDK 36 |
 | Target platform | Android 10 (API 29) or higher, emulator or physical device |
-| Native 360° blending | NDK 27 and CMake 3.22.1, installed by Gradle if missing; the first build downloads the OpenCV 4.14.0 Android SDK (about 320 MB) into `code/.opencv/` and needs network access once |
+| Native 360° features and blending | NDK 27 and CMake 3.22.1, installed by Gradle if missing; the first build downloads the OpenCV 4.14.0 Android SDK (about 320 MB) into `code/.opencv/` and needs network access once |
 
 1. Clone this repository, using the **Clone** button on its GitLab page to copy the URL: `git clone https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project.git`
 2. Open the `code/` folder (not the repository root) in Android Studio, configure the Android SDK, and select JDK 21 as the Gradle JDK before syncing.
