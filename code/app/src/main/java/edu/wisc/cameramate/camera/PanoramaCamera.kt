@@ -97,8 +97,11 @@ class PanoramaCamera(private val context: Context) {
         active.cameraControl.setZoomRatio(1f)
     }
 
-    /** Saves one full 4:3 frame; the JPEG keeps its orientation in EXIF like the main camera's captures. */
-    suspend fun takePhoto(file: File, view: PreviewView) {
+    /**
+     * Saves one full 4:3 frame; the JPEG keeps its orientation in EXIF like the main camera's captures. [onStarted] runs
+     * on the main thread when the camera starts the exposure, which can be a good fraction of a second after this call.
+     */
+    suspend fun takePhoto(file: File, view: PreviewView, onStarted: () -> Unit = {}) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
         useCase.targetRotation = view.display?.rotation ?: Surface.ROTATION_0
         suspendCancellableCoroutine { continuation ->
@@ -106,6 +109,8 @@ class PanoramaCamera(private val context: Context) {
                 ImageCapture.OutputFileOptions.Builder(file).build(),
                 ContextCompat.getMainExecutor(context),
                 object : ImageCapture.OnImageSavedCallback {
+                    override fun onCaptureStarted() = onStarted()
+
                     override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                         if (continuation.isActive) continuation.resume(Unit)
                     }

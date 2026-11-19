@@ -15,6 +15,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -248,6 +249,10 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
+    private fun vibrateShot() {
+        overlay.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+
     private fun hintFor(aim: AimState, target: SphereTarget): Int = when (aim) {
         AimState.MOVE_TO_TARGET -> when {
             target.isPole && target.pitchDeg > 0 -> R.string.sphere_move_up
@@ -302,20 +307,37 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         val dir = model.sessionDir ?: return
         val info = model.cameraInfo ?: return
         model.capturing = true
-        overlay.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
-        val axis = PhoneOrientation.cameraAxis(r)
-        val pose = ShotPose(
-            yawDeg = SpherePlanner.normalizeYaw(PhoneOrientation.yawDeg(axis) - model.startYawDeg),
-            pitchDeg = PhoneOrientation.pitchDeg(axis),
-            rollDeg = PhoneOrientation.rollDeg(r),
-            rotationMatrix = r.toList()
-        )
         val file = File(dir, PanoramaStorage.shotFileName(target))
+        val triggeredAt = SystemClock.elapsedRealtime()
+        // T-22: the exposure starts a moment after the shot is triggered. The pose is read then, and the vibration that
+        // tells the user to move on comes then too, so the phone is still where the photo was actually taken.
+        var exposed: FloatArray? = null
+        var exposedAt = 0L
         render()
         lifecycleScope.launch {
             try {
-                camera.takePhoto(file, preview)
-                model.add(SphereShot(target, file.name, pose, System.currentTimeMillis()))
+                camera.takePhoto(file, preview) {
+                    exposed = matrix.copyOf()
+                    exposedAt = SystemClock.elapsedRealtime()
+                    vibrateShot()
+                }
+                val used = exposed ?: r.also { vibrateShot() }
+                val axis = PhoneOrientation.cameraAxis(used)
+                val pose = ShotPose(
+                    yawDeg = SpherePlanner.normalizeYaw(PhoneOrientation.yawDeg(axis) - model.startYawDeg),
+                    pitchDeg = PhoneOrientation.pitchDeg(axis),
+                    rollDeg = PhoneOrientation.rollDeg(used),
+                    rotationMatrix = used.toList()
+                )
+                val shot = SphereShot(
+                    target,
+                    file.name,
+                    pose,
+                    System.currentTimeMillis(),
+                    shutterDelayMillis = exposed?.let { exposedAt - triggeredAt },
+                    turnBeforeShutterDeg = exposed?.let { PhoneOrientation.turnDeg(r, it) }
+                )
+                model.add(shot)
                 PanoramaStorage.writeManifest(dir, info, model.targets, model.shots)
                 if (model.complete) overlay.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             } catch (e: CancellationException) {
