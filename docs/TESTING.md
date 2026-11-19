@@ -43,7 +43,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | AC-16 | Manual | Phone: stitch two new sets and inspect seams and brightness | Fail: eye level is whole, but the ceiling shows brightness patches, stepped seams and a hard line at the straight-up shot (before T-21) | 2026-11-17 |
 | AC-16 | UI | `SphereBlendDeviceTest` (T-21, 3 tests on a synthetic room with a plain ceiling: ±25 % exposure per shot against the Kotlin blend; automatic exposure per shot beside a bright window; a set a fifth too dark is brightened) | Pass (emulator) | 2026-11-18 |
 | AC-15, AC-16 | Manual | Phone: a set shot with exposure locked facing a window came out 2–3 stops dark and orange; T-21 removes the lock. Re-stitched on the emulator with `PanoramaRestitchTest`: brightened (gain 8), well aligned, still orange and noisy | Fail (before T-21's capture change) | 2026-11-18 |
-| AC-15, AC-16 | Manual | Phone: capture a new set with automatic exposure per shot, including a bright window, and inspect brightness, colour, the ceiling, the straight-up shot and the time taken (T-21) | Not run | — |
+| AC-15, AC-16 | Manual | Phone (iQOO Z1): capture and stitch a new set with automatic exposure per shot (T-21) | Partial: brightness and colour normal; seams around close objects still misaligned (parallax, see Known Issues) | 2026-11-18 |
 | AC-17 | Unit | `SphereViewTest` (5 tests: mesh layout, start view, drag direction and limits, motion mode, 2:1 check) | Pass | 2026-11-17 |
 | AC-17 | Manual | Emulator: open a phone panorama, drag, look up, double tap, Move phone / Use touch, Back; Open 360° photo with a 360° photo and with a normal photo | Pass (emulator) | 2026-11-17 |
 | AC-17 | Manual | Pinch zoom, motion mode on a phone, and View in 360° after a fresh stitch | Not run | — |
@@ -69,7 +69,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 
 ## Known Issues
 
-- AC-16: before T-21, plain white ceilings on the phone showed blocky brightness patches and stepped seams, and the straight-up shot could meet the 45° ring along a hard line; see the T-19 log. T-21 addresses these with the OpenCV blend, checked so far only on synthetic shots on the emulator. Close objects still show parallax.
+- AC-16: before T-21, plain white ceilings on the phone showed blocky brightness patches and stepped seams, and the straight-up shot could meet the 45° ring along a hard line; see the T-19 log. T-21 addresses these with the OpenCV blend and automatic exposure; on the phone, brightness and colour are now normal. Seams around close objects are still misaligned: the phone moves while the user turns, so near objects show parallax that a rotation-only alignment cannot remove. No GitLab issue yet.
 - AC-16, AC-17: the CS407_Pixel10 emulator's camera reports the wrong field of view, so its 360° sets leave gaps and misalign; use a phone to judge quality.
 - AC-07: `CameraControlTest.nonNeutralControlsReachTheLiveCamera` fails on the Pixel_10 emulator (2× zoom not reached).
 - `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` fails in local runs ("Can't reach photo enhancement"); it needs network access.
@@ -105,7 +105,8 @@ Assisted by Anthropic Claude. Branch `fix/T-21-opencv-stitching` from `main` at 
   - A fifth of the light in every shot: `exposureGain` 4.9, eye-level median 118. (A first version scaled gamma-encoded values by 0.2, a 35× loss, and reached only 58 at the 8× cap.)
 - **`PanoramaRestitchTest`** (new; runs only with `-e restitchDir <folder>`) re-stitched the phone set on the emulator in 34 s: OpenCV blend, `exposureGain` 8 (the cap), focal scale 1.08, 46 of 90 pairs matched, largest correction 9.4°. Alignment and seams look right; the result is still orange and noisy, because the shots were locked dark. The photographer's feet show at the bottom.
 - `SpherePanoramaTest` (11) and `SphereStitcherTest` (8) pass.
-- **Not yet tested:** a new phone set with automatic exposure (quality on a real white ceiling, colour, stitch time and native memory on a phone), and Cancel during the native step.
+- **Phone set with automatic exposure, 2026-11-18 (iQOO Z1).** Brightness and colour were normal, unlike the locked set. Stitching was still poor around close objects. The set was not exported, so `exposureGain` and the stitch time were not recorded.
+- **Not yet tested:** stitch time and native memory on the phone, and Cancel during the native step.
 
 ### T-20 in-app 360° viewer — 2026-11-16
 
