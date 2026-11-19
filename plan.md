@@ -30,9 +30,8 @@ Keep this list short. Each team member should have no more than one or two activ
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
 | T-22 | Check parallax before each 360° auto-capture | AC-15, AC-16: before a shot is taken, the live preview is matched against the overlapping shots already taken, with tilt taken from the sensor; the shot is taken only when the leftover misalignment from the phone having moved is under about 1°, and otherwise the screen says which way to move back. Runs on the phone without ARCore. The 2026-11-18 phone set showed about 3–13 cm of movement between neighbouring shots (2.8° median misalignment) | Junkai Zhang | — |
-| T-14 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
 
-These M2 tasks are queued in GitLab and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.
+Tasks here are queued and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.
 
 ## Blocked
 
