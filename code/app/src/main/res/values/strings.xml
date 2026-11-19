@@ -105,7 +105,7 @@
     <string name="sphere_title">360° capture</string>
     <string name="sphere_back">Back to camera</string>
     <string name="sphere_count">%1$d / %2$d</string>
-    <string name="sphere_intro">Stand in one spot and face a normally lit direction. Turn the phone around its lens, not around your body. Each yellow dot is one shot; hold still on it and the photo is taken for you.</string>
+    <string name="sphere_intro">Stand in one spot. Turn the phone around its lens, not around your body. Each yellow dot is one shot; hold still on it and the photo is taken for you.</string>
     <string name="sphere_start">Start</string>
     <string name="sphere_undo">Undo</string>
     <string name="sphere_finish">Finish</string>
@@ -114,7 +114,6 @@
     <string name="sphere_no_sensor">This phone has no rotation sensor, so 360° capture can\'t guide the shots.</string>
     <string name="sphere_no_permission">Camera access is off. Turn it on to take 360° shots.</string>
     <string name="sphere_start_level">Point the camera at the horizon, then tap Start.</string>
-    <string name="sphere_lock_unavailable">This camera can\'t lock exposure and colour; seams between shots may show.</string>
     <string name="sphere_move">Turn slowly to the yellow dot</string>
     <string name="sphere_move_up">Point straight up at the yellow dot</string>
     <string name="sphere_move_down">Point straight down at the yellow dot</string>

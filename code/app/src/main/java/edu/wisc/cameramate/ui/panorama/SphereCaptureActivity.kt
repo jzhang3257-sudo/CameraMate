@@ -150,7 +150,6 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         binding = lifecycleScope.launch {
             try {
                 camera.bind(this@SphereCaptureActivity, preview)
-                if (model.started) camera.lockExposureAndWhiteBalance()
                 ready = true
                 hintRes = R.string.sphere_intro
             } catch (e: CancellationException) {
@@ -168,13 +167,8 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         super.onResume()
         if (!::camera.isInitialized || model.stitch.value != StitchState.Idle) return
         registerSensor()
-        // After a pause without a stop (for example a system dialog), restore the widest zoom and the locks.
-        if (ready) {
-            lifecycleScope.launch {
-                camera.applyWidestZoom()
-                if (model.started) camera.lockExposureAndWhiteBalance()
-            }
-        }
+        // After a pause without a stop (for example a system dialog), restore the widest zoom.
+        if (ready) lifecycleScope.launch { camera.applyWidestZoom() }
     }
 
     override fun onPause() {
@@ -276,10 +270,15 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         startButton.isEnabled = false
         lifecycleScope.launch {
             try {
-                val locked = camera.lockExposureAndWhiteBalance()
                 val dir = withContext(Dispatchers.IO) { PanoramaStorage.newSession(this@SphereCaptureActivity) }
                 val info = PanoramaCameraInfo(
-                    camera.fieldOfView, camera.fieldOfViewMeasured, camera.zoomRatio, camera.exposureLocked, camera.whiteBalanceLocked, startYaw
+                    camera.fieldOfView,
+                    camera.fieldOfViewMeasured,
+                    camera.zoomRatio,
+                    // Exposure and white balance stay automatic for every shot, as in the normal camera (T-21).
+                    exposureLocked = false,
+                    whiteBalanceLocked = false,
+                    startYawDeg = startYaw
                 )
                 model.start(dir, info)
                 PanoramaStorage.writeManifest(dir, info, model.targets, model.shots)
@@ -287,7 +286,6 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 overlay.targets = model.targets
                 overlay.startYawDeg = model.startYawDeg
                 overlay.fieldOfView = info.fieldOfView
-                if (!locked) Toast.makeText(this@SphereCaptureActivity, R.string.sphere_lock_unavailable, Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

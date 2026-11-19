@@ -3,11 +3,8 @@ package edu.wisc.cameramate.camera
 
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CaptureRequest
 import android.view.Surface
-import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -33,8 +30,8 @@ private const val PANORAMA_JPEG_QUALITY = 92
 
 /**
  * Back camera for spherical panorama capture. Unlike [CameraSession] it keeps the full 4:3 frame (no crop to the
- * viewfinder), uses the widest zoom the phone offers, and can lock exposure and white balance so every shot of
- * one panorama has the same brightness and colour.
+ * viewfinder) and uses the widest zoom the phone offers. Exposure and white balance stay automatic for every shot, as
+ * in the normal camera (T-21); stitching evens out brightness and colour between shots.
  *
  * It only unbinds its own use cases, so it never tears down the main camera screen's binding.
  */
@@ -56,12 +53,6 @@ class PanoramaCamera(private val context: Context) {
     var zoomRatio = 1.0
         private set
 
-    var exposureLocked = false
-        private set
-
-    var whiteBalanceLocked = false
-        private set
-
     suspend fun bind(owner: LifecycleOwner, view: PreviewView) {
         val cameraProvider = ProcessCameraProvider.getInstance(context).await()
         provider = cameraProvider
@@ -76,8 +67,6 @@ class PanoramaCamera(private val context: Context) {
         camera = cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, newPreview, newCapture)
         preview = newPreview
         capture = newCapture
-        exposureLocked = false
-        whiteBalanceLocked = false
         applyWidestZoom()
     }
 
@@ -98,32 +87,14 @@ class PanoramaCamera(private val context: Context) {
         }
     }
 
-    /** Locks auto exposure and auto white balance where the camera supports it; returns true if both locked. */
-    suspend fun lockExposureAndWhiteBalance(): Boolean {
-        val active = camera ?: return false
-        val info = Camera2CameraInfo.from(active.cameraInfo)
-        val aeAvailable = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
-        val awbAvailable = info.getCameraCharacteristic(CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE) == true
-        val options = CaptureRequestOptions.Builder()
-        if (aeAvailable) options.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true)
-        if (awbAvailable) options.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
-        val applied = runCatching { Camera2CameraControl.from(active.cameraControl).setCaptureRequestOptions(options.build()).await() }.isSuccess
-        exposureLocked = applied && aeAvailable
-        whiteBalanceLocked = applied && awbAvailable
-        return exposureLocked && whiteBalanceLocked
-    }
-
     /**
-     * Gives the camera back in its normal state: clears the locks and returns to 1x. Called when the screen pauses,
-     * before the main camera screen can bind again, so the locks never leak into it.
+     * Gives the camera back in its normal state at 1x. Called when the screen pauses, before the main camera screen can
+     * bind again, so the widest zoom never leaks into it.
      */
     fun releaseControls() {
         val active = camera ?: return
         if (ownUseCases().none { provider?.isBound(it) == true }) return
-        Camera2CameraControl.from(active.cameraControl).clearCaptureRequestOptions()
         active.cameraControl.setZoomRatio(1f)
-        exposureLocked = false
-        whiteBalanceLocked = false
     }
 
     /** Saves one full 4:3 frame; the JPEG keeps its orientation in EXIF like the main camera's captures. */
