@@ -10,6 +10,7 @@ import edu.wisc.cameramate.domain.model.ScoreDimension
 import edu.wisc.cameramate.domain.model.ShotScore
 import edu.wisc.cameramate.domain.model.UnsupportedControl
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -54,9 +55,19 @@ object ShotScoring {
 
     private const val TARGET_LUMA = 0.46
     private const val SRGB_GAMMA = 2.2
-    private const val EV_DEAD_ZONE = 0.3
+    private const val EV_DEAD_ZONE = 0.8
     private const val MAX_EV_CHANGE = 2.0
     private const val HIGHLIGHT_LIMIT = 0.04
+
+    private const val SHARP_LOG_LOW = -8.5
+    private const val SHARP_LOG_HIGH = -3.0
+
+    /**
+     * Sharpness is a gate, not a fourth average term: below this the photo is too blurry to judge, so the overall
+     * is the sharpness score itself (always in the Major issue band) and the advice is to fix the blur first.
+     * At or above it, the overall is lighting, composition and framing only.
+     */
+    private const val SHARPNESS_PASS = 4.0
 
     /** Current full frame first, then 36 same-aspect candidate views inside it (FrameSense grid, 3x3 positions). */
     fun candidates(): List<NormalizedBox> = buildList {
@@ -102,9 +113,9 @@ object ShotScoring {
         val penalties = listOf(
             (if (neededEv > 0) LightingIssue.TOO_DARK else LightingIssue.TOO_BRIGHT) to
                 ((abs(neededEv) - EV_DEAD_ZONE).coerceAtLeast(0.0) * 2.5).coerceAtMost(5.0),
-            LightingIssue.BLOWN_HIGHLIGHTS to ((stats.highlightFraction - 0.01).coerceAtLeast(0.0) * 30).coerceAtMost(3.0),
-            LightingIssue.TOO_DARK to ((stats.shadowFraction - 0.05).coerceAtLeast(0.0) * 15).coerceAtMost(2.0),
-            LightingIssue.FLAT to ((0.12 - stats.lumaStd).coerceAtLeast(0.0) * 20).coerceAtMost(2.0)
+            LightingIssue.BLOWN_HIGHLIGHTS to ((stats.highlightFraction - 0.01).coerceAtLeast(0.0) * 11).coerceAtMost(3.0),
+            LightingIssue.TOO_DARK to ((stats.shadowFraction - 0.05).coerceAtLeast(0.0) * 9).coerceAtMost(2.0),
+            LightingIssue.FLAT to ((0.19 - stats.lumaStd).coerceAtLeast(0.0) * 33).coerceAtMost(2.0)
         )
         val worst = penalties.maxBy { it.second }
         // Brightening a frame with clipped highlights would clip more of it; leave EV alone.
@@ -120,6 +131,33 @@ object ShotScoring {
         )
     }
 
+    /**
+     * Sharpness 0-10 from the variance of the Laplacian of luminance: sharp edges change brightness quickly
+     * between neighbouring pixels, blur smooths them out. Measured on the same downscaled frame the model sees.
+     * [SHARP_LOG_LOW]/[SHARP_LOG_HIGH] were fitted on SPAQ smartphone photos (see testset/scoring).
+     */
+    fun sharpness(pixels: IntArray, width: Int, height: Int): Double {
+        require(width >= 3 && height >= 3 && pixels.size == width * height) { "Frame too small to measure sharpness." }
+        val luma = DoubleArray(pixels.size) {
+            val p = pixels[it]
+            (0.299 * (p shr 16 and 0xFF) + 0.587 * (p shr 8 and 0xFF) + 0.114 * (p and 0xFF)) / 255.0
+        }
+        var sum = 0.0
+        var sumSquares = 0.0
+        for (y in 1 until height - 1) {
+            for (x in 1 until width - 1) {
+                val i = y * width + x
+                val lap = luma[i - width] + luma[i + width] + luma[i - 1] + luma[i + 1] - 4 * luma[i]
+                sum += lap
+                sumSquares += lap * lap
+            }
+        }
+        val count = ((width - 2) * (height - 2)).toDouble()
+        val mean = sum / count
+        val variance = (sumSquares / count - mean * mean).coerceAtLeast(1e-12)
+        return round1(((ln(variance) - SHARP_LOG_LOW) / (SHARP_LOG_HIGH - SHARP_LOG_LOW) * 10).coerceIn(0.0, 10.0))
+    }
+
     fun compositionScore(raw: Float, calibration: Calibration): Double =
         round1(((raw - calibration.rawLow) / (calibration.rawHigh - calibration.rawLow) * 10).coerceIn(0.0, 10.0))
 
@@ -128,8 +166,16 @@ object ShotScoring {
      * @param raw model scores in the same order.
      * @param limits current camera range, or null for an existing photo (guidance is for a future shot).
      * @param calibration constants for the model that produced [raw].
+     * @param sharpness 0-10 from [sharpness], or null to leave it out (Live view keeps the original three dimensions).
      */
-    fun assemble(boxes: List<NormalizedBox>, raw: FloatArray, light: Lighting, limits: CameraLimits?, calibration: Calibration): ShotScore {
+    fun assemble(
+        boxes: List<NormalizedBox>,
+        raw: FloatArray,
+        light: Lighting,
+        limits: CameraLimits?,
+        calibration: Calibration,
+        sharpness: Double? = null
+    ): ShotScore {
         require(boxes.isNotEmpty() && boxes.size == raw.size && boxes[0] == FULL_FRAME) { "Scores do not match candidates." }
         require(raw.all { it.isFinite() }) { "Model returned an invalid score." }
         val best = raw.indices.maxBy { raw[it] }
@@ -146,19 +192,21 @@ object ShotScoring {
         val composition = compositionScore(raw[0], calibration)
         val framing = round1((10 - calibration.framingPenaltyPerPoint * gain.coerceAtLeast(0.0)).coerceIn(FRAMING_FLOOR, 10.0))
         val scores = listOf(ScoreDimension.LIGHTING to light.score, ScoreDimension.COMPOSITION to composition, ScoreDimension.FRAMING to framing)
+        val blurry = sharpness != null && sharpness < SHARPNESS_PASS
         return ShotScore(
-            overall = round1(scores.sumOf { it.second } / scores.size),
+            overall = if (blurry) sharpness!! else round1(scores.sumOf { it.second } / scores.size),
             lighting = light.score,
             composition = composition,
             framing = framing,
-            priority = scores.minBy { it.second }.first,
+            priority = if (blurry) ScoreDimension.SHARPNESS else scores.minBy { it.second }.first,
             lightingIssue = light.issue,
             moves = moves,
             camera = camera,
             unsupported = unsupported,
             targetBox = target,
             forPhoto = limits == null,
-            modelVersion = calibration.modelVersion
+            modelVersion = calibration.modelVersion,
+            sharpness = sharpness
         )
     }
 

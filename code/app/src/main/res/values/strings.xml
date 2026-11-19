@@ -29,6 +29,8 @@
     <string name="score_lighting">Lighting</string>
     <string name="score_composition">Composition</string>
     <string name="score_framing">Framing</string>
+    <string name="score_sharpness">Sharpness</string>
+    <string name="score_sharpness_suffix">   Sharpness %1$.1f</string>
     <string name="score_major_issue">Major issue</string>
     <string name="score_needs_improvement">Needs improvement</string>
     <string name="score_good">Good and usable</string>
@@ -63,6 +65,7 @@
     <string name="advice_light_highlights">bright areas are washed out; keep the sun or window out of frame.</string>
     <string name="advice_light_flat">the light is flat; turn so light falls from the side.</string>
     <string name="advice_light_ok">lighting looks fine.</string>
+    <string name="advice_sharpness">the photo is blurry; hold the phone steady and tap the subject to focus before shooting.</string>
     <string name="advice_composition_hold">try a lower or higher angle, or place the subject on a grid line.</string>
     <string name="advice_fill_frame">let your subject fill more of the frame.</string>
     <string name="advice_with_fix">%1$s Tap Fix it to let the camera help.</string>

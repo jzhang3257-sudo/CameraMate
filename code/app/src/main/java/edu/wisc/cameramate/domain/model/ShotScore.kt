@@ -9,8 +9,8 @@ data class NormalizedBox(val left: Double, val top: Double, val right: Double, v
     val centerY: Double get() = (top + bottom) / 2
 }
 
-/** The three scored dimensions, in the order used to break ties for Start here. */
-enum class ScoreDimension { LIGHTING, COMPOSITION, FRAMING }
+/** The scored dimensions, in the order used to break ties for Start here. SHARPNESS is scored for saved photos only. */
+enum class ScoreDimension { LIGHTING, COMPOSITION, FRAMING, SHARPNESS }
 
 /** Physical actions only the user can perform ("You move"). */
 enum class MoveHint { AIM_LEFT, AIM_RIGHT, TILT_UP, TILT_DOWN, MOVE_CLOSER, HOLD }
@@ -46,6 +46,7 @@ data class CameraLimits(
 /**
  * Shared scoring result consumed by the UI and the score history (T-10).
  * Scores are 0-10 with one decimal. [camera] is null for an existing photo, which is never edited.
+ * [sharpness] is null when it was not measured (Live view); the overall is then the mean of the other three.
  */
 data class ShotScore(
     val overall: Double,
@@ -59,11 +60,13 @@ data class ShotScore(
     val unsupported: Set<UnsupportedControl>,
     val targetBox: NormalizedBox?,
     val forPhoto: Boolean,
-    val modelVersion: String
+    val modelVersion: String,
+    val sharpness: Double? = null
 ) {
     fun scoreOf(dimension: ScoreDimension): Double = when (dimension) {
         ScoreDimension.LIGHTING -> lighting
         ScoreDimension.COMPOSITION -> composition
         ScoreDimension.FRAMING -> framing
+        ScoreDimension.SHARPNESS -> sharpness ?: 10.0
     }
 }

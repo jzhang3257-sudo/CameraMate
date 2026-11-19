@@ -1040,7 +1040,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                     score.lighting,
                     score.composition,
                     score.framing
-                ),
+                ) + (score.sharpness?.let { String.format(Locale.US, " · Sharpness %.1f", it) } ?: ""),
                 11
             ).apply { setTextColor(Color.rgb(140, 201, 217)) },
             LayoutParams(-1, dp(36))
@@ -1268,13 +1268,14 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             score.lighting,
             score.composition,
             score.framing
-        )
+        ) + (score.sharpness?.let { String.format(Locale.US, context.getString(R.string.score_sharpness_suffix), it) } ?: "")
         scoreBars.removeAllViews()
         listOf(
             context.getString(R.string.score_lighting) to score.lighting,
             context.getString(R.string.score_composition) to score.composition,
-            context.getString(R.string.score_framing) to score.framing
-        ).forEach { (title, value) ->
+            context.getString(R.string.score_framing) to score.framing,
+            score.sharpness?.let { context.getString(R.string.score_sharpness) to it }
+        ).filterNotNull().forEach { (title, value) ->
             val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             row.addView(label(title, 11), LayoutParams(dp(92), dp(24)))
             row.addView(
