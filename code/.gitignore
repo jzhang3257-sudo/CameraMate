@@ -9,6 +9,8 @@ AppData/
 .env
 .env.*
 !.env.example
+# Course demo credentials; this repository is private to the class.
+!backend/.env
 *.jks
 *.keystore
 *.hprof
