@@ -40,7 +40,10 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | AC-15 | Manual | Phone: three living-room sets captured to completion | Pass | 2026-11-17 |
 | AC-16 | Unit | `SphereStitcherTest` (8 tests: pose recovery to 0.3°, focal scale, gains, scene match without gaps, featureless scene, seams keep objects whole, XMP) | Pass | 2026-11-16 |
 | AC-16 | Manual | Emulator: Make 360° photo → progress → preview → Save to Photos (4096 × 2048 with GPano) → Done | Pass (emulator; quality not judgeable, see Known Issues) | 2026-11-17 |
-| AC-16 | Manual | Phone: stitch two new sets and inspect seams and brightness | Fail: eye level is whole, but the ceiling shows brightness patches, stepped seams and a hard line at the straight-up shot | 2026-11-17 |
+| AC-16 | Manual | Phone: stitch two new sets and inspect seams and brightness | Fail: eye level is whole, but the ceiling shows brightness patches, stepped seams and a hard line at the straight-up shot (before T-21) | 2026-11-17 |
+| AC-16 | UI | `SphereBlendDeviceTest` (T-21, 3 tests on a synthetic room with a plain ceiling: ±25 % exposure per shot against the Kotlin blend; automatic exposure per shot beside a bright window; a set a fifth too dark is brightened) | Pass (emulator) | 2026-11-18 |
+| AC-15, AC-16 | Manual | Phone: a set shot with exposure locked facing a window came out 2–3 stops dark and orange; T-21 removes the lock. Re-stitched on the emulator with `PanoramaRestitchTest`: brightened (gain 8), well aligned, still orange and noisy | Fail (before T-21's capture change) | 2026-11-18 |
+| AC-15, AC-16 | Manual | Phone: capture a new set with automatic exposure per shot, including a bright window, and inspect brightness, colour, the ceiling, the straight-up shot and the time taken (T-21) | Not run | — |
 | AC-17 | Unit | `SphereViewTest` (5 tests: mesh layout, start view, drag direction and limits, motion mode, 2:1 check) | Pass | 2026-11-17 |
 | AC-17 | Manual | Emulator: open a phone panorama, drag, look up, double tap, Move phone / Use touch, Back; Open 360° photo with a 360° photo and with a normal photo | Pass (emulator) | 2026-11-17 |
 | AC-17 | Manual | Pinch zoom, motion mode on a phone, and View in 360° after a fresh stitch | Not run | — |
@@ -60,13 +63,13 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 
 - Medium Phone emulator, API 36, x86_64, virtual-scene back camera (zoom 1.0x only); JDK 21 builds (T-06 to T-11, T-17).
 - Pixel_10 emulator, Android 17 / API 37, arm64; Java 17 builds (T-15).
-- CS407_Pixel10 emulator, API 37, x86_64, virtual-scene back camera; JDK 21 builds (T-18 to T-20). Its camera reports an 88° × 104° field of view, but its pictures span about 52° × 66°, so 360° stitch quality cannot be judged on it.
-- A team member's Android phone (model not recorded) for 360° capture, stitching and saving (T-18, T-19), 2026-11-16 and 2026-11-17.
+- CS407_Pixel10 emulator, API 37, x86_64, virtual-scene back camera; JDK 21 builds (T-18 to T-21). Its camera reports an 88° × 104° field of view, but its pictures span about 52° × 66°, so 360° stitch quality cannot be judged on it.
+- vivo iQOO Z1 (V1986A, from the shots' EXIF) for 360° capture, stitching and saving (T-18, T-19, T-21), 2026-11-16 to 2026-11-18.
 - OnePlus 13R for historical prototype testing before the import (see [code/README.md](../code/README.md#validation-and-limits)).
 
 ## Known Issues
 
-- AC-16: on the phone, plain white ceilings show blocky brightness patches and stepped seams, the straight-up shot can meet the 45° ring along a hard line, and close objects show parallax; see the T-19 log. No GitLab issue yet.
+- AC-16: before T-21, plain white ceilings on the phone showed blocky brightness patches and stepped seams, and the straight-up shot could meet the 45° ring along a hard line; see the T-19 log. T-21 addresses these with the OpenCV blend, checked so far only on synthetic shots on the emulator. Close objects still show parallax.
 - AC-16, AC-17: the CS407_Pixel10 emulator's camera reports the wrong field of view, so its 360° sets leave gaps and misalign; use a phone to judge quality.
 - AC-07: `CameraControlTest.nonNeutralControlsReachTheLiveCamera` fails on the Pixel_10 emulator (2× zoom not reached).
 - `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` fails in local runs ("Can't reach photo enhancement"); it needs network access.
@@ -76,6 +79,33 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 ## Verification Log by Task
 
 Newest first. These are the detailed records behind the tables above.
+
+### T-21 OpenCV exposure, seams and blending — 2026-11-18
+
+Assisted by Anthropic Claude. Branch `fix/T-21-opencv-stitching` from `main` at 714e987.
+
+- **Why.** The second phone test (T-19) still showed patches and stepped seams on the plain white ceiling and a hard line at the straight-up shot. The Kotlin gains came only from matched overlaps, which a plain ceiling does not have.
+- **Change.** After the Kotlin pose and focal alignment, `libcameramate_stitch.so` runs OpenCV's `ChannelsCompensator`, `GraphCutSeamFinder` (colour and gradient cost) and `MultiBandBlender` (7 bands); see design.md, stitching step 8. The library is linked statically from the OpenCV 4.14.0 Android SDK. The Maven AAR was tried first, but its library does not contain the stitching module.
+- **Build.** Debug APK 69 MB (53 MB before); `libcameramate_stitch.so` is 3.9 MB for arm64-v8a and 20 MB for x86_64.
+- **First attempt failed, then fixed.** Pixels outside each shot's frame were set to black. On the emulator this gave dark rims, halos and hard steps along frame edges: the worst ceiling step was 59 (luminance of neighbouring 8-pixel blocks), against 19 for the Kotlin blend. Mirroring the picture past the frame edge, as OpenCV's own pipeline does, fixed it.
+- **Exposure choice.** In a desktop copy of the pipeline (Python OpenCV 5.0) on the same scene, the ceiling's column-brightness spread was 14 % with gains per 64-pixel block, 6.6 % with one gain per channel and 3.2 % with one gain per channel and three feeds. The scene's own gradient spreads about 3 %.
+- **`SphereBlendDeviceTest` on CS407_Pixel10 (API 37, x86_64), 2026-11-18: pass.** The scene is 22 shots of a room (textured walls and floor, plain ceiling above 35°) at 480 × 640, each with a random exposure of 0.75–1.25×, written as JPEGs with `capture.json` and stitched by `PanoramaStitching.stitch`:
+  - `stitch.json` reports `"blender": "opencv"`; there are no grey (uncovered) pixels.
+  - Worst ceiling step: 1.2 with OpenCV, 19.3 with the Kotlin blend of the same shots.
+  - Ceiling spread: 3.8 % with OpenCV, 3.6 % with the Kotlin blend; the Kotlin gains are good on this scene because its walls match.
+  - Across the 360° wrap, the step between the first and last 8-pixel columns is 8, below the wall texture's own neighbouring steps (14).
+  - The whole stitch took 37 s on the emulator.
+- **Checks.** `testDebugUnitTest`: 90 of 91 pass; `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` fails with "Can't reach photo enhancement". It tests the AI enhancement client, which T-21 does not touch, and fails the same way on `main` (714e987). ktlint reports nothing in the files T-21 adds or changes; the remaining ktlint and detekt findings are in files T-21 does not change, except detekt's existing complexity warning on `PanoramaStitching.decodeUpright`.
+- **Phone set, 2026-11-18 (`20261118-162352`, 28 shots, 3000 × 4000).** The result was dark although the room was bright. The shots themselves were dark: Start faced a window at dusk, so the lock fixed 1/120 s at ISO 173 (identical in every shot's EXIF). The window shot averaged 119 of 255 and the room shots 16–70, with an orange cast from the white balance locked on daylight. Stitching did not darken anything.
+- **Capture change.** The 360° camera no longer locks exposure and white balance; each shot is exposed like a normal photo (spec AC-15 updated). A first idea, an exposure bias before the lock when the Start view is bright, was dropped in favour of matching the normal camera.
+- **Auto exposure after blending** (design.md, step 8) lifts a dark sphere towards mid-grey, at most 8×.
+- **`SphereBlendDeviceTest`, 3 tests on CS407_Pixel10, 2026-11-18: pass.**
+  - Uneven exposure (as above): ceiling step 1.2, spread 3.8 %, no gaps, `exposureGain` 1.
+  - Bright window and automatic exposure per shot (each shot's mean brought to mid-grey, 0.63–1.49×): ceiling step 1.4, spread 4.9 %, eye-level median 111, `exposureGain` 1.
+  - A fifth of the light in every shot: `exposureGain` 4.9, eye-level median 118. (A first version scaled gamma-encoded values by 0.2, a 35× loss, and reached only 58 at the 8× cap.)
+- **`PanoramaRestitchTest`** (new; runs only with `-e restitchDir <folder>`) re-stitched the phone set on the emulator in 34 s: OpenCV blend, `exposureGain` 8 (the cap), focal scale 1.08, 46 of 90 pairs matched, largest correction 9.4°. Alignment and seams look right; the result is still orange and noisy, because the shots were locked dark. The photographer's feet show at the bottom.
+- `SpherePanoramaTest` (11) and `SphereStitcherTest` (8) pass.
+- **Not yet tested:** a new phone set with automatic exposure (quality on a real white ceiling, colour, stitch time and native memory on a phone), and Cancel during the native step.
 
 ### T-20 in-app 360° viewer — 2026-11-16
 
