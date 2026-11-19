@@ -40,7 +40,7 @@ The Android prototype uses Kotlin, native Android Views, CameraX and lifecycle-a
 | `ui.viewmodel` | Retained camera/session, latest score, and fix/undo state; 360° capture and stitch state | `SessionViewModel`, `SphereCaptureViewModel` |
 | `ui.panorama` | 360° capture screen, stitch progress/result page and 360° viewer | `SphereCaptureActivity`, `SphereGuideOverlay`, `PanoramaViewerActivity`, `SphereRenderer` |
 | `camera` | CameraX binding, capture, focus, zoom, and exposure controls; 360° capture camera with automatic exposure per shot | `CameraSession`, `PanoramaCamera` |
-| `data.local` | Photo import, local working files, export, and score history; 360° shot sets, stitching I/O and Photo Sphere metadata | `PhotoImport`, `PhotoStorage`, `AnalysisHistoryRepository`, `PanoramaStorage`, `PanoramaStitching`, `PanoramaXmp` |
+| `data.local` | Photo import, local working files, export, and score history; 360° shot sets, stitching I/O, the JNI bridge to the OpenCV blend (C++ in `app/src/main/cpp`) and Photo Sphere metadata | `PhotoImport`, `PhotoStorage`, `AnalysisHistoryRepository`, `PanoramaStorage`, `PanoramaStitching`, `NativeSphereBlend`, `PanoramaXmp` |
 | `data.ml` | On-device model inference with ONNX Runtime and the choice of model | `ShotScorer`, `ShotScorers`, `CropRankerScorer`, `CropRankerSpec` |
 | `data.remote` | Client for configured cloud composition requests | `DirectAiRequest`, `EnhancementClient` |
 | `domain.model` | Scoring result, composition/adjustment plan and 360° shot contracts | `ShotScore`, `ComposePlan`, `EnhancementSet` (legacy `AdjustmentPlan` remains for old edits), `SphereShot` |
