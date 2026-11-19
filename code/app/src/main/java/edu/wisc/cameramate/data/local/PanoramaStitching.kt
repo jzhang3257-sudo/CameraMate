@@ -26,6 +26,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -78,11 +79,27 @@ object PanoramaStitching {
             ensureActive()
             val stitcher = SphereStitcher(shots, manifest.fieldOfView, outWidth)
             stitcher.align(tick = { ensureActive() }, progress = { progress(0.2f + 0.3f * it.toFloat()) })
-            stitcher.prepareBlend(tick = { ensureActive() })
-            progress(0.6f)
             val bitmap = createBitmap(stitcher.outWidth, stitcher.outHeight)
+            val blender: String
+            var exposureGain = 1.0
             try {
-                renderInto(stitcher, bitmap) { progress(0.6f + 0.3f * it) }
+                if (NativeSphereBlend.available) {
+                    // OpenCV: colour gains per shot, graph-cut seams and multi-band blending (T-21).
+                    val (tanH, tanV) = stitcher.halfTangents
+                    val rotations = shots.indices.map { stitcher.rotation(it) }
+                    val gain = NativeSphereBlend.blend(shots, rotations, tanH, tanV, bitmap) { fraction ->
+                        progress(0.5f + 0.4f * fraction)
+                        isActive
+                    }
+                    ensureActive()
+                    exposureGain = checkNotNull(gain) { "Stitching stopped." }
+                    blender = "opencv"
+                } else {
+                    stitcher.prepareBlend(tick = { ensureActive() })
+                    progress(0.6f)
+                    renderInto(stitcher, bitmap) { progress(0.6f + 0.3f * it) }
+                    blender = "kotlin"
+                }
                 val jpeg = ByteArrayOutputStream(8 shl 20).also { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
                 ensureActive()
                 pending.writeBytes(PanoramaXmp.insert(jpeg, stitcher.outWidth, stitcher.outHeight))
@@ -91,7 +108,7 @@ object PanoramaStitching {
             }
             output.delete()
             check(pending.renameTo(output)) { "Could not save the 360° photo." }
-            writeReport(dir, stitcher, shots.size, System.currentTimeMillis() - started)
+            writeReport(dir, stitcher, shots.size, blender, exposureGain, System.currentTimeMillis() - started)
             progress(1f)
             output
         } catch (e: Throwable) {
@@ -182,13 +199,16 @@ object PanoramaStitching {
     }
 
     /** Records how the stitch went next to the photo, for testing and support. */
-    private fun writeReport(dir: File, stitcher: SphereStitcher, shots: Int, millis: Long) {
+    @Suppress("LongParameterList")
+    private fun writeReport(dir: File, stitcher: SphereStitcher, shots: Int, blender: String, exposureGain: Double, millis: Long) {
         val corrections = (0 until shots).map { Math.toDegrees(stitcher.correction(it).length) }
         val report = JSONObject()
             .put("version", 1)
             .put("width", stitcher.outWidth)
             .put("height", stitcher.outHeight)
             .put("millis", millis)
+            .put("blender", blender)
+            .put("exposureGain", exposureGain)
             .put("focalScale", stitcher.focalScale)
             .put("pairsMatched", stitcher.pairsMatched)
             .put("pairsTried", stitcher.pairsTried)

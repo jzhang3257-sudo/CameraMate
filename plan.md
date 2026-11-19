@@ -23,13 +23,12 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
-| — | No active task. Move the next task here from **Next** when work starts. | | | |
+| T-21 | Improve 360° stitching of plain ceilings and brightness after the second phone test | AC-16: OpenCV exposure compensation, graph-cut seams and multi-band blending on the phone, fed with the aligned poses, so white ceilings show no patches, stepped seams or a hard line at the straight-up shot | Junkai Zhang | `fix/T-21-opencv-stitching` |
 
 ## Next
 
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
-| T-21 | Improve 360° stitching of plain ceilings and brightness after the second phone test | AC-16: brightness gains and seam choice that work without texture, so white ceilings show no patches, stepped seams or a hard line at the straight-up shot | Junkai Zhang | — |
 | T-14 | Organize camera capture responsibilities | Reusable camera capture/preview components | Jingqi Xu | [#5](https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project/-/work_items/5) |
 
 These M2 tasks are queued in GitLab and should be moved into Active Tasks as capacity opens, keeping each member to no more than one or two active tasks.

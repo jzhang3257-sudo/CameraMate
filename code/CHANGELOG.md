@@ -4,6 +4,7 @@
 
 Newest first. Task details are in [plan.md](../plan.md) and test results in [docs/TESTING.md](../docs/TESTING.md).
 
+- **T-21 (!23, 2026-11-18):** 360° sets blended with OpenCV on the phone (colour gains per shot, graph-cut seams, multi-band blending), a dark result brightened, and every 360° shot exposed automatically as in the normal camera.
 - **T-20 (!20, 2026-11-17):** in-app 360° viewer (View in 360°, Open 360° photo, drag, pinch, double tap, Move phone); the photo picker opens once on repeated taps.
 - **T-19 (!19, 2026-11-17):** 360° seams chosen by graph cuts so objects stay whole, wider brightness blend, and plain shots follow their matched neighbours.
 - **T-18 (!18, 2026-11-16):** guided 360° capture and on-phone stitching into a 4096 × 2048 Photo Sphere JPEG.

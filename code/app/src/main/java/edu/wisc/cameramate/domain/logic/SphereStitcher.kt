@@ -136,6 +136,9 @@ class SphereStitcher(
 
     fun gain(index: Int): DoubleArray = gains[index].copyOf()
 
+    /** Tangents of half the horizontal and vertical field of view after the focal-length correction. */
+    val halfTangents: Pair<Double, Double> get() = halfTanH to halfTanV
+
     /** Runs pose, focal-length and colour alignment. [tick] is called often so the caller can cancel by throwing. */
     fun align(tick: () -> Unit = {}, progress: (Double) -> Unit = {}) {
         blend = null

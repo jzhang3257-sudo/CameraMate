@@ -20,7 +20,7 @@ package version **0.4 (versionCode 4)**. See [CHANGELOG.md](CHANGELOG.md) for th
 - **Choose photo** copies a selected image into app-private working storage without requiring camera access.
 - Resume the most recent working photo; retain selection and camera settings across activity recreation.
 - Display short advice and progress/cancellation controls instead of raw JSON or provider configuration.
-- **360°** (in Camera controls) plans shots over the whole sphere and takes each one automatically when the phone points at the next dot and is held steady, with Undo and exposure/white-balance lock where supported.
+- **360°** (in Camera controls) plans shots over the whole sphere and takes each one automatically when the phone points at the next dot and is held steady, with Undo; each shot is exposed automatically, as in the normal camera.
 - **Make 360° photo** stitches a complete set on the phone into a 4096 × 2048 photo with Photo Sphere metadata; **Save to Photos** and **Share** are explicit actions, and the shots can be shared as a ZIP.
 - **View in 360°** and **Open 360° photo** show a 360° photo as a sphere to look around by dragging, pinching or moving the phone.
 
@@ -31,6 +31,7 @@ AI Compose requires Internet access and sends a preview frame only after confirm
 ## Build and run
 
 Requires Android 10+ on the phone, JDK 17, Android SDK 36 and Gradle 8.13 (wrapper included).
+The 360° blend (T-21) is native code: Gradle installs NDK 27 and CMake 3.22.1 through the SDK manager if they are missing, and the first build downloads the OpenCV 4.14.0 Android SDK (about 320 MB) into `code/.opencv/`, checking its SHA-256. Later builds reuse it.
 Open this folder in Android Studio, configure the local SDK/JDK, and run the `app` debug configuration.
 
 ```powershell

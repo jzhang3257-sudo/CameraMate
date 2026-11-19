@@ -20,3 +20,5 @@ backend/.secrets/
 review-drafts/
 *.[zZ][hH]-[cC][nN].md
 *.[cC][nN].md
+.cxx/
+.opencv/
