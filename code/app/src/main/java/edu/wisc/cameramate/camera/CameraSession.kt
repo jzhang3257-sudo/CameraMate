@@ -17,6 +17,7 @@ import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
@@ -65,6 +66,11 @@ class CameraSession(private val context: Context) {
     private var capture: ImageCapture? = null
     private var previewUseCase: Preview? = null
 
+    private var owner: LifecycleOwner? = null
+    private var primary: CameraInfo? = null
+    private var wide: CameraInfo? = null
+    private var nativeScale = 1f
+
     /** Bumped on every successful [bind] and every [close]; lets the host drop stale results. */
     var generation: Int = 0
         private set
@@ -96,6 +102,21 @@ class CameraSession(private val context: Context) {
             .setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0).build()
         cameraProvider.unbindAll()
         camera = cameraProvider.bindToLifecycle(owner, selectorFor(lensFacing), preview, imageCapture)
+        this.owner = owner
+        val main = checkNotNull(camera).cameraInfo
+        primary = main
+        nativeScale = 1f
+        val mainMin = main.zoomState.value?.minZoomRatio ?: 1f
+        // Some phones expose the ultrawide as a separate CameraX camera.
+        wide = if (lensFacing == CameraSelector.LENS_FACING_BACK && mainMin > 0.5f) {
+            selectorFor(lensFacing).filter(cameraProvider.availableCameraInfos)
+                .filter { candidate ->
+                    val scale = candidate.intrinsicZoomRatio
+                    val limits = candidate.zoomState.value
+                    scale > 0 && scale < 1 && limits != null &&
+                        scale * limits.minZoomRatio < mainMin && scale * limits.maxZoomRatio >= mainMin
+                }.minByOrNull { it.intrinsicZoomRatio * it.zoomState.value!!.minZoomRatio }
+        } else null
         capture = imageCapture
         previewUseCase = preview
         effective = CameraAdjustments(1.0, 0.0, null)
@@ -107,6 +128,9 @@ class CameraSession(private val context: Context) {
         // Unbind only this screen's use cases: another screen (360° capture) may already own the camera.
         listOfNotNull<androidx.camera.core.UseCase>(previewUseCase, capture).takeIf { it.isNotEmpty() }
             ?.let { provider?.unbind(*it.toTypedArray()) }
+        owner = null
+        primary = null
+        wide = null
         camera = null
         capture = null
         previewUseCase = null
@@ -137,9 +161,11 @@ class CameraSession(private val context: Context) {
         val zoom = info.zoomState.value
         val exposure = info.exposureState
         val focus = manualFocusLimit(active)
-        return JSONObject().put("zoomMin", zoom?.minZoomRatio ?: 1f)
-            .put("zoomMax", zoom?.maxZoomRatio ?: 1f)
-            .put("zoomCurrent", zoom?.zoomRatio ?: 1f)
+        val primaryZoom = primary?.zoomState?.value
+        val wideMin = wide?.let { it.zoomState.value?.minZoomRatio?.times(it.intrinsicZoomRatio) }
+        return JSONObject().put("zoomMin", wideMin ?: primaryZoom?.minZoomRatio ?: 1f)
+            .put("zoomMax", primaryZoom?.maxZoomRatio ?: 1f)
+            .put("zoomCurrent", (zoom?.zoomRatio ?: 1f) * nativeScale)
             .put("exposureSupported", exposure.isExposureCompensationSupported)
             .put("exposureMinEv", exposure.exposureCompensationRange.lower * exposure.exposureCompensationStep.toDouble())
             .put("exposureMaxEv", exposure.exposureCompensationRange.upper * exposure.exposureCompensationStep.toDouble())
@@ -305,10 +331,34 @@ class CameraSession(private val context: Context) {
         return results
     }
 
+    private fun cameraForZoom(value: Double): Camera? {
+        val active = camera ?: return null
+        val main = primary ?: return active
+        val alternate = wide ?: return active
+        val mainMin = main.zoomState.value?.minZoomRatio ?: return active
+        val target = if (value < mainMin) alternate else main
+        val scale = if (target === main) 1f else alternate.intrinsicZoomRatio
+        if (scale == nativeScale) return active
+        val provider = provider ?: return active
+        val lifecycle = owner ?: return active
+        val preview = previewUseCase ?: return active
+        val image = capture ?: return active
+        provider.unbind(preview, image)
+        camera = try {
+            provider.bindToLifecycle(lifecycle, target.cameraSelector, preview, image)
+        } catch (failure: IllegalArgumentException) {
+            wide = null
+            nativeScale = 1f
+            return provider.bindToLifecycle(lifecycle, main.cameraSelector, preview, image).also { camera = it }
+        }
+        nativeScale = scale
+        return camera
+    }
+
     fun previewZoom(value: Double) {
-        val active = camera ?: return
+        val active = cameraForZoom(value) ?: return
         val bounds = active.cameraInfo.zoomState.value ?: return
-        active.cameraControl.setZoomRatio(value.toFloat().coerceIn(bounds.minZoomRatio, bounds.maxZoomRatio))
+        active.cameraControl.setZoomRatio((value.toFloat() / nativeScale).coerceIn(bounds.minZoomRatio, bounds.maxZoomRatio))
     }
 
     /** Applies one zoom ratio, leaving an active focus/metering request untouched. */
@@ -324,18 +374,18 @@ class CameraSession(private val context: Context) {
      * running focus/metering request alone instead of clearing capture request options.
      */
     suspend fun apply(values: CameraAdjustments, resetFocus: Boolean = true): JSONArray {
-        val active = checkNotNull(camera) { "Camera is not ready." }
+        val active = checkNotNull(cameraForZoom(values.zoomRatio)) { "Camera is not ready." }
         val results = JSONArray()
         val zoom = active.cameraInfo.zoomState.value
         if (zoom == null || zoom.minZoomRatio == zoom.maxZoomRatio) {
             results.put(result("zoomRatio", values.zoomRatio, null, "unsupported"))
         } else {
-            val target = values.zoomRatio.toFloat().coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
+            val target = (values.zoomRatio.toFloat() / nativeScale).coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
             results.put(
-                attempt("zoomRatio", values.zoomRatio, target.toDouble()) {
+                attempt("zoomRatio", values.zoomRatio, (target * nativeScale).toDouble()) {
                     active.cameraControl.setZoomRatio(target).await()
                     // The future completes only when the repeating capture result contains this ratio.
-                    val actual = target.toDouble()
+                    val actual = (target * nativeScale).toDouble()
                     effective = effective.copy(zoomRatio = actual)
                     actual
                 }

@@ -98,7 +98,7 @@ internal class CameraZoomControl(context: Context) : View(context) {
         low = minimum
         high = maximum
         if (!tracking) ratio = current.coerceIn(low, high)
-        presets = (listOf(low, 1.0, 2.0, 5.0) + high).filter { it in low..high }.distinct().sorted()
+        presets = listOf(0.5, 1.0, 2.0, 5.0, 10.0).filter { it in low..high }
         isEnabled = enabled && high > low
         contentDescription = "Zoom ${label(ratio)}"
         invalidate()
@@ -114,6 +114,7 @@ internal class CameraZoomControl(context: Context) : View(context) {
     }
 
     override fun performClick(): Boolean {
+        if (presets.isEmpty() || !isEnabled) return false
         super.performClick()
         commitZoom(presets.firstOrNull { it > ratio + 0.01 } ?: presets.first())
         return true
@@ -142,7 +143,7 @@ internal class CameraZoomControl(context: Context) : View(context) {
                 if (dragging) {
                     dragging = false
                     commitZoom(ratio)
-                } else if (event.x < width / 2f - 22 * density) {
+                } else if (presets.isNotEmpty() && event.x < width / 2f - 22 * density) {
                     commitZoom(presets.lastOrNull { it < ratio - 0.01 } ?: presets.last())
                 } else performClick()
                 invalidate()
