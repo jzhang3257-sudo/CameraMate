@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -64,6 +66,27 @@ class MainActivity : ComponentActivity() {
     }
     private lateinit var camera: CameraSession
     private lateinit var screen: CameraScreen
+    private var captureRotation: Int? = null
+    /* Generated with the assistance of OpenAI Codex */
+    private val orientationListener by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                val displayRotation = screen.display?.rotation ?: Surface.ROTATION_0
+                screen.overlay.horizonDegrees = if (orientation == ORIENTATION_UNKNOWN) null else
+                    (-orientation - displayRotation * 90).toFloat()
+                // Leave a dead band around diagonals so small movements don't flip the icons.
+                val rotation = when (orientation) {
+                    in 0..30, in 330..359 -> Surface.ROTATION_0
+                    in 60..120 -> Surface.ROTATION_270
+                    in 150..210 -> Surface.ROTATION_180
+                    in 240..300 -> Surface.ROTATION_90
+                    else -> return
+                }
+                captureRotation = rotation
+                screen.setControlRotation(((rotation - displayRotation + 4) % 4) * 90f)
+            }
+        }
+    }
     private var ready = false
     private var busy = false
     private var work: Job? = null
@@ -187,6 +210,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (orientationListener.canDetectOrientation()) orientationListener.enable()
         if (hasPermission() && screen.isPermissionPage) screen.closePage()
         resumeCamera()
     }
@@ -208,6 +232,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        orientationListener.disable()
+        screen.overlay.horizonDegrees = null
         val cameraWasReady = ready
         ready = false
         if (busy) session.message = "Paused. Your photo and previous edit are safe. Try again when ready."
@@ -301,6 +327,11 @@ class MainActivity : ComponentActivity() {
                 },
                 grid = {
                     session.grid = !session.grid
+                    render()
+                },
+                levelAvailable = orientationListener.canDetectOrientation(),
+                level = {
+                    session.levelEnabled = !session.levelEnabled
                     render()
                 },
                 choose = { choosePhoto() }, enhance = ::enhance, beautify = ::beautify,
@@ -578,7 +609,7 @@ class MainActivity : ComponentActivity() {
         // AC-04: taking a photo cancels a pending score.
         cancelScoring()
         val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
-        camera.takePhoto(directory.resolve("original.jpg"), screen.preview)
+        camera.takePhoto(directory.resolve("original.jpg"), screen.preview, captureRotation)
         selectPhoto(directory, false)
     }
 

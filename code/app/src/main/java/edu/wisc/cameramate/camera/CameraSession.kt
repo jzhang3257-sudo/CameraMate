@@ -152,11 +152,13 @@ class CameraSession(private val context: Context) {
     }
 
     /* Generated with the assistance of OpenAI Codex */
-    suspend fun takePhoto(file: File, view: PreviewView) {
+    suspend fun takePhoto(file: File, view: PreviewView, captureRotation: Int?) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
-        useCase.targetRotation = view.display?.rotation ?: Surface.ROTATION_0
+        val displayRotation = view.display?.rotation ?: Surface.ROTATION_0
+        useCase.targetRotation = captureRotation ?: displayRotation
         check(view.width > 0 && view.height > 0) { "Viewfinder is not laid out." }
-        useCase.setCropAspectRatio(Rational(view.width, view.height))
+        val sideways = (useCase.targetRotation - displayRotation) % 2 != 0
+        useCase.setCropAspectRatio(if (sideways) Rational(view.height, view.width) else Rational(view.width, view.height))
         suspendCancellableCoroutine { continuation ->
             useCase.takePicture(
                 ImageCapture.OutputFileOptions.Builder(file).build(),

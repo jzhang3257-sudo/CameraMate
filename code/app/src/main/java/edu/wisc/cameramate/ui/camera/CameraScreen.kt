@@ -217,6 +217,18 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         visibility = GONE
     }
     private val zoomRow = LinearLayout(context).apply { gravity = Gravity.CENTER }
+    private var controlRotation = 0f
+
+    fun setControlRotation(degrees: Float) {
+        if (controlRotation == degrees) return
+        controlRotation = degrees
+        applyControlRotation()
+    }
+
+    private fun applyControlRotation() {
+        for (i in 0 until cameraControls.childCount) cameraControls.getChildAt(i).rotation = controlRotation
+        for (i in 0 until zoomRow.childCount) zoomRow.getChildAt(i).rotation = controlRotation
+    }
     private var currentEvents: Events? = null
     private var gesturesEnabled = false
     private var zoomAtGesture = 1.0
@@ -1138,8 +1150,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 )
             }
         }
+        applyControlRotation()
         overlay.visibility = if (live) VISIBLE else GONE
         overlay.grid = model.grid
+        overlay.levelEnabled = live && model.levelEnabled && events.levelAvailable
         renderPresentation(model, busy, ready, hasEdit, live)
         renderProgress(busy, scoringState == ScoringState.Loading && (model.original != null && !model.liveResult || !model.liveGuidance))
         renderScore(model, busy, ready, live, scoringState)
@@ -1614,6 +1628,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val flip: () -> Unit,
         val flash: () -> Unit,
         val grid: () -> Unit,
+        val levelAvailable: Boolean,
+        val level: () -> Unit,
         val choose: () -> Unit,
         val enhance: () -> Unit,
         val beautify: () -> Unit,
