@@ -201,7 +201,14 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private val guidanceModes = LinearLayout(context).apply { gravity = Gravity.CENTER }
     private val tabs = LinearLayout(context)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
-    private val body = LinearLayout(context)
+    private val body = object : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (shownSource == "camera") {
+                measureCameraLayout(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec), orientation == HORIZONTAL)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
     private val page = LinearLayout(context).apply {
         orientation = VERTICAL
         visibility = GONE
@@ -1222,6 +1229,26 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         if (w != oldw || h != oldh) updateLayout(w > h)
     }
 
+    private fun measureCameraLayout(width: Int, height: Int, wide: Boolean) {
+        val gap = if (wide) 0 else (width / 24).coerceAtMost(dp(18))
+        val controlsHeight = if (message.visibility == VISIBLE) dp(147) else dp(125)
+        val availableWidth = if (wide) width - dp(300) else width
+        val availableHeight = if (wide) height else height - gap - controlsHeight
+        val (w, h) = edu.wisc.cameramate.domain.logic.PhotoAspect.fit(availableWidth, availableHeight, wide)
+        (frame.layoutParams as LayoutParams).apply {
+            this.width = w
+            this.height = h
+            weight = 0f
+            topMargin = gap
+            gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+        }
+        if (!wide) (rail.layoutParams as LayoutParams).apply {
+            this.height = 0
+            weight = 1f
+            topMargin = ((availableHeight - h) / 6).coerceIn(0, dp(14))
+        }
+    }
+
     private fun updateLayout(wide: Boolean) {
         body.orientation = if (wide) HORIZONTAL else VERTICAL
         val railHeight = if (message.visibility == VISIBLE) 147 else 125
@@ -1639,7 +1666,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             return
         }
         quickActions.addView(
-            button("", false, events.choose).apply {
+            ImageButton(context).apply {
+                setImageResource(android.R.drawable.ic_menu_gallery)
+                setColorFilter(Color.WHITE)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setOnClickListener { events.choose() }
                 contentDescription = "Choose photo"
                 background = GradientDrawable().apply {
                     setColor(Color.rgb(80, 108, 118))
@@ -1647,7 +1678,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                     setStroke(dp(1), Color.WHITE)
                 }
             },
-            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(54) }
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(12) }
         )
         quickActions.addView(
             FrameLayout(context).apply {

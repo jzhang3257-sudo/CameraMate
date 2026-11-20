@@ -179,6 +179,14 @@ class CameraSession(private val context: Context) {
                             image.imageInfo.sensorToBufferTransformMatrix.mapRect(region)
                             val crop = Rect().also { region.round(it) }
                             check(crop.intersect(image.cropRect)) { "Capture does not cover the viewfinder." }
+                            // Mapping to sensor pixels can round the frame edges independently.
+                            val (width, height) = edu.wisc.cameramate.domain.logic.PhotoAspect.fit(
+                                crop.width(), crop.height(), crop.width() > crop.height()
+                            )
+                            check(width > 0 && height > 0)
+                            val left = crop.left + (crop.width() - width) / 2
+                            val top = crop.top + (crop.height() - height) / 2
+                            crop.set(left, top, left + width, top + height)
                             val buffer = image.planes[0].buffer
                             FramedJpeg(ByteArray(buffer.remaining()).also { buffer.get(it) }, crop, image.imageInfo.rotationDegrees)
                         })
