@@ -469,6 +469,12 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         set(value) {
             savedState["grid"] = value
         }
+    /* Generated with the assistance of OpenAI Codex */
+    var levelEnabled: Boolean
+        get() = savedState["levelEnabled"] ?: false
+        set(value) {
+            savedState["levelEnabled"] = value
+        }
     var composeAdvice: String
         get() = savedState["composeAdvice"] ?: ""
         set(value) {
