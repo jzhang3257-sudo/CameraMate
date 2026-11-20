@@ -1556,7 +1556,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
         guidanceModes.visibility = if (live) VISIBLE else GONE
-        guidanceModes.setBackgroundColor(Color.BLACK)
         guidanceModes.select = events.mode
         guidanceModes.bind(model.liveGuidance, !busy)
     }
