@@ -196,6 +196,57 @@ class ShotScoringTest {
         assertEquals("unit", score.modelVersion)
     }
 
+    private fun stripes(width: Int, height: Int, period: Int) =
+        IntArray(width * height) { grey(if ((it % width) / period % 2 == 0) 40 else 210) }
+
+    private fun smooth(width: Int, height: Int) =
+        IntArray(width * height) { grey(60 + 120 * (it % width) / width) }
+
+    @Test
+    fun sharpEdgesScoreHigherThanSmoothGradient() {
+        val sharp = ShotScoring.sharpness(stripes(64, 64, 2), 64, 64)
+        val blurry = ShotScoring.sharpness(smooth(64, 64), 64, 64)
+        assertEquals(10.0, sharp, 0.0)
+        assertEquals(0.0, blurry, 0.0)
+    }
+
+    @Test
+    fun withoutSharpnessOverallStaysMeanOfThree() {
+        val raw = FloatArray(boxes.size) { 3.0f }
+        val light = ShotScoring.Lighting(4.0, LightingIssue.FLAT, 0.0)
+        val three = assemble(raw, light, phone)
+        assertNull(three.sharpness)
+        assertEquals(6.7, three.overall, 1e-9)
+    }
+
+    @Test
+    fun blurryPhotoMakesSharpnessTheFirstThingToFix() {
+        val raw = FloatArray(boxes.size) { 3.0f }
+        val score = ShotScoring.assemble(boxes, raw, goodLight, null, calibration, sharpness = 2.0)
+        assertEquals(2.0, score.sharpness!!, 0.0)
+        // Below the sharpness gate the overall is the sharpness score itself.
+        assertEquals(2.0, score.overall, 1e-9)
+        assertEquals(ScoreDimension.SHARPNESS, score.priority)
+        assertEquals(2.0, score.scoreOf(ScoreDimension.SHARPNESS), 0.0)
+    }
+
+    @Test
+    fun sharpPhotoIsScoredOnTheOtherThree() {
+        val raw = FloatArray(boxes.size) { 3.0f }
+        val score = ShotScoring.assemble(boxes, raw, goodLight, null, calibration, sharpness = 9.0)
+        // Lighting 9, composition 6, framing 10: sharpness passes and does not enter the average.
+        assertEquals(8.3, score.overall, 1e-9)
+        assertEquals(ScoreDimension.COMPOSITION, score.priority)
+    }
+
+    @Test
+    fun sharpnessExactlyAtGatePasses() {
+        val raw = FloatArray(boxes.size) { 3.0f }
+        val score = ShotScoring.assemble(boxes, raw, goodLight, null, calibration, sharpness = 4.0)
+        assertEquals(8.3, score.overall, 1e-9)
+        assertEquals(ScoreDimension.COMPOSITION, score.priority)
+    }
+
     @Test
     fun invalidCalibrationIsRejected() {
         assertThrows(IllegalArgumentException::class.java) { ShotScoring.Calibration("bad", 4.0, 1.5, 0.15, 8.0) }

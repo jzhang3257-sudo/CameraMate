@@ -20,6 +20,7 @@ object ScoreText {
             ScoreDimension.LIGHTING -> R.string.score_lighting
             ScoreDimension.COMPOSITION -> R.string.score_composition
             ScoreDimension.FRAMING -> R.string.score_framing
+            ScoreDimension.SHARPNESS -> R.string.score_sharpness
         }
     )
 
@@ -50,6 +51,7 @@ object ScoreText {
                 score.moves.isEmpty() -> context.getString(R.string.advice_fill_frame)
                 else -> moves(context, score.moves) + "."
             }
+            ScoreDimension.SHARPNESS -> context.getString(R.string.advice_sharpness)
         }
         return if (fixHelps(score)) context.getString(R.string.advice_with_fix, text) else text
     }
@@ -57,7 +59,11 @@ object ScoreText {
     /** Mention Fix it only when the fix addresses the Start here dimension (exposure for lighting, zoom otherwise). */
     private fun fixHelps(score: ShotScore): Boolean {
         val camera = score.camera ?: return false
-        return if (score.priority == ScoreDimension.LIGHTING) camera.exposureEv != null else camera.zoomRatio != null
+        return when (score.priority) {
+            ScoreDimension.LIGHTING -> camera.exposureEv != null
+            ScoreDimension.SHARPNESS -> false
+            else -> camera.zoomRatio != null
+        }
     }
 
     fun startHere(context: Context, score: ShotScore): String = context.getString(

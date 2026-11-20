@@ -78,7 +78,9 @@ class CropRankerScorer(private val assets: AssetManager, private val spec: CropR
                 small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
                 val light = ShotScoring.lighting(ShotScoring.lightStats(pixels))
                 val boxes = ShotScoring.candidates()
-                val result = ShotScoring.assemble(boxes, infer(small, boxes), light, limits, spec.calibration)
+                // Sharpness is scored for saved photos only; Live frames keep the original three dimensions.
+                val sharp = if (limits == null) ShotScoring.sharpness(pixels, small.width, small.height) else null
+                val result = ShotScoring.assemble(boxes, infer(small, boxes), light, limits, spec.calibration, sharp)
                 Log.i(TAG, "Scored ${boxes.size} views with ${spec.calibration.modelVersion} in ${SystemClock.elapsedRealtime() - started} ms")
                 result
             } finally {
