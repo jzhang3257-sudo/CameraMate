@@ -198,7 +198,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
     private val quickActions = FrameLayout(context)
     private var actionMode = ""
-    private val guidanceModes = LinearLayout(context).apply { gravity = Gravity.CENTER }
+    private val guidanceModes = CameraModeStrip(context)
     private val tabs = LinearLayout(context)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
     private val body = object : LinearLayout(context) {
@@ -342,7 +342,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
         visibility = GONE
     }
-    private val zoomRow = LinearLayout(context).apply { gravity = Gravity.CENTER }
+    private val zoomRow = CameraZoomControl(context)
     private var controlRotation = 0f
     private var targetRotation = 0f
     private var turnAnimator: ValueAnimator? = null
@@ -364,7 +364,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     private fun applyControlRotation() {
         for (i in 0 until cameraControls.childCount) cameraControls.getChildAt(i).rotation = controlRotation
-        for (i in 0 until zoomRow.childCount) zoomRow.getChildAt(i).rotation = controlRotation
+        zoomRow.angle = controlRotation
     }
     private var currentEvents: Events? = null
     private var gesturesEnabled = false
@@ -445,7 +445,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 rightMargin = dp(8)
             }
         )
-        frame.addView(zoomRow, FrameLayout.LayoutParams(-1, dp(42), Gravity.BOTTOM))
+        frame.addView(zoomRow, FrameLayout.LayoutParams(-1, -1))
         overlay.setOnTouchListener { _, event ->
             if (gesturesEnabled) {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) multiTouchGesture = false
@@ -1289,33 +1289,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             renderControlsPanel(model, events)
         }
         renderControlsPanel(model, events)
-        zoomRow.removeAllViews()
         zoomRow.visibility = if (live) VISIBLE else GONE
-        if (live) {
-            listOf(0.5, 1.0, 2.0, 5.0).forEach { value ->
-                val selected = kotlin.math.abs(model.desiredCamera.zoomRatio - value) < 0.05
-                zoomRow.addView(
-                    button(
-                        if (value == 1.0) "1×" else if (value == 0.5) ".5" else value.toInt().toString(),
-                        false
-                    ) { events.zoom(value) }.apply {
-                        textSize = 10f
-                        setTextColor(if (selected) Color.rgb(127, 224, 200) else Color.WHITE)
-                        background = GradientDrawable().apply {
-                            setColor(Color.rgb(12, 21, 26))
-                            shape = GradientDrawable.OVAL
-                        }
-                        isEnabled = gesturesEnabled && value in model.zoomMin..model.zoomMax
-                        alpha = if (isEnabled) 1f else 0.5f
-                        contentDescription = String.format(Locale.US, "Zoom %.1f times", value)
-                    },
-                    LayoutParams(dp(32), dp(32)).apply {
-                        leftMargin = dp(4)
-                        rightMargin = dp(4)
-                    }
-                )
-            }
-        }
+        zoomRow.commitZoom = events.zoom
+        zoomRow.previewZoom = events.previewZoom
+        zoomRow.bind(model.zoomMin, model.zoomMax, model.desiredCamera.zoomRatio, gesturesEnabled)
         applyControlRotation()
         overlay.visibility = if (live) VISIBLE else GONE
         overlay.grid = model.grid
@@ -1578,39 +1555,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
-        guidanceModes.removeAllViews()
         guidanceModes.visibility = if (live) VISIBLE else GONE
-        if (!live) return
-        val segment = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(29, 42, 48))
-                cornerRadius = dp(22).toFloat()
-            }
-        }
-        listOf(false, true).forEach { liveMode ->
-            segment.addView(
-                button(
-                    context.getString(if (liveMode) R.string.guidance_live else R.string.guidance_manual),
-                    false
-                ) { events.mode(liveMode) }.apply {
-                    isEnabled = !busy
-                    isSelected = model.liveGuidance == liveMode
-                    textSize = 12f
-                    if (isSelected) {
-                        setTextColor(Color.rgb(12, 21, 26))
-                        background = GradientDrawable().apply {
-                            setColor(Color.rgb(228, 238, 241))
-                            cornerRadius = dp(25).toFloat()
-                        }
-                    } else {
-                        background = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
-                    }
-                },
-                LayoutParams(dp(76), dp(36))
-            )
-        }
-        guidanceModes.addView(segment, LayoutParams(dp(152), dp(38)))
+        guidanceModes.setBackgroundColor(Color.BLACK)
+        guidanceModes.select = events.mode
+        guidanceModes.bind(model.liveGuidance, !busy)
     }
 
     private fun renderQuickActions(model: SessionViewModel, busy: Boolean, ready: Boolean, live: Boolean, events: Events) {
@@ -1678,7 +1626,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                     setStroke(dp(1), Color.WHITE)
                 }
             },
-            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(12) }
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(12) }
         )
         quickActions.addView(
             FrameLayout(context).apply {
@@ -1708,7 +1656,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 false,
                 if (model.liveGuidance) events.pauseGuidance else ::toggleScoreCard
             ).apply { isEnabled = ready },
-            FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(30) }
+            FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) }
         )
     }
 
@@ -1796,6 +1744,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val mode: (Boolean) -> Unit,
         val pauseGuidance: () -> Unit,
         val zoom: (Double) -> Unit,
+        val previewZoom: (Double) -> Unit,
         val exposure: (Double) -> Unit,
         val focus: (FocusPoint) -> Unit,
         val flip: () -> Unit,

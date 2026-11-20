@@ -334,6 +334,7 @@ class MainActivity : ComponentActivity() {
                 capture = ::requestCapture, compose = ::compose, score = { scoreCurrent(recordHistory = true) },
                 mode = ::selectGuidanceMode,
                 pauseGuidance = ::toggleLiveGuidance,
+                previewZoom = camera::previewZoom,
                 zoom = { value ->
                     cameraAction("Changing framing...") {
                         camera.cancelFocus()

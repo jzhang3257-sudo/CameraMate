@@ -305,6 +305,12 @@ class CameraSession(private val context: Context) {
         return results
     }
 
+    fun previewZoom(value: Double) {
+        val active = camera ?: return
+        val bounds = active.cameraInfo.zoomState.value ?: return
+        active.cameraControl.setZoomRatio(value.toFloat().coerceIn(bounds.minZoomRatio, bounds.maxZoomRatio))
+    }
+
     /** Applies one zoom ratio, leaving an active focus/metering request untouched. */
     suspend fun setZoom(value: Double): JSONArray = only("zoomRatio", apply(effective.copy(zoomRatio = value), resetFocus = false))
 
