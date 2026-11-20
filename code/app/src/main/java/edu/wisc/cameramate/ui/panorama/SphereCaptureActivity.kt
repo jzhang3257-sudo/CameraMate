@@ -47,10 +47,14 @@ import edu.wisc.cameramate.data.local.NotPanoramaException
 import edu.wisc.cameramate.data.local.PanoramaCameraInfo
 import edu.wisc.cameramate.data.local.PanoramaStitching
 import edu.wisc.cameramate.data.local.PanoramaStorage
+import edu.wisc.cameramate.data.local.TourStorage
 import edu.wisc.cameramate.domain.logic.AimState
 import edu.wisc.cameramate.domain.logic.CaptureGate
 import edu.wisc.cameramate.domain.logic.PhoneOrientation
 import edu.wisc.cameramate.domain.logic.SpherePlanner
+import edu.wisc.cameramate.domain.logic.Tour
+import edu.wisc.cameramate.domain.logic.TourSpot
+import edu.wisc.cameramate.domain.logic.WalkThrough
 import edu.wisc.cameramate.domain.logic.nearestPending
 import edu.wisc.cameramate.domain.model.ShotPose
 import edu.wisc.cameramate.domain.model.SphereShot
@@ -81,6 +85,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private lateinit var hint: TextView
     private lateinit var startButton: Button
     private lateinit var openButton: Button
+    private lateinit var toursButton: Button
 
     /** T-20: the system photo picker shares only the photo the user chooses. */
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -101,6 +106,9 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private var ready = false
     private var binding: Job? = null
     private var hintRes = R.string.sphere_starting
+
+    /** Shown instead of [hintRes] when set (a hint with a number in it). */
+    private var hintText: String? = null
     private var sensorRegistered = false
 
     private lateinit var stitchPanel: FrameLayout
@@ -221,6 +229,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         if (!model.started) {
             overlay.aim = AimState.MOVE_TO_TARGET
             overlay.invalidate()
+            if (model.settingSpot) aimAtFloor(axis)
             return
         }
         val next = nearestPending(model.targets, model.capturedTargets, axis, model.startYawDeg)
@@ -249,6 +258,91 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
+    /** T-23: while the next spot is being set, says how far away the floor under the centre ring is. */
+    private fun aimAtFloor(axis: edu.wisc.cameramate.domain.model.Vec3) {
+        val distance = WalkThrough.floorDistance(PhoneOrientation.pitchDeg(axis))
+        val text = distance?.let { getString(R.string.tour_aim_distance, it) }
+        if (text != hintText) {
+            hintText = text
+            hint.text = text ?: getString(R.string.tour_aim)
+        }
+        val enabled = distance != null && ready
+        if (startButton.isEnabled != enabled) {
+            startButton.isEnabled = enabled
+            startButton.alpha = if (enabled) 1f else 0.4f
+        }
+    }
+
+    /** T-23: records the floor spot under the centre ring as where the next spot of the walk-through will be. */
+    private fun setSpot() {
+        val tour = model.tour ?: return
+        val axis = PhoneOrientation.cameraAxis(matrix)
+        val distance = WalkThrough.floorDistance(PhoneOrientation.pitchDeg(axis)) ?: return
+        val last = tour.spots.last()
+        model.pendingSpot = WalkThrough.step(last.x, last.y, PhoneOrientation.yawDeg(axis), distance)
+        model.settingSpot = false
+        hintText = null
+        hintRes = R.string.tour_walk_there
+        render()
+    }
+
+    /** T-23: starts a walk-through with the spot just made, or keeps the current one, and sets up the next spot. */
+    private fun addNextSpot() {
+        val dir = model.sessionDir ?: return
+        val tour = model.tour ?: Tour(TourStorage.newId(), System.currentTimeMillis(), listOf(TourSpot(dir.name, model.startYawDeg, 0.0, 0.0)))
+        model.tour = tour
+        lifecycleScope.launch {
+            runCatching { TourStorage.save(this@SphereCaptureActivity, tour) }
+            model.reset()
+            model.settingSpot = true
+            hintText = null
+            hintRes = R.string.tour_aim
+            render()
+        }
+    }
+
+    /** T-23: adds the spot whose photo was just made to the walk-through, once. */
+    private fun addMadeSpot() {
+        val tour = model.tour ?: return
+        val dir = model.sessionDir ?: return
+        val at = model.pendingSpot ?: return
+        if (tour.spots.any { it.folder == dir.name }) return
+        val updated = tour.copy(spots = tour.spots + TourSpot(dir.name, model.startYawDeg, at.first, at.second))
+        model.tour = updated
+        model.pendingSpot = null
+        lifecycleScope.launch {
+            try {
+                TourStorage.save(this@SphereCaptureActivity, updated)
+                Toast.makeText(this@SphereCaptureActivity, getString(R.string.tour_spot_added, updated.spots.size), Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(this@SphereCaptureActivity, R.string.tour_save_error, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** T-23: lists the saved walk-throughs and opens the one picked. */
+    private fun openTours() {
+        lifecycleScope.launch {
+            val tours = runCatching { TourStorage.list(this@SphereCaptureActivity) }.getOrDefault(emptyList())
+            if (tours.isEmpty()) {
+                Toast.makeText(this@SphereCaptureActivity, R.string.tour_list_empty, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+            val labels = tours.map {
+                resources.getQuantityString(R.plurals.tour_list_item, it.spots.size, format.format(java.util.Date(it.createdAtMillis)), it.spots.size)
+            }
+            val context = this@SphereCaptureActivity
+            AlertDialog.Builder(context)
+                .setTitle(R.string.tour_list_title)
+                .setItems(labels.toTypedArray()) { _, which -> startActivity(TourViewerActivity.intent(context, tours[which].id)) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
     private fun vibrateShot() {
         overlay.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
     }
@@ -265,6 +359,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun start() {
+        if (model.settingSpot) return setSpot()
         if (!ready || !hasPose || model.started) return
         val axis = PhoneOrientation.cameraAxis(matrix)
         if (abs(PhoneOrientation.pitchDeg(axis)) > MAX_START_PITCH_DEG) {
@@ -382,7 +477,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     /** Stitches on the phone (AC-16). The camera and sensor are switched off meanwhile to leave memory for stitching. */
     private fun beginStitch() {
         if (!model.complete) return
-        unregisterSensor()
+        // The rotation sensor stays on (T-23): a walk-through relies on its heading carrying over from one spot to the next.
         stopCamera()
         model.startStitch()
     }
@@ -405,13 +500,20 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 addStitchAction(getString(R.string.sphere_stitch_cancel), false) { cancelStitch() }
             }
             is StitchState.Done -> {
+                addMadeSpot()
                 stitchTitle.setText(R.string.sphere_stitch_done_title)
                 stitchStatus.setText(R.string.sphere_stitch_done)
                 stitchProgress.visibility = View.GONE
                 stitchImage.visibility = View.VISIBLE
                 showStitchPreview(state.photo)
+                // T-23: a walk-through of several spots.
+                val tour = model.tour
+                if (tour != null && tour.spots.size >= 2) {
+                    addStitchAction(getString(R.string.tour_view, tour.spots.size), true) { startActivity(TourViewerActivity.intent(this, tour.id)) }
+                }
+                addStitchAction(getString(R.string.tour_add_spot), tour == null || tour.spots.size < 2) { addNextSpot() }
                 // T-20: look around the result inside the app.
-                addStitchAction(getString(R.string.sphere_view_360), true) {
+                addStitchAction(getString(R.string.sphere_view_360), false) {
                     startActivity(PanoramaViewerActivity.intent(this, state.photo))
                 }
                 addStitchAction(getString(if (state.saved) R.string.sphere_saved else R.string.sphere_save_photos), false) { savePhoto(state.photo) }
@@ -545,8 +647,9 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun setHint(res: Int) {
-        if (hintRes == res) return
+        if (hintRes == res && hintText == null) return
         hintRes = res
+        hintText = null
         hint.setText(res)
     }
 
@@ -559,16 +662,20 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         overlay.invalidate()
         count.text = if (started) getString(R.string.sphere_count, model.shots.size, model.targets.size) else ""
         if (sensor == null) hintRes = R.string.sphere_no_sensor else if (model.complete) hintRes = R.string.sphere_done_hint
-        hint.setText(hintRes)
+        val text = hintText
+        if (text != null) hint.text = text else hint.setText(hintRes)
         startButton.visibility = if (started) android.view.View.GONE else android.view.View.VISIBLE
-        startButton.isEnabled = ready && sensor != null
-        openButton.visibility = startButton.visibility
+        startButton.setText(if (model.settingSpot) R.string.tour_set_spot else R.string.sphere_start)
+        startButton.isEnabled = ready && sensor != null && (!model.settingSpot || hintText != null)
+        // While a walk-through is being made, the next spot comes first; opening photos waits.
+        openButton.visibility = if (started || model.tour != null) android.view.View.GONE else android.view.View.VISIBLE
+        toursButton.visibility = openButton.visibility
         undoButton.visibility = if (started) android.view.View.VISIBLE else android.view.View.GONE
         undoButton.isEnabled = model.shots.isNotEmpty() && !model.capturing
         finishButton.visibility = if (started) android.view.View.VISIBLE else android.view.View.GONE
         finishButton.isEnabled = model.complete && !model.capturing
         // The custom backgrounds have no disabled state, so dim disabled buttons explicitly.
-        listOf(startButton, openButton, undoButton, finishButton).forEach { it.alpha = if (it.isEnabled) 1f else 0.4f }
+        listOf(startButton, openButton, toursButton, undoButton, finishButton).forEach { it.alpha = if (it.isEnabled) 1f else 0.4f }
     }
 
     private fun buildLayout(): FrameLayout {
@@ -611,7 +718,8 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
         }.apply { contentDescription = getString(R.string.sphere_open_photo_description) }
-        listOf(openButton, undoButton, startButton, finishButton).forEach {
+        toursButton = button(getString(R.string.tour_open), false) { openTours() }.apply { contentDescription = getString(R.string.tour_open_description) }
+        listOf(openButton, toursButton, undoButton, startButton, finishButton).forEach {
             actions.addView(it, LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
         bottom.addView(actions, LinearLayout.LayoutParams(-1, -2))

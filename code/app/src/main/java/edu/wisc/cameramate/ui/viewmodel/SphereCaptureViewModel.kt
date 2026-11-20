@@ -8,6 +8,7 @@ import edu.wisc.cameramate.data.local.IncompletePanoramaException
 import edu.wisc.cameramate.data.local.PanoramaCameraInfo
 import edu.wisc.cameramate.data.local.PanoramaStitching
 import edu.wisc.cameramate.domain.logic.SpherePlanner
+import edu.wisc.cameramate.domain.logic.Tour
 import edu.wisc.cameramate.domain.model.SphereShot
 import edu.wisc.cameramate.domain.model.SphereTarget
 import java.io.File
@@ -56,6 +57,15 @@ class SphereCaptureViewModel : ViewModel() {
 
     /** Set after the user finished, so leaving the screen does not ask again. */
     var finished = false
+
+    /** T-23: the walk-through being made on this screen, or null. It outlives each spot's capture. */
+    var tour: Tour? = null
+
+    /** True while the user aims at the floor where the next spot of [tour] will be. */
+    var settingSpot = false
+
+    /** Floor position of the next spot of [tour] (metres, sensor axes), set by Set spot and used when its photo is made. */
+    var pendingSpot: Pair<Double, Double>? = null
 
     fun start(dir: File, camera: PanoramaCameraInfo) {
         sessionDir = dir

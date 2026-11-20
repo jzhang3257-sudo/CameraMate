@@ -21,6 +21,10 @@
         <activity android:name=".ui.panorama.PanoramaViewerActivity" android:exported="false"
             android:screenOrientation="portrait" android:label="@string/viewer_title"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+        <!-- T-23: walk-through viewer; floor markers assume portrait like the 360° viewer. -->
+        <activity android:name=".ui.panorama.TourViewerActivity" android:exported="false"
+            android:screenOrientation="portrait" android:label="@string/tour_title"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />

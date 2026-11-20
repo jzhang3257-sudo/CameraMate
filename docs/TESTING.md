@@ -49,6 +49,9 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | AC-16 | Manual | Emulator, `PanoramaRestitchTest` on the 2026-11-18 iQOO Z1 set, without features (as before T-22) and with them | Pass: with features the window frame, concrete pillar, washer and dryer and the desk line up where they were doubled or stepped; 16 pairs lined up from features with 0.30°–1.45° left (75th percentile, median 0.55°) | 2026-11-19 |
 | AC-16 | Manual | Emulator, `PanoramaRestitchTest` on a set from a Samsung Galaxy S24 Ultra (older app), before and after T-22 | Partial: 15 pairs lined up from features with 0.10°–1.61° left; eye level is cleaner, but the window's top edge steps where the 45° ring above has no features (plain ceiling) | 2026-11-19 |
 | AC-15, AC-16 | Manual | Phone (iQOO Z1): new set with T-22; check `shutterDelayMillis` and `turnBeforeShutterDeg` in `capture.json`, the pair report in `stitch.json` and the seams | Not run | — |
+| AC-18 | Unit | `WalkThroughTest` (T-23, 6 tests: floor distance from the aim angle, steps and bearings, markers in each spot's photo, keeping the heading, tour JSON round trip, a spot outside the panorama folder refused) | Pass | 2026-11-19 |
+| AC-18 | Manual | Emulator: a three-spot walk-through written from stitched sets; **Walk-throughs** lists it, the viewer shows an oval "Spot 2 · 2.0 m" on the floor, tapping it turns, zooms and fades into spot 2 | Pass (emulator; spots are from different rooms, so only the mechanics are checked) | 2026-11-19 |
+| AC-18 | Manual | Phone (iQOO Z1): make a walk-through of three spots in one flat with **Walk to a next spot** and **Set spot**; check marker directions and distances and the steps | Not run | — |
 | AC-17 | Unit | `SphereViewTest` (5 tests: mesh layout, start view, drag direction and limits, motion mode, 2:1 check) | Pass | 2026-11-17 |
 | AC-17 | Manual | Emulator: open a phone panorama, drag, look up, double tap, Move phone / Use touch, Back; Open 360° photo with a 360° photo and with a normal photo | Pass (emulator) | 2026-11-17 |
 | AC-17 | Manual | Pinch zoom, motion mode on a phone, and View in 360° after a fresh stitch | Not run | — |
@@ -85,6 +88,14 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 ## Verification Log by Task
 
 Newest first. These are the detailed records behind the tables above.
+
+### T-23 walk-through of several 360° spots — 2026-11-19
+
+Assisted by Anthropic Claude. Branch `feature/T-23-walk-through` from `feature/T-22-feature-alignment`.
+
+- **Emulator.** A `tour.json` with three spots pointing at sets already stitched on the emulator (the 2026-11-19 S24 set, the 2026-11-18 iQOO set and a T-21 test set, placed 2 m and 1.9 m apart) was copied into `files/tours/`. **Walk-throughs** on the 360° screen listed it as "Nov 19, 2026 6:00 PM · 3 spots". The viewer opened spot 1 with an oval on the floor labelled "Spot 2 · 2.0 m" in the direction set; tapping it turned, zoomed and cross-faded into spot 2, and the title changed to "spot 2 of 3". No crash in logcat.
+- **Not tested:** making a walk-through with the capture screen (Walk to a next spot, Set spot), which needs complete sets and so a phone; whether the rotation sensor keeps its heading between spots on the iQOO Z1.
+- **Checks.** `testDebugUnitTest`: 100 of 101 pass; the failure is the existing `DirectAiRequestTest`. `ktlintCheck`: no new findings.
 
 ### T-22 feature alignment of 360° shots — 2026-11-19
 
