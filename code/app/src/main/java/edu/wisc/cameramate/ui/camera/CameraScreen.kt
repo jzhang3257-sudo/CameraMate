@@ -260,7 +260,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         if (moving) { resetSurround(); return }
         if (!stable && !settlePending) {
             settlePending = true
-            postDelayed(settle, 900)
+            postDelayed(settle, 280)
         }
     }
 
@@ -295,12 +295,12 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     private fun updateShade() {
         val brightness = (kotlin.math.ln(1f + lux.coerceAtLeast(0f)) / kotlin.math.ln(501f)).coerceIn(0f, 1f)
-        val target = if (stable && lux >= 3f) (255 - 180 * brightness).toInt() else 255
+        val target = if (stable && lux >= 1f) (215 - 140 * brightness).toInt() else 255
         if (kotlin.math.abs(target - targetShade) < 3) return
         targetShade = target
         shadeAnimator?.cancel()
         shadeAnimator = ValueAnimator.ofInt(bandPaint.alpha, target).apply {
-            duration = if (target == 255) 160 else 1000
+            duration = if (target == 255) 160 else 550
             addUpdateListener { bands.alpha = it.animatedValue as Int }
             start()
         }
@@ -399,9 +399,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         setBackgroundColor(Color.rgb(14, 20, 24))
         ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(dp(8) + safe.left, dp(4) + safe.top, dp(8) + safe.right, dp(4) + safe.bottom)
+            view.setPadding(safe.left, dp(4) + safe.top, safe.right, dp(4) + safe.bottom)
             insets
         }
+        header.setPadding(dp(8), 0, dp(8), 0)
+        rail.setPadding(dp(8), 0, dp(8), 0)
         header.addView(heading, LayoutParams(0, dp(48), 1f))
         header.addView(cameraControls, LayoutParams(-2, dp(48)))
         addView(header, LayoutParams(-1, dp(48)))
@@ -455,11 +457,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         rail.addView(footer, LayoutParams(-1, 0, 1f))
         body.addView(frame)
         body.addView(rail)
-        body.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
-            if (r - l != oldR - oldL || b - t != oldB - oldT) {
-                body.post { updateLayout(width > height) }
-            }
-        }
         addView(body, LayoutParams(-1, 0, 1f))
         addView(page, LayoutParams(-1, 0, 1f))
         updateLayout(resources.configuration.screenWidthDp > resources.configuration.screenHeightDp)
@@ -1228,14 +1225,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun updateLayout(wide: Boolean) {
         body.orientation = if (wide) HORIZONTAL else VERTICAL
         val railHeight = if (message.visibility == VISIBLE) 147 else 125
-        val available = body.height - dp(railHeight)
-        val live = shownSource == "camera" && !wide
-        body.gravity = if (live) Gravity.CENTER_VERTICAL else Gravity.TOP
-        frame.layoutParams = when {
-            wide -> LayoutParams(0, -1, 1f)
-            live && available > 0 && body.width > 0 -> LayoutParams(-1, minOf(available, body.width * 4 / 3))
-            else -> LayoutParams(-1, 0, 1f)
-        }
+        frame.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(-1, 0, 1f)
         rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
     }
 

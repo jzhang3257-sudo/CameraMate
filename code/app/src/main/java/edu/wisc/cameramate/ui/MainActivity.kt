@@ -36,6 +36,7 @@ import edu.wisc.cameramate.data.ml.FaceDetectors
 import edu.wisc.cameramate.data.remote.FalBeautifyClient
 import edu.wisc.cameramate.data.ml.ShotScorers
 import edu.wisc.cameramate.data.remote.EnhancementClient
+import edu.wisc.cameramate.domain.logic.CameraMotionFilter
 import edu.wisc.cameramate.domain.logic.CameraFeedback
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
 import edu.wisc.cameramate.domain.model.CameraAdjustments
@@ -71,22 +72,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var camera: CameraSession
     private lateinit var screen: CameraScreen
     private val sensors by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
+    private var motion = CameraMotionFilter()
     private val ambientListener = object : SensorEventListener {
-        private val anchor = FloatArray(3)
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         override fun onSensorChanged(event: SensorEvent) {
             val v = event.values
             when (event.sensor.type) {
                 Sensor.TYPE_LIGHT -> screen.setAmbientLight(v[0])
-                Sensor.TYPE_GYROSCOPE -> screen.observeMotion(v[0]*v[0] + v[1]*v[1] + v[2]*v[2] > 0.0144f)
-                Sensor.TYPE_ACCELEROMETER -> {
-                    val dx = v[0] - anchor[0]
-                    val dy = v[1] - anchor[1]
-                    val dz = v[2] - anchor[2]
-                    val moving = dx*dx + dy*dy + dz*dz > 0.16f
-                    if (moving) v.copyInto(anchor, endIndex = 3)
-                    screen.observeMotion(moving)
-                }
+                Sensor.TYPE_GYROSCOPE -> screen.observeMotion(motion.rotating(v[0], v[1], v[2], event.timestamp))
+                Sensor.TYPE_ACCELEROMETER -> screen.observeMotion(motion.accelerating(v[0], v[1], v[2], event.timestamp))
             }
         }
     }
@@ -242,6 +236,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        motion = CameraMotionFilter()
         val light = sensors.getDefaultSensor(Sensor.TYPE_LIGHT)
         screen.resetSurround()
         screen.setAmbientLight(0f)
