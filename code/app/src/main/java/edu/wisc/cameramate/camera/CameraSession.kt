@@ -82,9 +82,11 @@ class CameraSession(private val context: Context) {
         val cameraProvider = ProcessCameraProvider.getInstance(context).await()
         provider = cameraProvider
         this.lensFacing = lensFacing
-        val preview = Preview.Builder().setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0)
+        val preview = Preview.Builder().setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9)
+            .setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0)
             .build().also { it.surfaceProvider = view.surfaceProvider }
         val imageCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9)
             .setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0).build()
         cameraProvider.unbindAll()
         camera = cameraProvider.bindToLifecycle(owner, selectorFor(lensFacing), preview, imageCapture)
@@ -152,7 +154,7 @@ class CameraSession(private val context: Context) {
     }
 
     /* Generated with the assistance of OpenAI Codex */
-    suspend fun takePhoto(file: File, view: PreviewView, captureRotation: Int?) {
+    suspend fun takePhoto(file: File, view: android.view.View, captureRotation: Int?) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
         val displayRotation = view.display?.rotation ?: Surface.ROTATION_0
         useCase.targetRotation = captureRotation ?: displayRotation
@@ -245,13 +247,13 @@ class CameraSession(private val context: Context) {
      * Changes zoom, maps the chosen subject around the centered viewport, then focuses and applies EV.
      * The current PreviewView must retain the submitted frame geometry. The focus entry uses control `focusPoint`.
      */
-    suspend fun applyComposition(plan: ComposePlan, view: PreviewView): JSONArray {
+    suspend fun applyComposition(plan: ComposePlan, view: PreviewView, toPreview: (FocusPoint) -> FocusPoint): JSONArray {
         /* Generated with the assistance of OpenAI Codex */
         val beforeZoom = effective.zoomRatio
         cancelFocus()
         val zoomResults = setZoom(plan.zoomRatio)
         val mapped = CompositionGeometry.remap(plan.focusPoint, beforeZoom, effective.zoomRatio)
-        val status = if (mapped == null) "outside_frame" else focus(view, mapped)
+        val status = if (mapped == null) "outside_frame" else focus(view, toPreview(mapped))
         val results = JSONArray().put(focusResult(mapped ?: plan.focusPoint, status, "Focus evaluated after framing changed."))
         for (index in 0 until zoomResults.length()) results.put(zoomResults.get(index))
         val exposureResults = setExposure(plan.exposureEv)

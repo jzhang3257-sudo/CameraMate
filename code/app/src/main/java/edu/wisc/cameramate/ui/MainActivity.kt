@@ -5,6 +5,10 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -66,6 +70,11 @@ class MainActivity : ComponentActivity() {
     }
     private lateinit var camera: CameraSession
     private lateinit var screen: CameraScreen
+    private val sensors by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
+    private val ambientListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        override fun onSensorChanged(event: SensorEvent) { screen.setAmbientLight(event.values[0]) }
+    }
     private var captureRotation: Int? = null
     /* Generated with the assistance of OpenAI Codex */
     private val orientationListener by lazy {
@@ -210,6 +219,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        val light = sensors.getDefaultSensor(Sensor.TYPE_LIGHT)
+        if (light == null || !sensors.registerListener(ambientListener, light, SensorManager.SENSOR_DELAY_NORMAL)) {
+            // With a fixed tint the visible scene itself still darkens or brightens the bands.
+            screen.setAmbientLight(50f)
+        }
         if (orientationListener.canDetectOrientation()) orientationListener.enable()
         if (hasPermission() && screen.isPermissionPage) screen.closePage()
         resumeCamera()
@@ -233,6 +247,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         orientationListener.disable()
+        sensors.unregisterListener(ambientListener)
         screen.overlay.horizonDegrees = null
         val cameraWasReady = ready
         ready = false
@@ -314,7 +329,7 @@ class MainActivity : ComponentActivity() {
                 },
                 focus = { point ->
                     cameraAction("Focusing...") {
-                        session.focusStatus = "Tap focus: ${camera.focus(screen.preview, point).replace('_', ' ')}"
+                        session.focusStatus = "Tap focus: ${camera.focus(screen.preview, screen.toPreviewPoint(point)).replace('_', ' ')}"
                         screen.overlay.showFocus(point, session.focusStatus)
                     }
                 },
@@ -496,7 +511,7 @@ class MainActivity : ComponentActivity() {
             val photo = (if (session.showAdjusted) session.adjusted else null) ?: session.original ?: return
             launchScore(null, photo, null, recordHistory)
         } else if (ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING) {
-            val frame = screen.preview.bitmap ?: return
+            val frame = screen.framedBitmap() ?: return
             launchScore(frame, null, session.cameraLimits(camera.effective), recordHistory)
         }
     }
@@ -609,7 +624,7 @@ class MainActivity : ComponentActivity() {
         // AC-04: taking a photo cancels a pending score.
         cancelScoring()
         val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
-        camera.takePhoto(directory.resolve("original.jpg"), screen.preview, captureRotation)
+        camera.takePhoto(directory.resolve("original.jpg"), screen.frame, captureRotation)
         selectPhoto(directory, false)
     }
 
@@ -786,9 +801,9 @@ class MainActivity : ComponentActivity() {
         session.shotScore = null
         session.fixBefore = null
         check(ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING)
-        val snapshot = checkNotNull(screen.preview.bitmap)
-        val width = screen.preview.width
-        val height = screen.preview.height
+        val snapshot = checkNotNull(screen.framedBitmap())
+        val width = screen.frame.width
+        val height = screen.frame.height
         val rotation = screen.preview.display?.rotation
         val generation = camera.generation
         val before = camera.effective
@@ -818,13 +833,13 @@ class MainActivity : ComponentActivity() {
         val plan = EnhancementClient().compose(jpeg, caps)
         check(
             ready && generation == camera.generation && camera.effective == before &&
-                width == screen.preview.width && height == screen.preview.height && rotation == screen.preview.display?.rotation &&
+                width == screen.frame.width && height == screen.frame.height && rotation == screen.preview.display?.rotation &&
                 SystemClock.elapsedRealtime() - started < 60000
         ) { "The viewfinder changed. Compose again." }
         session.message = "Applying focus, framing and exposure..."
         render()
         try {
-            val results = camera.applyComposition(plan, screen.preview)
+            val results = camera.applyComposition(plan, screen.preview, screen::toPreviewPoint)
             kotlin.coroutines.coroutineContext.ensureActive()
             updateCameraState()
             session.composeAdvice = plan.reason

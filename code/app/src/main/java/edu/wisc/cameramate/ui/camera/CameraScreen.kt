@@ -2,6 +2,13 @@
 package edu.wisc.cameramate.ui.camera
 
 import android.app.AlertDialog
+import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.ColorFilter
+import android.graphics.drawable.Drawable
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -203,7 +210,49 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private var pageTitle = ""
     private val rail = LinearLayout(context).apply { orientation = VERTICAL }
     private val footer = LinearLayout(context).apply { orientation = VERTICAL }
-    private val frame = FrameLayout(context)
+    // The center window defines the photograph. The taller preview can also show the scene behind the controls.
+    val frame = FrameLayout(context)
+    private val bandPaint = Paint().apply { color = Color.BLACK }
+    private val bands = object : Drawable() {
+        override fun draw(canvas: Canvas) {
+            val top = -preview.top.toFloat()
+            canvas.drawRect(0f, 0f, bounds.width().toFloat(), top, bandPaint)
+            canvas.drawRect(0f, top + frame.height, bounds.width().toFloat(), bounds.height().toFloat(), bandPaint)
+        }
+        override fun setAlpha(alpha: Int) { bandPaint.alpha = alpha; invalidateSelf() }
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Android") override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+    private var shadeAnimator: ValueAnimator? = null
+    private var targetShade = -1
+
+    fun setAmbientLight(lux: Float) {
+        // Log scaling keeps the transition useful across room light and daylight.
+        val brightness = (kotlin.math.ln(1f + lux.coerceAtLeast(0f)) / kotlin.math.ln(501f)).coerceIn(0f, 1f)
+        val target = (255 - 172 * brightness).toInt()
+        if (kotlin.math.abs(target - targetShade) < 4) return
+        targetShade = target
+        shadeAnimator?.cancel()
+        shadeAnimator = ValueAnimator.ofInt(bandPaint.alpha, target).apply {
+            duration = 320
+            addUpdateListener { bands.alpha = it.animatedValue as Int }
+            start()
+        }
+    }
+
+    fun toPreviewPoint(point: FocusPoint) = FocusPoint(
+        (point.x * frame.width - preview.left) / preview.width,
+        (point.y * frame.height - preview.top) / preview.height
+    )
+
+    fun framedBitmap(): Bitmap? {
+        if (frame.width <= 0 || frame.height <= 0) return null
+        val full = preview.bitmap ?: return null
+        if (full.width < frame.width || full.height < frame.height) { full.recycle(); return null }
+        val crop = Bitmap.createBitmap(full, (full.width - frame.width) / 2, (full.height - frame.height) / 2, frame.width, frame.height)
+        if (crop !== full) full.recycle()
+        return crop
+    }
     val overlay = ViewfinderOverlay(context)
     private val cameraControls = CameraControls(context)
     private val controlsPanel = LinearLayout(context).apply {
@@ -218,11 +267,22 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
     private val zoomRow = LinearLayout(context).apply { gravity = Gravity.CENTER }
     private var controlRotation = 0f
+    private var targetRotation = 0f
+    private var turnAnimator: ValueAnimator? = null
 
     fun setControlRotation(degrees: Float) {
-        if (controlRotation == degrees) return
-        controlRotation = degrees
-        applyControlRotation()
+        if (targetRotation == degrees) return
+        targetRotation = degrees
+        turnAnimator?.cancel()
+        val delta = ((degrees - controlRotation + 540f) % 360f) - 180f
+        turnAnimator = ValueAnimator.ofFloat(controlRotation, controlRotation + delta).apply {
+            duration = 220
+            addUpdateListener {
+                controlRotation = ((it.animatedValue as Float) + 360f) % 360f
+                applyControlRotation()
+            }
+            start()
+        }
     }
 
     private fun applyControlRotation() {
@@ -240,7 +300,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 if (gesturesEnabled && preview.width > 0 && preview.height > 0) {
-                    currentEvents?.focus(FocusPoint((e.x / preview.width).toDouble(), (e.y / preview.height).toDouble()))
+                    currentEvents?.focus(FocusPoint(((e.x + preview.left) / frame.width).toDouble(), ((e.y + preview.top) / frame.height).toDouble()))
                     preview.performClick()
                 }
                 return true
@@ -281,7 +341,12 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             cornerRadius = dp(16).toFloat()
         }
         frame.clipToOutline = true
-        frame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        clipChildren = false
+        body.clipChildren = false
+        header.translationZ = dp(1).toFloat()
+        frame.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        preview.foreground = bands
+        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sizeLivePreview() }
         frame.addView(photo, FrameLayout.LayoutParams(-1, -1))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         frame.addView(sheetScrim, FrameLayout.LayoutParams(-1, -1))
@@ -320,6 +385,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         rail.addView(footer, LayoutParams(-1, 0, 1f))
         body.addView(frame)
         body.addView(rail)
+        body.addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) {
+                body.post { updateLayout(width > height) }
+            }
+        }
         addView(body, LayoutParams(-1, 0, 1f))
         addView(page, LayoutParams(-1, 0, 1f))
         updateLayout(resources.configuration.screenWidthDp > resources.configuration.screenHeightDp)
@@ -1085,9 +1155,25 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     private fun updateLayout(wide: Boolean) {
         body.orientation = if (wide) HORIZONTAL else VERTICAL
-        frame.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(-1, 0, 1f)
         val railHeight = if (message.visibility == VISIBLE) 147 else 125
+        val available = body.height - dp(railHeight)
+        val live = shownSource == "camera" && !wide
+        body.gravity = if (live) Gravity.CENTER_VERTICAL else Gravity.TOP
+        frame.layoutParams = when {
+            wide -> LayoutParams(0, -1, 1f)
+            live && available > 0 && body.width > 0 -> LayoutParams(-1, minOf(available, body.width * 4 / 3))
+            else -> LayoutParams(-1, 0, 1f)
+        }
         rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
+    }
+
+    private fun sizeLivePreview() {
+        val extended = shownSource == "camera" && body.orientation == VERTICAL
+        val desired = if (extended) maxOf(frame.height, frame.width * 16 / 9) else -1
+        val params = preview.layoutParams
+        if (params.height != desired) { params.height = desired; preview.layoutParams = params }
+        frame.clipChildren = !extended
+        frame.clipToOutline = !extended
     }
 
     @Suppress("ComplexCondition")
@@ -1209,6 +1295,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         photo.visibility = if (live) GONE else VISIBLE
         // Keep the preview surface laid out while hidden so controls can complete before showing it.
         preview.alpha = if (live) 1f else 0f
+        setBackgroundColor(if (live && !isPageOpen) Color.BLACK else Color.rgb(14, 20, 24))
+        sizeLivePreview()
         badge.text = when {
             live && !ready -> "Camera unavailable  ·  Choose a photo or enable camera"
             live -> ""
