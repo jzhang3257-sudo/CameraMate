@@ -24,6 +24,7 @@ Keep this list short. Each team member should have no more than one or two activ
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
 | T-22 | Line up 360° shots by matching features in their overlaps | AC-16 | Junkai Zhang | `feature/T-22-feature-alignment` |
+| T-23 | Walk-through: join several 360° spots and step between them | AC-18 | Junkai Zhang | `feature/T-23-walk-through` |
 
 ## Next
 
