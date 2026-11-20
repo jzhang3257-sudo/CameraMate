@@ -2,6 +2,13 @@
 package edu.wisc.cameramate.ui.camera
 
 import android.app.AlertDialog
+import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.ColorFilter
+import android.graphics.drawable.Drawable
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -191,10 +198,17 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
     private val quickActions = FrameLayout(context)
     private var actionMode = ""
-    private val guidanceModes = LinearLayout(context).apply { gravity = Gravity.CENTER }
+    private val guidanceModes = CameraModeStrip(context)
     private val tabs = LinearLayout(context)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
-    private val body = LinearLayout(context)
+    private val body = object : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (shownSource == "camera") {
+                measureCameraLayout(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec), orientation == HORIZONTAL)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
     private val page = LinearLayout(context).apply {
         orientation = VERTICAL
         visibility = GONE
@@ -203,7 +217,119 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private var pageTitle = ""
     private val rail = LinearLayout(context).apply { orientation = VERTICAL }
     private val footer = LinearLayout(context).apply { orientation = VERTICAL }
-    private val frame = FrameLayout(context)
+    // The center window defines the photograph. The taller preview can also show the scene behind the controls.
+    val frame = FrameLayout(context)
+    private val bandPaint = Paint().apply { color = Color.BLACK }
+    private val bands = object : Drawable() {
+        override fun draw(canvas: Canvas) {
+            val cut = shotBounds()
+            canvas.save()
+            canvas.clipOutRect(cut)
+            canvas.drawPaint(bandPaint)
+            canvas.restore()
+        }
+        override fun setAlpha(alpha: Int) { bandPaint.alpha = alpha; invalidateSelf() }
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Android") override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+    private var shadeAnimator: ValueAnimator? = null
+    private var targetShade = -1
+
+    private var lux = 0f
+    private var stable = false
+    private val settle = Runnable {
+        settlePending = false
+        stable = true
+        updateShade()
+    }
+
+    fun setAmbientLight(value: Float) {
+        lux = value
+        updateShade()
+    }
+
+    fun resetSurround() {
+        if (settlePending) removeCallbacks(settle)
+        settlePending = false
+        stable = false
+        if (targetShade == 255 && bandPaint.alpha == 255) return
+        shadeAnimator?.cancel()
+        targetShade = 255
+        bands.alpha = 255
+    }
+
+    fun observeMotion(moving: Boolean) {
+        if (!isShown || isPageOpen || shownSource != "camera" ||
+            preview.previewStreamState.value != PreviewView.StreamState.STREAMING) {
+            resetSurround()
+            return
+        }
+        if (moving) { resetSurround(); return }
+        if (!stable && !settlePending) {
+            settlePending = true
+            postDelayed(settle, 280)
+        }
+    }
+
+    private var settlePending = false
+
+    // COMPATIBLE mode uses a TextureView. Sample a tiny copy only on phones without a light sensor.
+    private val lightSample by lazy { Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888) }
+    private val sampleScene = object : Runnable {
+        override fun run() {
+            if (!isPageOpen && shownSource == "camera" && preview.previewStreamState.value == PreviewView.StreamState.STREAMING) {
+                val texture = (0 until preview.childCount).map { preview.getChildAt(it) }
+                    .filterIsInstance<android.view.TextureView>().firstOrNull()
+                val sample = texture?.getBitmap(lightSample)
+                if (sample != null) {
+                    var sum = 0f
+                    for (y in 0 until 8) for (x in 0 until 8) {
+                        val pixel = sample.getPixel(x, y)
+                        sum += 0.2126f * Color.red(pixel) + 0.7152f * Color.green(pixel) + 0.0722f * Color.blue(pixel)
+                    }
+                    val luma = sum / (64f * 255f)
+                    setAmbientLight(500f * luma * luma)
+                }
+            }
+            postDelayed(this, 600)
+        }
+    }
+
+    fun useSceneLight(enabled: Boolean) {
+        removeCallbacks(sampleScene)
+        if (enabled) post(sampleScene)
+    }
+
+    private fun updateShade() {
+        val brightness = (kotlin.math.ln(1f + lux.coerceAtLeast(0f)) / kotlin.math.ln(501f)).coerceIn(0f, 1f)
+        val target = if (stable && lux >= 1f) (215 - 140 * brightness).toInt() else 255
+        if (kotlin.math.abs(target - targetShade) < 3) return
+        targetShade = target
+        shadeAnimator?.cancel()
+        shadeAnimator = ValueAnimator.ofInt(bandPaint.alpha, target).apply {
+            duration = if (target == 255) 160 else 550
+            addUpdateListener { bands.alpha = it.animatedValue as Int }
+            start()
+        }
+    }
+
+    fun shotBounds() = android.graphics.Rect(frame.left + body.left, frame.top + body.top,
+        frame.right + body.left, frame.bottom + body.top)
+
+    fun toPreviewPoint(point: FocusPoint): FocusPoint {
+        val rect = shotBounds()
+        return FocusPoint((rect.left + point.x * rect.width()) / preview.width,
+            (rect.top + point.y * rect.height()) / preview.height)
+    }
+
+    fun framedBitmap(): Bitmap? {
+        val rect = shotBounds()
+        val full = preview.bitmap ?: return null
+        if (!rect.intersect(0, 0, full.width, full.height)) { full.recycle(); return null }
+        val crop = Bitmap.createBitmap(full, rect.left, rect.top, rect.width(), rect.height())
+        if (crop !== full) full.recycle()
+        return crop
+    }
     val overlay = ViewfinderOverlay(context)
     private val cameraControls = CameraControls(context)
     private val controlsPanel = LinearLayout(context).apply {
@@ -216,7 +342,30 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
         visibility = GONE
     }
-    private val zoomRow = LinearLayout(context).apply { gravity = Gravity.CENTER }
+    private val zoomRow = CameraZoomControl(context)
+    private var controlRotation = 0f
+    private var targetRotation = 0f
+    private var turnAnimator: ValueAnimator? = null
+
+    fun setControlRotation(degrees: Float) {
+        if (targetRotation == degrees) return
+        targetRotation = degrees
+        turnAnimator?.cancel()
+        val delta = ((degrees - controlRotation + 540f) % 360f) - 180f
+        turnAnimator = ValueAnimator.ofFloat(controlRotation, controlRotation + delta).apply {
+            duration = 220
+            addUpdateListener {
+                controlRotation = ((it.animatedValue as Float) + 360f) % 360f
+                applyControlRotation()
+            }
+            start()
+        }
+    }
+
+    private fun applyControlRotation() {
+        for (i in 0 until cameraControls.childCount) cameraControls.getChildAt(i).rotation = controlRotation
+        zoomRow.angle = controlRotation
+    }
     private var currentEvents: Events? = null
     private var gesturesEnabled = false
     private var zoomAtGesture = 1.0
@@ -228,7 +377,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 if (gesturesEnabled && preview.width > 0 && preview.height > 0) {
-                    currentEvents?.focus(FocusPoint((e.x / preview.width).toDouble(), (e.y / preview.height).toDouble()))
+                    currentEvents?.focus(FocusPoint((e.x / frame.width).toDouble(), (e.y / frame.height).toDouble()))
                     preview.performClick()
                 }
                 return true
@@ -257,9 +406,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         setBackgroundColor(Color.rgb(14, 20, 24))
         ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(dp(8) + safe.left, dp(4) + safe.top, dp(8) + safe.right, dp(4) + safe.bottom)
+            view.setPadding(safe.left, dp(4) + safe.top, safe.right, dp(4) + safe.bottom)
             insets
         }
+        header.setPadding(dp(8), 0, dp(8), 0)
+        rail.setPadding(dp(8), 0, dp(8), 0)
         header.addView(heading, LayoutParams(0, dp(48), 1f))
         header.addView(cameraControls, LayoutParams(-2, dp(48)))
         addView(header, LayoutParams(-1, dp(48)))
@@ -269,7 +420,12 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             cornerRadius = dp(16).toFloat()
         }
         frame.clipToOutline = true
-        frame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        clipChildren = false
+        body.clipChildren = false
+        header.translationZ = dp(1).toFloat()
+        // The outer FrameLayout hosts the edge-to-edge preview below this control layout.
+        preview.foreground = bands
+        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bands.invalidateSelf() }
         frame.addView(photo, FrameLayout.LayoutParams(-1, -1))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         frame.addView(sheetScrim, FrameLayout.LayoutParams(-1, -1))
@@ -289,8 +445,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 rightMargin = dp(8)
             }
         )
-        frame.addView(zoomRow, FrameLayout.LayoutParams(-1, dp(42), Gravity.BOTTOM))
-        preview.setOnTouchListener { _, event ->
+        frame.addView(zoomRow, FrameLayout.LayoutParams(-1, -1))
+        overlay.setOnTouchListener { _, event ->
             if (gesturesEnabled) {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) multiTouchGesture = false
                 if (event.pointerCount > 1) multiTouchGesture = true
@@ -314,6 +470,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     private fun openPage(title: String) {
+        resetSurround()
+        setBackgroundColor(Color.rgb(14, 20, 24))
         pageTitle = title
         restorePhoto()
         page.removeAllViews()
@@ -356,7 +514,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun restorePhoto() {
         if (photo.parent === frame) return
         (photo.parent as? ViewGroup)?.removeView(photo)
-        frame.addView(photo, 1, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(photo, 0, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun movePhotoTo(container: FrameLayout) {
@@ -1071,10 +1229,30 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         if (w != oldw || h != oldh) updateLayout(w > h)
     }
 
+    private fun measureCameraLayout(width: Int, height: Int, wide: Boolean) {
+        val gap = if (wide) 0 else (width / 24).coerceAtMost(dp(18))
+        val controlsHeight = if (message.visibility == VISIBLE) dp(147) else dp(125)
+        val availableWidth = if (wide) width - dp(300) else width
+        val availableHeight = if (wide) height else height - gap - controlsHeight
+        val (w, h) = edu.wisc.cameramate.domain.logic.PhotoAspect.fit(availableWidth, availableHeight, wide)
+        (frame.layoutParams as LayoutParams).apply {
+            this.width = w
+            this.height = h
+            weight = 0f
+            topMargin = gap
+            gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+        }
+        if (!wide) (rail.layoutParams as LayoutParams).apply {
+            this.height = 0
+            weight = 1f
+            topMargin = ((availableHeight - h) / 6).coerceIn(0, dp(14))
+        }
+    }
+
     private fun updateLayout(wide: Boolean) {
         body.orientation = if (wide) HORIZONTAL else VERTICAL
-        frame.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(-1, 0, 1f)
         val railHeight = if (message.visibility == VISIBLE) 147 else 125
+        frame.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(-1, 0, 1f)
         rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
     }
 
@@ -1111,35 +1289,14 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             renderControlsPanel(model, events)
         }
         renderControlsPanel(model, events)
-        zoomRow.removeAllViews()
         zoomRow.visibility = if (live) VISIBLE else GONE
-        if (live) {
-            listOf(0.5, 1.0, 2.0, 5.0).forEach { value ->
-                val selected = kotlin.math.abs(model.desiredCamera.zoomRatio - value) < 0.05
-                zoomRow.addView(
-                    button(
-                        if (value == 1.0) "1×" else if (value == 0.5) ".5" else value.toInt().toString(),
-                        false
-                    ) { events.zoom(value) }.apply {
-                        textSize = 10f
-                        setTextColor(if (selected) Color.rgb(127, 224, 200) else Color.WHITE)
-                        background = GradientDrawable().apply {
-                            setColor(Color.rgb(12, 21, 26))
-                            shape = GradientDrawable.OVAL
-                        }
-                        isEnabled = gesturesEnabled && value in model.zoomMin..model.zoomMax
-                        alpha = if (isEnabled) 1f else 0.5f
-                        contentDescription = String.format(Locale.US, "Zoom %.1f times", value)
-                    },
-                    LayoutParams(dp(32), dp(32)).apply {
-                        leftMargin = dp(4)
-                        rightMargin = dp(4)
-                    }
-                )
-            }
-        }
+        zoomRow.commitZoom = events.zoom
+        zoomRow.previewZoom = events.previewZoom
+        zoomRow.bind(model.zoomMin, model.zoomMax, model.desiredCamera.zoomRatio, gesturesEnabled)
+        applyControlRotation()
         overlay.visibility = if (live) VISIBLE else GONE
         overlay.grid = model.grid
+        overlay.levelEnabled = live && model.levelEnabled && events.levelAvailable
         renderPresentation(model, busy, ready, hasEdit, live)
         renderProgress(busy, scoringState == ScoringState.Loading && (model.original != null && !model.liveResult || !model.liveGuidance))
         renderScore(model, busy, ready, live, scoringState)
@@ -1195,6 +1352,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         photo.visibility = if (live) GONE else VISIBLE
         // Keep the preview surface laid out while hidden so controls can complete before showing it.
         preview.alpha = if (live) 1f else 0f
+        setBackgroundColor(if (live && !isPageOpen) Color.TRANSPARENT else Color.rgb(14, 20, 24))
+        frame.background.alpha = if (live) 0 else 255
+        if (!live || !ready || isPageOpen) resetSurround()
         badge.text = when {
             live && !ready -> "Camera unavailable  ·  Choose a photo or enable camera"
             live -> ""
@@ -1396,39 +1556,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
-        guidanceModes.removeAllViews()
         guidanceModes.visibility = if (live) VISIBLE else GONE
-        if (!live) return
-        val segment = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(29, 42, 48))
-                cornerRadius = dp(22).toFloat()
-            }
-        }
-        listOf(false, true).forEach { liveMode ->
-            segment.addView(
-                button(
-                    context.getString(if (liveMode) R.string.guidance_live else R.string.guidance_manual),
-                    false
-                ) { events.mode(liveMode) }.apply {
-                    isEnabled = !busy
-                    isSelected = model.liveGuidance == liveMode
-                    textSize = 12f
-                    if (isSelected) {
-                        setTextColor(Color.rgb(12, 21, 26))
-                        background = GradientDrawable().apply {
-                            setColor(Color.rgb(228, 238, 241))
-                            cornerRadius = dp(25).toFloat()
-                        }
-                    } else {
-                        background = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
-                    }
-                },
-                LayoutParams(dp(76), dp(36))
-            )
-        }
-        guidanceModes.addView(segment, LayoutParams(dp(152), dp(38)))
+        guidanceModes.select = events.mode
+        guidanceModes.bind(model.liveGuidance, !busy)
     }
 
     private fun renderQuickActions(model: SessionViewModel, busy: Boolean, ready: Boolean, live: Boolean, events: Events) {
@@ -1484,7 +1614,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             return
         }
         quickActions.addView(
-            button("", false, events.choose).apply {
+            ImageButton(context).apply {
+                setImageResource(android.R.drawable.ic_menu_gallery)
+                setColorFilter(Color.WHITE)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setOnClickListener { events.choose() }
                 contentDescription = "Choose photo"
                 background = GradientDrawable().apply {
                     setColor(Color.rgb(80, 108, 118))
@@ -1492,7 +1626,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                     setStroke(dp(1), Color.WHITE)
                 }
             },
-            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(54) }
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(12) }
         )
         quickActions.addView(
             FrameLayout(context).apply {
@@ -1522,7 +1656,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 false,
                 if (model.liveGuidance) events.pauseGuidance else ::toggleScoreCard
             ).apply { isEnabled = ready },
-            FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(30) }
+            FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) }
         )
     }
 
@@ -1610,11 +1744,14 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val mode: (Boolean) -> Unit,
         val pauseGuidance: () -> Unit,
         val zoom: (Double) -> Unit,
+        val previewZoom: (Double) -> Unit,
         val exposure: (Double) -> Unit,
         val focus: (FocusPoint) -> Unit,
         val flip: () -> Unit,
         val flash: () -> Unit,
         val grid: () -> Unit,
+        val levelAvailable: Boolean,
+        val level: () -> Unit,
         val choose: () -> Unit,
         val enhance: () -> Unit,
         val beautify: () -> Unit,

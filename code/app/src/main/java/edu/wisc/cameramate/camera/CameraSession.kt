@@ -3,13 +3,21 @@ package edu.wisc.cameramate.camera
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
-import android.util.Rational
+import android.graphics.Bitmap
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.RectF
+import android.media.ExifInterface
+import androidx.camera.core.ImageProxy
+import kotlinx.coroutines.Dispatchers
 import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
@@ -25,7 +33,6 @@ import edu.wisc.cameramate.domain.model.ComposePlan
 import edu.wisc.cameramate.domain.model.FocusPoint
 import java.io.File
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -59,6 +66,11 @@ class CameraSession(private val context: Context) {
     private var capture: ImageCapture? = null
     private var previewUseCase: Preview? = null
 
+    private var owner: LifecycleOwner? = null
+    private var primary: CameraInfo? = null
+    private var wide: CameraInfo? = null
+    private var nativeScale = 1f
+
     /** Bumped on every successful [bind] and every [close]; lets the host drop stale results. */
     var generation: Int = 0
         private set
@@ -82,12 +94,29 @@ class CameraSession(private val context: Context) {
         val cameraProvider = ProcessCameraProvider.getInstance(context).await()
         provider = cameraProvider
         this.lensFacing = lensFacing
-        val preview = Preview.Builder().setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0)
+        val preview = Preview.Builder().setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9)
+            .setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0)
             .build().also { it.surfaceProvider = view.surfaceProvider }
         val imageCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9)
             .setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0).build()
         cameraProvider.unbindAll()
         camera = cameraProvider.bindToLifecycle(owner, selectorFor(lensFacing), preview, imageCapture)
+        this.owner = owner
+        val main = checkNotNull(camera).cameraInfo
+        primary = main
+        nativeScale = 1f
+        val mainMin = main.zoomState.value?.minZoomRatio ?: 1f
+        // Some phones expose the ultrawide as a separate CameraX camera.
+        wide = if (lensFacing == CameraSelector.LENS_FACING_BACK && mainMin > 0.5f) {
+            selectorFor(lensFacing).filter(cameraProvider.availableCameraInfos)
+                .filter { candidate ->
+                    val scale = candidate.intrinsicZoomRatio
+                    val limits = candidate.zoomState.value
+                    scale > 0 && scale < 1 && limits != null &&
+                        scale * limits.minZoomRatio < mainMin && scale * limits.maxZoomRatio >= mainMin
+                }.minByOrNull { it.intrinsicZoomRatio * it.zoomState.value!!.minZoomRatio }
+        } else null
         capture = imageCapture
         previewUseCase = preview
         effective = CameraAdjustments(1.0, 0.0, null)
@@ -99,6 +128,9 @@ class CameraSession(private val context: Context) {
         // Unbind only this screen's use cases: another screen (360° capture) may already own the camera.
         listOfNotNull<androidx.camera.core.UseCase>(previewUseCase, capture).takeIf { it.isNotEmpty() }
             ?.let { provider?.unbind(*it.toTypedArray()) }
+        owner = null
+        primary = null
+        wide = null
         camera = null
         capture = null
         previewUseCase = null
@@ -129,9 +161,11 @@ class CameraSession(private val context: Context) {
         val zoom = info.zoomState.value
         val exposure = info.exposureState
         val focus = manualFocusLimit(active)
-        return JSONObject().put("zoomMin", zoom?.minZoomRatio ?: 1f)
-            .put("zoomMax", zoom?.maxZoomRatio ?: 1f)
-            .put("zoomCurrent", zoom?.zoomRatio ?: 1f)
+        val primaryZoom = primary?.zoomState?.value
+        val wideMin = wide?.let { it.zoomState.value?.minZoomRatio?.times(it.intrinsicZoomRatio) }
+        return JSONObject().put("zoomMin", wideMin ?: primaryZoom?.minZoomRatio ?: 1f)
+            .put("zoomMax", primaryZoom?.maxZoomRatio ?: 1f)
+            .put("zoomCurrent", (zoom?.zoomRatio ?: 1f) * nativeScale)
             .put("exposureSupported", exposure.isExposureCompensationSupported)
             .put("exposureMinEv", exposure.exposureCompensationRange.lower * exposure.exposureCompensationStep.toDouble())
             .put("exposureMaxEv", exposure.exposureCompensationRange.upper * exposure.exposureCompensationStep.toDouble())
@@ -152,27 +186,67 @@ class CameraSession(private val context: Context) {
     }
 
     /* Generated with the assistance of OpenAI Codex */
-    suspend fun takePhoto(file: File, view: PreviewView) {
+    private data class FramedJpeg(val bytes: ByteArray, val region: Rect, val rotation: Int)
+
+    suspend fun takePhoto(file: File, view: PreviewView, frame: Rect, captureRotation: Int?) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
-        useCase.targetRotation = view.display?.rotation ?: Surface.ROTATION_0
-        check(view.width > 0 && view.height > 0) { "Viewfinder is not laid out." }
-        useCase.setCropAspectRatio(Rational(view.width, view.height))
-        suspendCancellableCoroutine { continuation ->
-            useCase.takePicture(
-                ImageCapture.OutputFileOptions.Builder(file).build(),
-                ContextCompat.getMainExecutor(context),
-                object : ImageCapture.OnImageSavedCallback {
-                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
-                    override fun onError(exception: ImageCaptureException) {
-                        if (continuation.isActive) continuation.resumeWithException(exception)
+        useCase.targetRotation = captureRotation ?: view.display?.rotation ?: Surface.ROTATION_0
+        val viewToSensor = Matrix()
+        check(view.sensorToViewTransform?.invert(viewToSensor) == true && !frame.isEmpty) { "Preview is not ready." }
+        val sensorRegion = RectF(frame)
+        viewToSensor.mapRect(sensorRegion)
+        val shot = suspendCancellableCoroutine<FramedJpeg> { continuation ->
+            useCase.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    image.use {
+                        if (!continuation.isActive) return
+                        continuation.resumeWith(runCatching {
+                            val region = RectF(sensorRegion)
+                            image.imageInfo.sensorToBufferTransformMatrix.mapRect(region)
+                            val crop = Rect().also { region.round(it) }
+                            check(crop.intersect(image.cropRect)) { "Capture does not cover the viewfinder." }
+                            // Mapping to sensor pixels can round the frame edges independently.
+                            val (width, height) = edu.wisc.cameramate.domain.logic.PhotoAspect.fit(
+                                crop.width(), crop.height(), crop.width() > crop.height()
+                            )
+                            check(width > 0 && height > 0)
+                            val left = crop.left + (crop.width() - width) / 2
+                            val top = crop.top + (crop.height() - height) / 2
+                            crop.set(left, top, left + width, top + height)
+                            val buffer = image.planes[0].buffer
+                            FramedJpeg(ByteArray(buffer.remaining()).also { buffer.get(it) }, crop, image.imageInfo.rotationDegrees)
+                        })
                     }
                 }
-            )
+                override fun onError(exception: ImageCaptureException) {
+                    if (continuation.isActive) continuation.resumeWithException(exception)
+                }
+            })
+        }
+        withContext(Dispatchers.IO) {
+            val decoder = checkNotNull(BitmapRegionDecoder.newInstance(shot.bytes, 0, shot.bytes.size, false))
+            val bitmap = try { checkNotNull(decoder.decodeRegion(shot.region, null)) } finally { decoder.recycle() }
+            try {
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
+                val exif = ExifInterface(file)
+                val source = ExifInterface(shot.bytes.inputStream())
+                for (tag in listOf(ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_MAKE,
+                    ExifInterface.TAG_MODEL, ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_F_NUMBER,
+                    ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_ISO_SPEED_RATINGS,
+                    ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE)) {
+                    source.getAttribute(tag)?.let { exif.setAttribute(tag, it) }
+                }
+                val orientation = when (shot.rotation) {
+                    90 -> ExifInterface.ORIENTATION_ROTATE_90
+                    180 -> ExifInterface.ORIENTATION_ROTATE_180
+                    270 -> ExifInterface.ORIENTATION_ROTATE_270
+                    else -> ExifInterface.ORIENTATION_NORMAL
+                }
+                exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+                exif.saveAttributes()
+            } finally { bitmap.recycle() }
         }
     }
-
     /**
      * Focuses at normalized view coordinates. Letterbox points return `unsupported`;
      * an unavailable preview or timeout returns `unconfirmed`. Metering expires after 15 seconds.
@@ -243,18 +317,48 @@ class CameraSession(private val context: Context) {
      * Changes zoom, maps the chosen subject around the centered viewport, then focuses and applies EV.
      * The current PreviewView must retain the submitted frame geometry. The focus entry uses control `focusPoint`.
      */
-    suspend fun applyComposition(plan: ComposePlan, view: PreviewView): JSONArray {
+    suspend fun applyComposition(plan: ComposePlan, view: PreviewView, toPreview: (FocusPoint) -> FocusPoint): JSONArray {
         /* Generated with the assistance of OpenAI Codex */
         val beforeZoom = effective.zoomRatio
         cancelFocus()
         val zoomResults = setZoom(plan.zoomRatio)
         val mapped = CompositionGeometry.remap(plan.focusPoint, beforeZoom, effective.zoomRatio)
-        val status = if (mapped == null) "outside_frame" else focus(view, mapped)
+        val status = if (mapped == null) "outside_frame" else focus(view, toPreview(mapped))
         val results = JSONArray().put(focusResult(mapped ?: plan.focusPoint, status, "Focus evaluated after framing changed."))
         for (index in 0 until zoomResults.length()) results.put(zoomResults.get(index))
         val exposureResults = setExposure(plan.exposureEv)
         for (index in 0 until exposureResults.length()) results.put(exposureResults.get(index))
         return results
+    }
+
+    private fun cameraForZoom(value: Double): Camera? {
+        val active = camera ?: return null
+        val main = primary ?: return active
+        val alternate = wide ?: return active
+        val mainMin = main.zoomState.value?.minZoomRatio ?: return active
+        val target = if (value < mainMin) alternate else main
+        val scale = if (target === main) 1f else alternate.intrinsicZoomRatio
+        if (scale == nativeScale) return active
+        val provider = provider ?: return active
+        val lifecycle = owner ?: return active
+        val preview = previewUseCase ?: return active
+        val image = capture ?: return active
+        provider.unbind(preview, image)
+        camera = try {
+            provider.bindToLifecycle(lifecycle, target.cameraSelector, preview, image)
+        } catch (failure: IllegalArgumentException) {
+            wide = null
+            nativeScale = 1f
+            return provider.bindToLifecycle(lifecycle, main.cameraSelector, preview, image).also { camera = it }
+        }
+        nativeScale = scale
+        return camera
+    }
+
+    fun previewZoom(value: Double) {
+        val active = cameraForZoom(value) ?: return
+        val bounds = active.cameraInfo.zoomState.value ?: return
+        active.cameraControl.setZoomRatio((value.toFloat() / nativeScale).coerceIn(bounds.minZoomRatio, bounds.maxZoomRatio))
     }
 
     /** Applies one zoom ratio, leaving an active focus/metering request untouched. */
@@ -270,18 +374,18 @@ class CameraSession(private val context: Context) {
      * running focus/metering request alone instead of clearing capture request options.
      */
     suspend fun apply(values: CameraAdjustments, resetFocus: Boolean = true): JSONArray {
-        val active = checkNotNull(camera) { "Camera is not ready." }
+        val active = checkNotNull(cameraForZoom(values.zoomRatio)) { "Camera is not ready." }
         val results = JSONArray()
         val zoom = active.cameraInfo.zoomState.value
         if (zoom == null || zoom.minZoomRatio == zoom.maxZoomRatio) {
             results.put(result("zoomRatio", values.zoomRatio, null, "unsupported"))
         } else {
-            val target = values.zoomRatio.toFloat().coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
+            val target = (values.zoomRatio.toFloat() / nativeScale).coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio)
             results.put(
-                attempt("zoomRatio", values.zoomRatio, target.toDouble()) {
+                attempt("zoomRatio", values.zoomRatio, (target * nativeScale).toDouble()) {
                     active.cameraControl.setZoomRatio(target).await()
                     // The future completes only when the repeating capture result contains this ratio.
-                    val actual = target.toDouble()
+                    val actual = (target * nativeScale).toDouble()
                     effective = effective.copy(zoomRatio = actual)
                     actual
                 }
