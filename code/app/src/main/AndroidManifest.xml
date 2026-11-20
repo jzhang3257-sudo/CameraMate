@@ -7,7 +7,8 @@
     <application android:theme="@style/AppTheme" android:label="CameraMate"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="false">
-        <activity android:name=".ui.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
+        <activity android:name=".ui.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
+            android:screenOrientation="portrait" tools:ignore="LockedOrientationActivity,DiscouragedApi">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -21,7 +22,7 @@
         <activity android:name=".ui.panorama.PanoramaViewerActivity" android:exported="false"
             android:screenOrientation="portrait" android:label="@string/viewer_title"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />
-        <!-- T-23: walk-through viewer; floor markers assume portrait like the 360° viewer. -->
+        <!-- T-25: walk-through viewer; floor markers assume portrait like the 360° viewer. -->
         <activity android:name=".ui.panorama.TourViewerActivity" android:exported="false"
             android:screenOrientation="portrait" android:label="@string/tour_title"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />

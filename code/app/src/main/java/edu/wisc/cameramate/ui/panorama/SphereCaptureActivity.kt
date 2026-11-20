@@ -258,7 +258,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    /** T-23: while the next spot is being set, says how far away the floor under the centre ring is. */
+    /** T-25: while the next spot is being set, says how far away the floor under the centre ring is. */
     private fun aimAtFloor(axis: edu.wisc.cameramate.domain.model.Vec3) {
         val distance = WalkThrough.floorDistance(PhoneOrientation.pitchDeg(axis))
         val text = distance?.let { getString(R.string.tour_aim_distance, it) }
@@ -273,7 +273,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    /** T-23: records the floor spot under the centre ring as where the next spot of the walk-through will be. */
+    /** T-25: records the floor spot under the centre ring as where the next spot of the walk-through will be. */
     private fun setSpot() {
         val tour = model.tour ?: return
         val axis = PhoneOrientation.cameraAxis(matrix)
@@ -286,7 +286,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         render()
     }
 
-    /** T-23: starts a walk-through with the spot just made, or keeps the current one, and sets up the next spot. */
+    /** T-25: starts a walk-through with the spot just made, or keeps the current one, and sets up the next spot. */
     private fun addNextSpot() {
         val dir = model.sessionDir ?: return
         val tour = model.tour ?: Tour(TourStorage.newId(), System.currentTimeMillis(), listOf(TourSpot(dir.name, model.startYawDeg, 0.0, 0.0)))
@@ -301,7 +301,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    /** T-23: adds the spot whose photo was just made to the walk-through, once. */
+    /** T-25: adds the spot whose photo was just made to the walk-through, once. */
     private fun addMadeSpot() {
         val tour = model.tour ?: return
         val dir = model.sessionDir ?: return
@@ -322,7 +322,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    /** T-23: lists the saved walk-throughs and opens the one picked. */
+    /** T-25: lists the saved walk-throughs and opens the one picked. */
     private fun openTours() {
         lifecycleScope.launch {
             val tours = runCatching { TourStorage.list(this@SphereCaptureActivity) }.getOrDefault(emptyList())
@@ -477,7 +477,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     /** Stitches on the phone (AC-16). The camera and sensor are switched off meanwhile to leave memory for stitching. */
     private fun beginStitch() {
         if (!model.complete) return
-        // The rotation sensor stays on (T-23): a walk-through relies on its heading carrying over from one spot to the next.
+        // The rotation sensor stays on (T-25): a walk-through relies on its heading carrying over from one spot to the next.
         stopCamera()
         model.startStitch()
     }
@@ -506,7 +506,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 stitchProgress.visibility = View.GONE
                 stitchImage.visibility = View.VISIBLE
                 showStitchPreview(state.photo)
-                // T-23: a walk-through of several spots.
+                // T-25: a walk-through of several spots.
                 val tour = model.tour
                 if (tour != null && tour.spots.size >= 2) {
                     addStitchAction(getString(R.string.tour_view, tour.spots.size), true) { startActivity(TourViewerActivity.intent(this, tour.id)) }

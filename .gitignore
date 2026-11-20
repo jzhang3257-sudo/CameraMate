@@ -17,3 +17,5 @@ review-drafts/
 
 # Local copy of the submitted wireframes; keep the source PDF out of commits.
 /docs/wireframes/CameraMate_Wireframes_Milestones_Submission.pdf
+# Course demo credentials for the private trusted team repository only.
+!code/backend/.env

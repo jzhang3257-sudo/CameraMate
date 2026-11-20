@@ -15,6 +15,7 @@ package version **0.4 (versionCode 4)**. See [CHANGELOG.md](CHANGELOG.md) for th
 - Device-supported zoom presets, pinch-to-zoom, exposure-compensation steps, flash modes and composition grid.
 - AI Compose asks for confirmation before sending a preview frame to OpenRouter/Gemini.
 - **Enhance photo** asks for confirmation, then uploads a preview to create Natural, Vivid and Cinematic versions shown next to the original; the selected version can be saved and the original is never changed.
+- **AI Beautify** sits next to Enhance. After an explicit confirmation it uploads one preview to OpenRouter/Gemini for a strict JSON region plan (face/smoothing/protect polygons, blemish boxes and strengths); the phone then renders the smoothing, whitening, lip/eye and subtle shaping locally. A before/after divider offers Natural/Balanced/Strong strengths and saves a separate `..._beautified.jpg`; the original is never changed. An **On-device only** option keeps the GPUPixel/CPU path and uploads nothing. AI analysis needs network and a configured OpenRouter credential; GPUPixel remains bundled as a 5 MB fallback AAR.
 - **Reset** restores 1x, 0 EV and continuous autofocus.
 - **Take photo** captures into app-private storage; choose **Save to Photos** to add it to the system gallery.
 - **Choose photo** copies a selected image into app-private working storage without requiring camera access.
@@ -26,12 +27,12 @@ package version **0.4 (versionCode 4)**. See [CHANGELOG.md](CHANGELOG.md) for th
 
 ## Storage and cloud composition
 
-AI Compose requires Internet access and sends a preview frame only after confirmation. For a debug build, configure `OPENROUTER_API_KEY` in the environment or `backend/.env`. The debug credential is embedded in the APK, so do not distribute it. Release builds require a configured HTTPS backend. Captured photos stay in app-private storage until the user chooses Save to Photos; separate gallery apps may back them up. Scoring runs on the phone and never uploads or stores the frame; Manual and photo results are saved in the local Room history, Live refreshes are not. 360° shots, stitched photos and opened 360° photos stay in app-private `files/panoramas/` and are not uploaded. The FrameSense model is an experimental baseline and its thresholds are provisional.
+AI Compose requires Internet access and sends a preview frame only after confirmation. For a debug build, configure `OPENROUTER_API_KEY` in the environment or `backend/.env`. The debug credential is embedded in the APK, so do not distribute it. Release builds require a configured HTTPS backend. Captured photos stay in app-private storage until the user chooses Save to Photos; separate gallery apps may back them up. AI Beautify keeps its 720 px previews, `beautify.json` and the AI `advice.json` under `edits/<uuid>/beautify/`, and only an explicit save writes a 2048 px `_beautified` copy to Photos. The AI analysis uploads one preview after confirmation; the on-device-only option does not. Scoring runs on the phone and never uploads or stores the frame; Manual and photo results are saved in the local Room history, Live refreshes are not. 360° shots, stitched photos and opened 360° photos stay in app-private `files/panoramas/` and are not uploaded. The FrameSense model is an experimental baseline and its thresholds are provisional.
 
 ## Build and run
 
 Requires Android 10+ on the phone, JDK 17, Android SDK 36 and Gradle 8.13 (wrapper included).
-The 360° blend (T-21) and feature matching (T-22) are native code: Gradle installs NDK 27 and CMake 3.22.1 through the SDK manager if they are missing, and the first build downloads the OpenCV 4.14.0 Android SDK (about 320 MB) into `code/.opencv/`, checking its SHA-256. Later builds reuse it.
+The AI Beautify GPU engine is the committed `app/libs/gpupixel-release.aar` (Apache-2.0, arm64/armeabi-v7a). It needs no download. The x86_64 emulator has no matching native libraries and automatically uses the CPU beauty fallback; judge the GPU result on a phone. The 360° blend (T-21) and feature matching (T-22) are native code: Gradle installs NDK 27 and CMake 3.22.1 through the SDK manager if they are missing, and the first build downloads the OpenCV 4.14.0 Android SDK (about 320 MB) into `code/.opencv/`, checking its SHA-256. Later builds reuse it.
 Open this folder in Android Studio, configure the local SDK/JDK, and run the `app` debug configuration.
 
 ```powershell
@@ -54,6 +55,10 @@ The optional backend is used only when a service URL is configured; the default 
 - `ComposePlan`, `AdjustmentPlan`, `StrictJson`: strict parsing, schemas and numeric validation.
 - `CompositionGeometry`: subject coordinate remapping and letterbox exclusion.
 - `ImagePipeline`, `PhotoImport`, `PhotoPreview`, `PhotoStorage`: image decoding, editing, comparison and export.
+- `FaceDetector`, `FaceDetectionSpec`, `YuNet`: on-device YuNet face detection, prior decoding and NMS for AI Beautify.
+- `BeautifyAdviceClient`, `BeautifyAdvice`, `DirectAiRequest`: the confirmed cloud region-planner call and strict JSON contract.
+- `GpupixelBeautifier`: on-device-only/fallback GPUPixel BeautyFaceFilter bridge.
+- `SkinMask`, `GuidedFilter`, `BeautifyCurves`, `BeautifyQuality`, `BeautifyPipeline`, `BeautifyPlan`, `BeautifyComparison`: region rasterization, detail-preserving smoothing, lip/eye/warp, quality gate and before/after view.
 - `SphereCaptureActivity`, `SphereGuideOverlay`, `PanoramaCamera`, `SpherePanorama`, `PanoramaStorage`: 360° shot plan, guided capture and the shot-set files.
 - `SphereStitcher`, `SphereSeams`, `PanoramaStitching`, `PanoramaXmp`: on-phone 360° stitching, seam choice and Photo Sphere metadata.
 - `PanoramaViewerActivity`, `SphereRenderer`, `SphereView`: OpenGL ES 360° viewer.
@@ -70,10 +75,12 @@ Pixel 10 and other devices remain untested.
 
 Those historical checks do not validate the current build. The user reports the updated app ran without an obvious problem; database persistence and a real Gemini request still need dedicated verification. Zoom changes framing through the logical camera;
 optical lens switching or a precise millimeter focal length is not guaranteed. Hardware determines focus distance.
-The app cannot move the phone or change the original optics of an imported photo.
+The app cannot move the phone or change the original optics of an imported photo. AI Beautify detects faces on-device; profile or heavily occluded faces may fall back to a light skin/centre finish, and its strengths and quality thresholds still need real-portrait calibration. The GPUPixel raw filter processes 2048 × 1268 in 47–109 ms on the arm64 emulator, but the complete 2048 save path (decode + YuNet + GPU + CPU warp + encode) has not yet been timed on a phone.
 Postprocessed JPEGs have a maximum long edge of 2048 pixels; imports are limited to 40 MB.
 Working images remain in app-private storage until app data is cleared or the app is uninstalled.
 No video, RAW capture, manual ISO/shutter controls, continuous AI streaming or public backend deployment is included.
+
+AI Beautify was exercised on the Pixel_10 API 37 emulator and a CPH2647 phone (Android 15, API 35) on 2026-11-18. The earlier CPU pipeline (`BeautifyFlowTest`, 2 tests) loaded YuNet, produced the no-face fallback, wrote 720/2048 px files, the `_beautified` MediaStore name and the unchanged original; on the phone, Balanced and Strong passed the quality gate, the before/after toggle and rotation restore worked, and saves appeared as `CameraMate_*_beautified.jpg`. A temporary 2048 × 1536 CPU run took 815 ms for the preview and 1527 ms for the full render. The A1 GPU integration (`GpupixelBeautifier`) was then tested on the arm64 emulator with the user's portrait: GPUPixel initialized, the GPU skin pass produced skinDifference 29.5 at Balanced and 33.0 at Strong, and the hybrid preview took 0.6–0.9 s on the emulated GPU. A real-phone GPU run still needs the same before/after/save check; deep/medium skin, glasses/multiple faces, a 12 MP portrait save and TalkBack remain. The x86_64 CPU fallback is untested on an x86_64 emulator.
 
 360° capture and stitching ran on a team phone from 2026-11-16 to 2026-11-18; T-21 fixed brightness, and T-22 lines shots up from matched features, which removed most misaligned seams when phone sets were re-stitched on the emulator. Seams over plain ceilings can still step. The emulator's virtual camera reports the wrong field of view, so 360° quality must be judged on a phone. See [docs/TESTING.md](../docs/TESTING.md).
 

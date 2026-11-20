@@ -49,12 +49,19 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | AC-16 | Manual | Emulator, `PanoramaRestitchTest` on the 2026-11-18 iQOO Z1 set, without features (as before T-22) and with them | Pass: with features the window frame, concrete pillar, washer and dryer and the desk line up where they were doubled or stepped; 16 pairs lined up from features with 0.30°–1.45° left (75th percentile, median 0.55°) | 2026-11-19 |
 | AC-16 | Manual | Emulator, `PanoramaRestitchTest` on a set from a Samsung Galaxy S24 Ultra (older app), before and after T-22 | Partial: 15 pairs lined up from features with 0.10°–1.61° left; eye level is cleaner, but the window's top edge steps where the 45° ring above has no features (plain ceiling) | 2026-11-19 |
 | AC-15, AC-16 | Manual | Phone (iQOO Z1): new set with T-22; check `shutterDelayMillis` and `turnBeforeShutterDeg` in `capture.json`, the pair report in `stitch.json` and the seams | Not run | — |
-| AC-18 | Unit | `WalkThroughTest` (T-23, 6 tests: floor distance from the aim angle, steps and bearings, markers in each spot's photo, keeping the heading, tour JSON round trip, a spot outside the panorama folder refused) | Pass | 2026-11-19 |
-| AC-18 | Manual | Emulator: a three-spot walk-through written from stitched sets; **Walk-throughs** lists it, the viewer shows an oval "Spot 2 · 2.0 m" on the floor, tapping it turns, zooms and fades into spot 2 | Pass (emulator; spots are from different rooms, so only the mechanics are checked) | 2026-11-19 |
-| AC-18 | Manual | Phone (iQOO Z1): make a walk-through of three spots in one flat with **Walk to a next spot** and **Set spot**; check marker directions and distances and the steps | Not run | — |
 | AC-17 | Unit | `SphereViewTest` (5 tests: mesh layout, start view, drag direction and limits, motion mode, 2:1 check) | Pass | 2026-11-17 |
 | AC-17 | Manual | Emulator: open a phone panorama, drag, look up, double tap, Move phone / Use touch, Back; Open 360° photo with a 360° photo and with a normal photo | Pass (emulator) | 2026-11-17 |
 | AC-17 | Manual | Pinch zoom, motion mode on a phone, and View in 360° after a fresh stitch | Not run | — |
+| AC-18 | Unit | `BeautifyAdviceTest`, `BeautifyAdviceClientTest`, `BeautifyPlanTest`, `SkinMaskTest`, `GuidedFilterTest`, `BeautifyCurvesTest`, `BeautifyQualityTest`, `FaceDetectionSpecTest`, `YuNetDecodeTest` | Pass (JVM) | 2026-11-18 |
+| AC-18 | UI | `BeautifyFlowTest` (preview/full save/original unchanged, restore/clear, real YuNet load; GPU path on the arm64 emulator) | Pass (Pixel_10 API 37 emulator and CPH2647 phone) | 2026-11-18 |
+| AC-18 | Manual | CPH2647 phone: paired buttons, imported portrait, no-face fallback, Balanced/Strong, before/after toggle, save, rotation, Enhance switch confirmation | Pass (partial) | 2026-11-18 |
+| AC-18 | Manual | Live OpenRouter region plan on the user portrait (arm64 emulator): Balanced/Strong, background preserved, save 2502 ms | Pass (emulator) | 2026-11-19 |
+| AC-18 | Manual | Real-phone live AI before/after/save (CPH2647) | Pass | 2026-11-19 |
+| AC-18 | Manual | Backend `/v1/beautify-advice` | Not run | — |
+| AC-18 | Manual | GPU path on the CPH2647 phone, x86_64 CPU fallback, deep/medium/light skin, backlight/warm/low light, glasses/multiple faces, 12 MP portrait save, TalkBack | Not run | — |
+| AC-19 | Unit | `WalkThroughTest` (T-25, 6 tests: floor distance from the aim angle, steps and bearings, markers in each spot's photo, keeping the heading, tour JSON round trip, a spot outside the panorama folder refused) | Pass | 2026-11-19 |
+| AC-19 | Manual | Emulator: a three-spot walk-through written from stitched sets; **Walk-throughs** lists it, the viewer shows an oval "Spot 2 · 2.0 m" on the floor, tapping it turns, zooms and fades into spot 2 | Pass (emulator; spots are from different rooms, so only the mechanics are checked) | 2026-11-19 |
+| AC-19 | Manual | Phone (iQOO Z1): make a walk-through of three spots in one flat with **Walk to a next spot** and **Set spot**; check marker directions and distances and the steps | Not run | — |
 
 *Method:* Unit · UI (automated) · Manual. Name the test framework in each test entry or in [design.md](../design.md#5-tech-stack).
 
@@ -87,11 +94,27 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 
 ## Verification Log by Task
 
+### T-23 AI Beautify (plan19's T-22) — 2026-11-18
+
+Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepSeek.
+
+- Scope: **AI Beautify** beside **AI Enhance**; an explicit upload confirmation sends one bounded preview to OpenRouter/Gemini for a strict **region plan** (`BeautifyAdvice`): full face polygon, 1–8 smoothing polygons with strength/feather/texture, 0–8 protect polygons (eyes/brows/lips/hair/glasses), 0–16 blemish boxes, and global whitening/lip/eye/blush/faceSlim/eyeEnlarge. The phone rasterizes the polygons with its skin/face masks and renders a guided-filter/LUT/makeup/detail-preserving result; the cloud never returns an edited image. **On-device only** keeps the GPUPixel/CPU path and uploads nothing.
+- Contracts: `BeautifyAdviceTest` (valid round-trip, strict field/ranges, duplicate keys, polygon bounds, schema) and `BeautifyAdviceClientTest` (backend path, image/mode-only body, invalid advice rejected). The raw advice is capped at 32 KB; polygons at 32 points.
+- `testDebugUnitTest`: **Pass**, 127 tests. `compileDebugKotlin`, `assembleDebug`, `lintDebug`: **Pass**, 0 lint errors and no new T-23 lint findings. The debug APK is about 78 MB because the GPUPixel fallback AAR remains; the AI path itself adds only Kotlin code and JSON.
+- **Live OpenRouter region analysis** on the user's portrait (arm64 emulator, real key): Balanced produced `skinDifference 11.5`, `backgroundDifference 0.71`, `varianceRetention 0.83`, preview 679 ms; Strong produced `16.25`, `0.75`, `0.80`, preview 374 ms. The before/after UI showed even skin, preserved pores/eyes/background and no hard region line; Strong's 2048 save took 2502 ms and wrote a 1268 × 2048 `_beautified.jpg`.
+- **Real phone (CPH2647, Snapdragon 8 Gen 3)** ran the same live flow: Balanced `skinDifference 11.7`, background 0.08, variance 0.82, preview 1824 ms; Strong 16.46, background 0.10, variance 0.77, preview 985 ms; Strong's 2048 save took 6656 ms and wrote a 1268 × 2048 `_beautified.jpg`. The user photo was uploaded only after the confirmation dialog; the before/after and saved image look natural with the background unchanged.
+- The first live request returned HTTP 400 from Gemini: the strict schema with many numeric `minimum`/`maximum` bounds and array length limits was "too many states for serving". The schema now keeps only types/required fields; the local parser still enforces the 0..1/0..0.6 ranges, polygon/array caps and exact keys. This is the right split: provider gets a simple schema, the client is the strict gate.
+- A broad AI `hair` protect rectangle initially cut a horizontal line across the forehead. The renderer now ignores protect regions named hair (skin probability already excludes hair), and the prompt asks for tight eye/brow/lip/glasses/nostril protect polygons; the live retest has no line.
+- The earlier GPUPixel A1 path was also exercised on the CPH2647 phone (raw 2048 × 1268 GPU pass 47–109 ms, init 30–88 ms, `BeautifyFlowTest` 2/2); it is now the On-device only fallback, because its global blur lost detail.
+- **Not yet run:** the backend `/v1/beautify-advice` endpoint, deep/medium/light skin under warm/cool/low light, glasses/multiple faces, a 12 MP portrait save, TalkBack, and the x86_64 CPU fallback. The real-phone live run and save are now done. These are the remaining gate items before Done.
+- Privacy: the AI path uploads one preview after confirmation, unlike the on-device scoring/360° paths. `PhotoHandlingText` and the dialog state this; provider retention terms still need review.
+
+
 Newest first. These are the detailed records behind the tables above.
 
-### T-23 walk-through of several 360° spots — 2026-11-19
+### T-25 walk-through of several 360° spots — 2026-11-19
 
-Assisted by Anthropic Claude. Branch `feature/T-23-walk-through` from `feature/T-22-feature-alignment`.
+Assisted by Anthropic Claude. Branch `feature/T-25-walk-through` from `feature/T-22-feature-alignment`.
 
 - **Emulator.** A `tour.json` with three spots pointing at sets already stitched on the emulator (the 2026-11-19 S24 set, the 2026-11-18 iQOO set and a T-21 test set, placed 2 m and 1.9 m apart) was copied into `files/tours/`. **Walk-throughs** on the 360° screen listed it as "Nov 19, 2026 6:00 PM · 3 spots". The viewer opened spot 1 with an oval on the floor labelled "Spot 2 · 2.0 m" in the direction set; tapping it turned, zoomed and cross-faded into spot 2, and the title changed to "spot 2 of 3". No crash in logcat.
 - **Not tested:** making a walk-through with the capture screen (Walk to a next spot, Set spot), which needs complete sets and so a phone; whether the rotation sensor keeps its heading between spots on the iQOO Z1.

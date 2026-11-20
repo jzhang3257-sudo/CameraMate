@@ -14,7 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Keeps each walk-through (T-23, AC-18) in `files/tours/<id>/tour.json`: its spots, each pointing at a panorama folder
+ * Keeps each walk-through (T-25, AC-19) in `files/tours/<id>/tour.json`: its spots, each pointing at a panorama folder
  * under `files/panoramas/`. Nothing is uploaded.
  */
 object TourStorage {

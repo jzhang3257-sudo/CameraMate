@@ -24,6 +24,8 @@ class CameraControls(context: Context) : LinearLayout(context) {
         }
         tool("ϟ", "Flash $flash", enabled && model.hasFlash, events.flash)
         tool("▦", if (model.grid) "Grid on" else "Grid off", enabled, events.grid)
+        tool("⊕", if (model.levelEnabled) "Horizon level on" else "Horizon level off", enabled && events.levelAvailable, events.level)
+            .setTextColor(if (model.levelEnabled) Color.rgb(127, 224, 200) else Color.WHITE)
         tool("⇄", if (model.lensFacing == CameraSelector.LENS_FACING_BACK) "Switch to front camera" else "Switch to back camera", enabled && model.canFlip, events.flip)
         tool("☷", "Camera controls", enabled, onMore)
     }

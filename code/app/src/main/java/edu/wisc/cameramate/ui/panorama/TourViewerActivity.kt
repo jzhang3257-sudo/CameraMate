@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Walks through a saved walk-through (T-23, AC-18): the current spot is shown as in the 360° viewer, with a marker on
+ * Walks through a saved walk-through (T-25, AC-19): the current spot is shown as in the 360° viewer, with a marker on
  * the floor towards every other spot. Tapping a marker turns towards it, then closes in on the current photo while the
  * next spot's photo fades in, facing the same way in the room.
  */

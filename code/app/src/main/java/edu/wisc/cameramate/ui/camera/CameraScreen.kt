@@ -1,9 +1,15 @@
 /* Generated with the assistance of OpenAI Codex */
 package edu.wisc.cameramate.ui.camera
 
-import android.content.Context
-import edu.wisc.cameramate.ui.PhotoHandlingText
 import android.app.AlertDialog
+import android.animation.ValueAnimator
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.ColorFilter
+import android.graphics.drawable.Drawable
+import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -24,10 +30,12 @@ import edu.wisc.cameramate.R
 import edu.wisc.cameramate.data.local.AnalysisHistoryEntity
 import edu.wisc.cameramate.domain.model.CameraSuggestion
 import edu.wisc.cameramate.domain.model.FocusPoint
-import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
+import edu.wisc.cameramate.ui.PhotoHandlingText
 import edu.wisc.cameramate.ui.viewmodel.ScoringState
+import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.util.Locale
 
+@Suppress("TooManyFunctions")
 class CameraScreen(context: Context) : LinearLayout(context) {
     val preview = PreviewView(context).apply {
         scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -35,6 +43,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         contentDescription = "Live camera preview"
     }
     val comparison = FrameLayout(context)
+    val beautifyHost = FrameLayout(context)
     val photo = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
     private val heading = label("CameraMate", 18).apply { setTypeface(typeface, Typeface.BOLD) }
     private val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -73,11 +82,17 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             canvas.drawPath(arrow, arrowPaint)
         }
     }.apply {
-        background = GradientDrawable().apply { setColor(Color.rgb(32, 46, 52)); shape = GradientDrawable.OVAL }
+        background = GradientDrawable().apply {
+            setColor(Color.rgb(32, 46, 52))
+            shape = GradientDrawable.OVAL
+        }
     }
     private val scoreStatus = label("", 13)
     private val retryScore = button("Try again", true) { currentEvents?.score?.invoke() }
-    private val dismissScore: Button = button("Shoot without score", false) { scoreCardOpen = false; scoreCard.visibility = GONE }
+    private val dismissScore: Button = button("Shoot without score", false) {
+        scoreCardOpen = false
+        scoreCard.visibility = GONE
+    }
     private var scoreDetailsExpanded = false
     private var fixAvailable = false
     private var controlsOpen = false
@@ -98,7 +113,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private val sheetScrim = android.view.View(context).apply {
         setBackgroundColor(Color.TRANSPARENT)
         visibility = GONE
-        setOnClickListener { scoreDetailsExpanded = false; renderScoreDetails() }
+        setOnClickListener {
+            scoreDetailsExpanded = false
+            renderScoreDetails()
+        }
     }
     private val cloudButton = button("☁  Ask cloud AI", false) { currentEvents?.compose?.invoke() }.apply { textSize = 12f }
     private val expandedFix = button("", true) { currentEvents?.fix?.invoke() }.apply { textSize = 13f }
@@ -180,24 +198,174 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
     private val quickActions = FrameLayout(context)
     private var actionMode = ""
-    private val guidanceModes = LinearLayout(context).apply { gravity = Gravity.CENTER }
+    private val guidanceModes = CameraModeStrip(context)
     private val tabs = LinearLayout(context)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
-    private val body = LinearLayout(context)
-    private val page = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE; setPadding(dp(16), dp(16), dp(16), dp(16)) }
+    private val body = object : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            if (shownSource == "camera") {
+                measureCameraLayout(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec), orientation == HORIZONTAL)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
+    private val page = LinearLayout(context).apply {
+        orientation = VERTICAL
+        visibility = GONE
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+    }
     private var pageTitle = ""
     private val rail = LinearLayout(context).apply { orientation = VERTICAL }
     private val footer = LinearLayout(context).apply { orientation = VERTICAL }
-    private val frame = FrameLayout(context)
+    // The center window defines the photograph. The taller preview can also show the scene behind the controls.
+    val frame = FrameLayout(context)
+    private val bandPaint = Paint().apply { color = Color.BLACK }
+    private val bands = object : Drawable() {
+        override fun draw(canvas: Canvas) {
+            val cut = shotBounds()
+            canvas.save()
+            canvas.clipOutRect(cut)
+            canvas.drawPaint(bandPaint)
+            canvas.restore()
+        }
+        override fun setAlpha(alpha: Int) { bandPaint.alpha = alpha; invalidateSelf() }
+        override fun setColorFilter(colorFilter: ColorFilter?) = Unit
+        @Deprecated("Deprecated in Android") override fun getOpacity() = PixelFormat.TRANSLUCENT
+    }
+    private var shadeAnimator: ValueAnimator? = null
+    private var targetShade = -1
+
+    private var lux = 0f
+    private var stable = false
+    private val settle = Runnable {
+        settlePending = false
+        stable = true
+        updateShade()
+    }
+
+    fun setAmbientLight(value: Float) {
+        lux = value
+        updateShade()
+    }
+
+    fun resetSurround() {
+        if (settlePending) removeCallbacks(settle)
+        settlePending = false
+        stable = false
+        if (targetShade == 255 && bandPaint.alpha == 255) return
+        shadeAnimator?.cancel()
+        targetShade = 255
+        bands.alpha = 255
+    }
+
+    fun observeMotion(moving: Boolean) {
+        if (!isShown || isPageOpen || shownSource != "camera" ||
+            preview.previewStreamState.value != PreviewView.StreamState.STREAMING) {
+            resetSurround()
+            return
+        }
+        if (moving) { resetSurround(); return }
+        if (!stable && !settlePending) {
+            settlePending = true
+            postDelayed(settle, 280)
+        }
+    }
+
+    private var settlePending = false
+
+    // COMPATIBLE mode uses a TextureView. Sample a tiny copy only on phones without a light sensor.
+    private val lightSample by lazy { Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888) }
+    private val sampleScene = object : Runnable {
+        override fun run() {
+            if (!isPageOpen && shownSource == "camera" && preview.previewStreamState.value == PreviewView.StreamState.STREAMING) {
+                val texture = (0 until preview.childCount).map { preview.getChildAt(it) }
+                    .filterIsInstance<android.view.TextureView>().firstOrNull()
+                val sample = texture?.getBitmap(lightSample)
+                if (sample != null) {
+                    var sum = 0f
+                    for (y in 0 until 8) for (x in 0 until 8) {
+                        val pixel = sample.getPixel(x, y)
+                        sum += 0.2126f * Color.red(pixel) + 0.7152f * Color.green(pixel) + 0.0722f * Color.blue(pixel)
+                    }
+                    val luma = sum / (64f * 255f)
+                    setAmbientLight(500f * luma * luma)
+                }
+            }
+            postDelayed(this, 600)
+        }
+    }
+
+    fun useSceneLight(enabled: Boolean) {
+        removeCallbacks(sampleScene)
+        if (enabled) post(sampleScene)
+    }
+
+    private fun updateShade() {
+        val brightness = (kotlin.math.ln(1f + lux.coerceAtLeast(0f)) / kotlin.math.ln(501f)).coerceIn(0f, 1f)
+        val target = if (stable && lux >= 1f) (215 - 140 * brightness).toInt() else 255
+        if (kotlin.math.abs(target - targetShade) < 3) return
+        targetShade = target
+        shadeAnimator?.cancel()
+        shadeAnimator = ValueAnimator.ofInt(bandPaint.alpha, target).apply {
+            duration = if (target == 255) 160 else 550
+            addUpdateListener { bands.alpha = it.animatedValue as Int }
+            start()
+        }
+    }
+
+    fun shotBounds() = android.graphics.Rect(frame.left + body.left, frame.top + body.top,
+        frame.right + body.left, frame.bottom + body.top)
+
+    fun toPreviewPoint(point: FocusPoint): FocusPoint {
+        val rect = shotBounds()
+        return FocusPoint((rect.left + point.x * rect.width()) / preview.width,
+            (rect.top + point.y * rect.height()) / preview.height)
+    }
+
+    fun framedBitmap(): Bitmap? {
+        val rect = shotBounds()
+        val full = preview.bitmap ?: return null
+        if (!rect.intersect(0, 0, full.width, full.height)) { full.recycle(); return null }
+        val crop = Bitmap.createBitmap(full, rect.left, rect.top, rect.width(), rect.height())
+        if (crop !== full) full.recycle()
+        return crop
+    }
     val overlay = ViewfinderOverlay(context)
     private val cameraControls = CameraControls(context)
     private val controlsPanel = LinearLayout(context).apply {
         orientation = VERTICAL
         setPadding(dp(12), dp(10), dp(12), dp(10))
-        background = GradientDrawable().apply { setColor(Color.rgb(19, 31, 37)); cornerRadius = dp(14).toFloat(); setStroke(dp(1), Color.rgb(47, 67, 73)) }
+        background = GradientDrawable().apply {
+            setColor(Color.rgb(19, 31, 37))
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), Color.rgb(47, 67, 73))
+        }
         visibility = GONE
     }
-    private val zoomRow = LinearLayout(context).apply { gravity = Gravity.CENTER }
+    private val zoomRow = CameraZoomControl(context)
+    private var controlRotation = 0f
+    private var targetRotation = 0f
+    private var turnAnimator: ValueAnimator? = null
+
+    fun setControlRotation(degrees: Float) {
+        if (targetRotation == degrees) return
+        targetRotation = degrees
+        turnAnimator?.cancel()
+        val delta = ((degrees - controlRotation + 540f) % 360f) - 180f
+        turnAnimator = ValueAnimator.ofFloat(controlRotation, controlRotation + delta).apply {
+            duration = 220
+            addUpdateListener {
+                controlRotation = ((it.animatedValue as Float) + 360f) % 360f
+                applyControlRotation()
+            }
+            start()
+        }
+    }
+
+    private fun applyControlRotation() {
+        for (i in 0 until cameraControls.childCount) cameraControls.getChildAt(i).rotation = controlRotation
+        zoomRow.angle = controlRotation
+    }
     private var currentEvents: Events? = null
     private var gesturesEnabled = false
     private var zoomAtGesture = 1.0
@@ -209,7 +377,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 if (gesturesEnabled && preview.width > 0 && preview.height > 0) {
-                    currentEvents?.focus(FocusPoint((e.x / preview.width).toDouble(), (e.y / preview.height).toDouble()))
+                    currentEvents?.focus(FocusPoint((e.x / frame.width).toDouble(), (e.y / frame.height).toDouble()))
                     preview.performClick()
                 }
                 return true
@@ -238,20 +406,37 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         setBackgroundColor(Color.rgb(14, 20, 24))
         ViewCompat.setOnApplyWindowInsetsListener(this) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(dp(8) + safe.left, dp(4) + safe.top, dp(8) + safe.right, dp(4) + safe.bottom)
+            view.setPadding(safe.left, dp(4) + safe.top, safe.right, dp(4) + safe.bottom)
             insets
         }
+        header.setPadding(dp(8), 0, dp(8), 0)
+        rail.setPadding(dp(8), 0, dp(8), 0)
         header.addView(heading, LayoutParams(0, dp(48), 1f))
         header.addView(cameraControls, LayoutParams(-2, dp(48)))
         addView(header, LayoutParams(-1, dp(48)))
         addView(badge, LayoutParams(-1, dp(18)).apply { bottomMargin = dp(4) })
-        frame.background = GradientDrawable().apply { setColor(Color.rgb(38, 54, 61)); cornerRadius = dp(16).toFloat() }
+        frame.background = GradientDrawable().apply {
+            setColor(Color.rgb(38, 54, 61))
+            cornerRadius = dp(16).toFloat()
+        }
         frame.clipToOutline = true
-        frame.addView(preview, FrameLayout.LayoutParams(-1, -1))
+        clipChildren = false
+        body.clipChildren = false
+        header.translationZ = dp(1).toFloat()
+        // The outer FrameLayout hosts the edge-to-edge preview below this control layout.
+        preview.foreground = bands
+        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bands.invalidateSelf() }
         frame.addView(photo, FrameLayout.LayoutParams(-1, -1))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         frame.addView(sheetScrim, FrameLayout.LayoutParams(-1, -1))
-        frame.addView(controlsPanel, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { leftMargin = dp(8); rightMargin = dp(8); topMargin = dp(8) })
+        frame.addView(
+            controlsPanel,
+            FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+                leftMargin = dp(8)
+                rightMargin = dp(8)
+                topMargin = dp(8)
+            }
+        )
         frame.addView(
             scoreCard,
             FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
@@ -260,8 +445,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 rightMargin = dp(8)
             }
         )
-        frame.addView(zoomRow, FrameLayout.LayoutParams(-1, dp(42), Gravity.BOTTOM))
-        preview.setOnTouchListener { _, event ->
+        frame.addView(zoomRow, FrameLayout.LayoutParams(-1, -1))
+        overlay.setOnTouchListener { _, event ->
             if (gesturesEnabled) {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) multiTouchGesture = false
                 if (event.pointerCount > 1) multiTouchGesture = true
@@ -285,6 +470,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     private fun openPage(title: String) {
+        resetSurround()
+        setBackgroundColor(Color.rgb(14, 20, 24))
         pageTitle = title
         restorePhoto()
         page.removeAllViews()
@@ -327,7 +514,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun restorePhoto() {
         if (photo.parent === frame) return
         (photo.parent as? ViewGroup)?.removeView(photo)
-        frame.addView(photo, 1, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(photo, 0, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun movePhotoTo(container: FrameLayout) {
@@ -335,126 +522,368 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         container.addView(photo, FrameLayout.LayoutParams(-1, -1))
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun renderPhotoConfirmation(model: SessionViewModel, events: Events) {
         openPage("Your photo")
         page.removeAllViews()
         page.setPadding(dp(8), dp(4), dp(8), dp(14))
         val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(label("‹", 27).apply { gravity = Gravity.CENTER; setOnClickListener { events.live() }; contentDescription = "Back to camera" }, LayoutParams(dp(40), dp(42)))
+        top.addView(
+            label("‹", 27).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { events.live() }
+                contentDescription = "Back to camera"
+            },
+            LayoutParams(dp(40), dp(42))
+        )
         top.addView(label("Your photo", 16).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(0, dp(42), 1f))
-        val selectedSaved = if (model.enhancementStarted) model.selectedSaved else model.savedOriginal
-        top.addView(label(if (selectedSaved) "Saved" else "Not saved", 11).apply {
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(255, 191, 82))
-            background = GradientDrawable().apply { setColor(Color.rgb(58, 43, 14)); cornerRadius = dp(20).toFloat() }
-        }, LayoutParams(dp(82), dp(28)))
+        val selectedSaved = when {
+            model.beautifyStarted -> model.savedBeautified
+            model.enhancementStarted -> model.selectedSaved
+            else -> model.savedOriginal
+        }
+        top.addView(
+            label(if (selectedSaved) "Saved" else "Not saved", 11).apply {
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(255, 191, 82))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(58, 43, 14))
+                    cornerRadius = dp(20).toFloat()
+                }
+            },
+            LayoutParams(dp(82), dp(28))
+        )
         page.addView(top, LayoutParams(-1, dp(48)))
 
         val viewport = FrameLayout(context).apply {
-            background = GradientDrawable().apply { setColor(Color.rgb(38, 54, 61)); cornerRadius = dp(13).toFloat() }
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(38, 54, 61))
+                cornerRadius = dp(13).toFloat()
+            }
             clipToOutline = true
         }
-        if (model.hasVariants) {
-            (comparison.parent as? ViewGroup)?.removeView(comparison)
-            viewport.addView(comparison, FrameLayout.LayoutParams(-1, -1))
-        } else movePhotoTo(viewport)
+        when {
+            model.beautifyStarted && model.hasBeautify -> {
+                (beautifyHost.parent as? ViewGroup)?.removeView(beautifyHost)
+                viewport.addView(beautifyHost, FrameLayout.LayoutParams(-1, -1))
+            }
+            model.hasVariants -> {
+                (comparison.parent as? ViewGroup)?.removeView(comparison)
+                viewport.addView(comparison, FrameLayout.LayoutParams(-1, -1))
+            }
+            else -> movePhotoTo(viewport)
+        }
+        if (!model.beautifyStarted && !model.enhancementStarted) viewport.addView(scoreStrip(model, events), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        page.addView(viewport, LayoutParams(-1, 0, 1f))
+        if (model.beautifyStarted) {
+            renderBeautifyResult(model, events)
+            return
+        }
+        if (model.enhancementStarted) {
+            renderEnhancementResult(model, events)
+            return
+        }
+        val notice = if (model.imported) {
+            "This photo stays in your library unless you choose to save an edit."
+        } else {
+            "This photo is kept only on this screen until you save it."
+        }
+        page.addView(
+            label(notice, 11).apply {
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(140, 201, 217))
+            },
+            LayoutParams(-1, dp(34))
+        )
+        val actions = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        actions.addView(
+            button(if (model.imported) "Choose another" else "↶  Retake", false) { events.next() },
+            LayoutParams(0, dp(50), 1f).apply { rightMargin = dp(5) }
+        )
+        actions.addView(
+            button(if (model.savedOriginal) "Saved to Photos" else "↓  Save to Photos", true, events.save)
+                .apply { isEnabled = !model.savedOriginal },
+            LayoutParams(0, dp(50), 1f).apply { leftMargin = dp(5) }
+        )
+        page.addView(actions, LayoutParams(-1, dp(52)))
+        page.addView(editPair(model, events), LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        page.addView(keepShooting(events), LayoutParams(-1, dp(48)))
+    }
+
+    @Suppress("NestedBlockDepth")
+    private fun scoreStrip(model: SessionViewModel, events: Events): LinearLayout {
         val score = model.shotScore?.takeIf { it.forPhoto }
-        val scoreStrip = LinearLayout(context).apply {
+        return LinearLayout(context).apply {
             orientation = VERTICAL
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setBackgroundColor(Color.rgb(27, 40, 46))
-        }
-        if (score == null) {
-            scoreStrip.addView(button("☆  Score this photo", false, events.score), LayoutParams(-1, dp(48)))
-        } else {
-            val card = LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                background = GradientDrawable().apply { setColor(Color.rgb(12, 21, 26)); cornerRadius = dp(12).toFloat() }
+            if (score == null) {
+                addView(button("☆  Score this photo", false, events.score), LayoutParams(-1, dp(48)))
+            } else {
+                val card = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    background = GradientDrawable().apply {
+                        setColor(Color.rgb(12, 21, 26))
+                        cornerRadius = dp(12).toFloat()
+                    }
+                }
+                card.addView(label(String.format(Locale.US, "%.1f", score.overall), 25).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-2, -1))
+                card.addView(label("/10", 10), LayoutParams(dp(30), -1))
+                card.addView(
+                    label("${ScoreText.band(context, score.overall)}\n${ScoreText.startHere(context, score)}", 11).apply {
+                        setTextColor(Color.rgb(229, 237, 240))
+                    },
+                    LayoutParams(0, -1, 1f)
+                )
+                addView(card, LayoutParams(-1, dp(74)))
             }
-            card.addView(label(String.format(Locale.US, "%.1f", score.overall), 25).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-2, -1))
-            card.addView(label("/10", 10), LayoutParams(dp(30), -1))
-            card.addView(label("${ScoreText.band(context, score.overall)}\n${ScoreText.startHere(context, score)}", 11).apply {
-                setTextColor(Color.rgb(229, 237, 240))
-            }, LayoutParams(0, -1, 1f))
-            scoreStrip.addView(card, LayoutParams(-1, dp(74)))
         }
-        if (!model.enhancementStarted) viewport.addView(scoreStrip, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        page.addView(viewport, LayoutParams(-1, 0, 1f))
-        if (model.enhancementStarted) {
-            val status = when {
-                model.saving -> R.string.enhance_saving
-                model.enhancing -> R.string.enhance_loading
-                model.enhancementState.value == SessionViewModel.EnhancementStatus.ERROR -> R.string.enhance_error
-                model.enhancementState.value == SessionViewModel.EnhancementStatus.CANCELLED -> R.string.enhance_cancelled
-                model.enhancementState.value == SessionViewModel.EnhancementStatus.SAVE_ERROR -> R.string.enhance_save_error
-                else -> R.string.enhance_ready
-            }
-            page.addView(label(context.getString(status), 12), LayoutParams(-1, -2))
-            val actions = LinearLayout(context)
-            actions.addView(button(context.getString(R.string.enhance_another), false, events.next).apply { isEnabled = !model.saving }, LayoutParams(0, dp(52), 1f))
-            val selected = context.getString(when (model.selectedStyle) {
+    }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun renderEnhancementResult(model: SessionViewModel, events: Events) {
+        val status = when {
+            model.saving -> R.string.enhance_saving
+            model.enhancing -> R.string.enhance_loading
+            model.enhancementState.value == SessionViewModel.EnhancementStatus.ERROR -> R.string.enhance_error
+            model.enhancementState.value == SessionViewModel.EnhancementStatus.CANCELLED -> R.string.enhance_cancelled
+            model.enhancementState.value == SessionViewModel.EnhancementStatus.SAVE_ERROR -> R.string.enhance_save_error
+            else -> R.string.enhance_ready
+        }
+        page.addView(label(context.getString(status), 12), LayoutParams(-1, -2))
+        val actions = LinearLayout(context)
+        actions.addView(
+            button(context.getString(R.string.enhance_another), false, events.next).apply { isEnabled = !model.saving },
+            LayoutParams(0, dp(52), 1f)
+        )
+        val selected = context.getString(
+            when (model.selectedStyle) {
                 "natural" -> R.string.enhance_natural
                 "vivid" -> R.string.enhance_vivid
                 "cinematic" -> R.string.enhance_cinematic
                 else -> R.string.photo_original
-            })
-            actions.addView(button(if (model.selectedSaved) context.getString(R.string.enhance_saved) else context.getString(R.string.enhance_save, selected), true, events.save).apply {
-                isEnabled = !model.saving && !model.enhancing && !model.selectedSaved
-            }, LayoutParams(0, dp(52), 1f))
-            page.addView(actions)
-            if (!model.hasVariants) page.addView(button(context.getString(if (model.enhancing) R.string.enhance_cancel else R.string.enhance_retry), false,
-                if (model.enhancing) events.cancel else events.enhance).apply { isEnabled = !model.saving })
-            else page.addView(button(context.getString(R.string.enhance_details), false) {
-                val details = runCatching { edu.wisc.cameramate.domain.model.EnhancementSet.parse(java.io.File(model.variantsPath, "variants.json").readText()) }
-                    .getOrNull()?.variants?.joinToString("\n\n") { "${it.style.replaceFirstChar(Char::uppercase)}: ${it.reason}" }.orEmpty()
-                AlertDialog.Builder(context).setMessage(details).setPositiveButton(android.R.string.ok, null).show()
-            })
-            return
+            }
+        )
+        val saveLabel = if (model.selectedSaved) {
+            context.getString(R.string.enhance_saved)
+        } else {
+            context.getString(R.string.enhance_save, selected)
         }
-        page.addView(label(if (model.imported) "This photo stays in your library unless you choose to save an edit." else "This photo is kept only on this screen until you save it.", 11).apply {
-            gravity = Gravity.CENTER; setTextColor(Color.rgb(140, 201, 217))
-        }, LayoutParams(-1, dp(34)))
-        val actions = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        actions.addView(button(if (model.imported) "Choose another" else "↶  Retake", false) { events.next() }, LayoutParams(0, dp(50), 1f).apply { rightMargin = dp(5) })
-        actions.addView(button(if (model.savedOriginal) "Saved to Photos" else "↓  Save to Photos", true, events.save).apply { isEnabled = !model.savedOriginal }, LayoutParams(0, dp(50), 1f).apply { leftMargin = dp(5) })
-        page.addView(actions, LayoutParams(-1, dp(52)))
-        page.addView(button("✦  Enhance photo", false, events.enhance), LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
-        page.addView(label("Keep shooting", 12).apply {
-            gravity = Gravity.CENTER; paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
-            setOnClickListener { events.live() }
-        }, LayoutParams(-1, dp(48)))
+        actions.addView(
+            button(saveLabel, true, events.save).apply {
+                isEnabled = !model.saving && !model.enhancing && !model.selectedSaved
+            },
+            LayoutParams(0, dp(52), 1f)
+        )
+        page.addView(actions)
+        if (!model.hasVariants) {
+            page.addView(
+                button(
+                    context.getString(if (model.enhancing) R.string.enhance_cancel else R.string.enhance_retry),
+                    false,
+                    if (model.enhancing) events.cancel else events.enhance
+                ).apply { isEnabled = !model.saving }
+            )
+        } else {
+            page.addView(
+                button(context.getString(R.string.enhance_details), false) {
+                    val details = runCatching {
+                        edu.wisc.cameramate.domain.model.EnhancementSet.parse(
+                            java.io.File(model.variantsPath, "variants.json").readText()
+                        )
+                    }
+                        .getOrNull()?.variants?.joinToString("\n\n") { "${it.style.replaceFirstChar(Char::uppercase)}: ${it.reason}" }.orEmpty()
+                    AlertDialog.Builder(context).setMessage(details).setPositiveButton(android.R.string.ok, null).show()
+                }
+            )
+        }
+        page.addView(editPair(model, events), LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        page.addView(keepShooting(events), LayoutParams(-1, dp(44)))
+    }
+
+    private fun beautifyStatus(model: SessionViewModel): Int = when {
+        model.saving -> R.string.beautify_saving
+        model.beautifying -> R.string.beautify_running
+        model.beautifyState.value == SessionViewModel.BeautifyStatus.ERROR -> R.string.beautify_error
+        model.beautifyState.value == SessionViewModel.BeautifyStatus.CANCELLED -> R.string.beautify_cancelled
+        model.beautifyState.value == SessionViewModel.BeautifyStatus.SAVE_ERROR -> R.string.beautify_save_error
+        else -> R.string.beautify_ready
+    }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun renderBeautifyResult(model: SessionViewModel, events: Events) {
+        val status = beautifyStatus(model)
+        page.addView(label(context.getString(status), 12), LayoutParams(-1, -2))
+        if (model.beautifyState.value == SessionViewModel.BeautifyStatus.ERROR && model.message.isNotBlank()) {
+            page.addView(label(model.message, 11).apply { setTextColor(Color.rgb(255, 191, 82)) }, LayoutParams(-1, -2))
+        }
+        if (model.hasBeautify && !model.beautifying) {
+            page.addView(strengthRow(model, events), LayoutParams(-1, dp(44)).apply { topMargin = dp(4) })
+            val faces = when (model.beautifyFaceCount) {
+                0 -> context.getString(R.string.beautify_no_face)
+                1 -> context.getString(R.string.beautify_one_face)
+                else -> context.getString(R.string.beautify_faces, model.beautifyFaceCount)
+            }
+            page.addView(
+                label("$faces · ${context.getString(R.string.beautify_privacy)}", 10).apply {
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.rgb(140, 201, 217))
+                },
+                LayoutParams(-1, dp(30))
+            )
+        }
+        val actions = LinearLayout(context)
+        actions.addView(
+            button(context.getString(R.string.beautify_another), false, events.next)
+                .apply { isEnabled = !model.saving && !model.beautifying },
+            LayoutParams(0, dp(52), 1f)
+        )
+        actions.addView(
+            button(
+                if (model.savedBeautified) context.getString(R.string.beautify_saved) else context.getString(R.string.beautify_save),
+                true,
+                events.save
+            ).apply {
+                isEnabled = model.hasBeautify && model.beautifyState.value == SessionViewModel.BeautifyStatus.READY &&
+                    !model.saving && !model.beautifying && !model.savedBeautified
+            },
+            LayoutParams(0, dp(52), 1f)
+        )
+        page.addView(actions)
+        if (!model.hasBeautify || model.beautifyState.value != SessionViewModel.BeautifyStatus.READY) {
+            val retrySave = model.beautifyState.value == SessionViewModel.BeautifyStatus.SAVE_ERROR
+            val retryLabel = when {
+                retrySave -> R.string.beautify_save
+                model.beautifying -> R.string.beautify_cancel
+                else -> R.string.beautify_retry
+            }
+            val retryAction = when {
+                retrySave -> events.save
+                model.beautifying -> events.cancel
+                else -> events.beautify
+            }
+            page.addView(button(context.getString(retryLabel), false, retryAction).apply { isEnabled = !model.saving })
+        }
+        page.addView(editPair(model, events), LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        page.addView(keepShooting(events), LayoutParams(-1, dp(44)))
+    }
+
+    private fun strengthRow(model: SessionViewModel, events: Events): LinearLayout {
+        val row = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            contentDescription = context.getString(R.string.beautify_strength)
+        }
+        val options = listOf(
+            R.string.beautify_natural to 0.55f,
+            R.string.beautify_balanced to 0.75f,
+            R.string.beautify_strong to 0.95f
+        )
+        for ((index, option) in options.withIndex()) {
+            val selected = kotlin.math.abs(model.beautifyStrength - option.second) < 0.01f
+            row.addView(
+                button(context.getString(option.first), selected) {
+                    events.beautifyStrength(option.second)
+                }.apply {
+                    textSize = 12f
+                    isEnabled = !model.saving && !model.beautifying
+                },
+                LayoutParams(0, dp(40), 1f).apply {
+                    if (index > 0) leftMargin = dp(4)
+                    if (index < options.lastIndex) rightMargin = dp(4)
+                }
+            )
+        }
+        return row
+    }
+
+    private fun editPair(model: SessionViewModel, events: Events): LinearLayout = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(
+            button(context.getString(R.string.photo_ai_enhance), false, events.enhance).apply {
+                isEnabled = !model.saving && !model.enhancing && !model.hasVariants
+            },
+            LayoutParams(0, dp(44), 1f).apply { rightMargin = dp(4) }
+        )
+        addView(
+            button(context.getString(R.string.photo_ai_beautify), false, events.beautify).apply {
+                isEnabled = !model.saving && !model.beautifying && !model.hasBeautify
+            },
+            LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(4) }
+        )
+    }
+
+    private fun keepShooting(events: Events): TextView = label("Keep shooting", 12).apply {
+        gravity = Gravity.CENTER
+        paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+        setOnClickListener { events.live() }
     }
 
     fun showWelcome(onGuidance: () -> Unit, onCameraOnly: () -> Unit) {
         openPage("CameraMate")
         page.removeAllViews()
         page.setPadding(dp(20), dp(24), dp(20), dp(20))
-        page.addView(LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(label("◎", 19).apply {
-                gravity = Gravity.CENTER
-                setTextColor(Color.rgb(12, 32, 30))
-                background = GradientDrawable().apply { setColor(Color.rgb(127, 224, 200)); cornerRadius = dp(9).toFloat() }
-            }, LayoutParams(dp(42), dp(42)))
-            addView(label("CameraMate", 16).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-2, dp(42)).apply { leftMargin = dp(12) })
-        }, LayoutParams(-1, dp(56)))
+        page.addView(
+            LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(
+                    label("◎", 19).apply {
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.rgb(12, 32, 30))
+                        background = GradientDrawable().apply {
+                            setColor(Color.rgb(127, 224, 200))
+                            cornerRadius = dp(9).toFloat()
+                        }
+                    },
+                    LayoutParams(dp(42), dp(42))
+                )
+                addView(label("CameraMate", 16).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-2, dp(42)).apply { leftMargin = dp(12) })
+            },
+            LayoutParams(-1, dp(56))
+        )
         page.addView(label("Get one tip before you take the shot", 25).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-1, dp(98)))
         page.addView(label("◎    Manual", 15).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-1, dp(30)))
-        page.addView(label("        Tap Score to rate one view and see the one\n        thing to fix first.", 12).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(54)))
+        page.addView(
+            label("        Tap Score to rate one view and see the one\n        thing to fix first.", 12).apply {
+                setTextColor(Color.rgb(140, 201, 217))
+            },
+            LayoutParams(-1, dp(54))
+        )
         page.addView(label("▷    Live", 15).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-1, dp(30)))
-        page.addView(label("        The score updates about every 3 seconds.\n        Pause any time.", 12).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(56)))
-        page.addView(LinearLayout(context).apply {
-            orientation = VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = GradientDrawable().apply { setColor(Color.rgb(26, 42, 49)); cornerRadius = dp(14).toFloat() }
-            addView(label("♧  Scoring runs on this phone. Frames are not\n     uploaded or saved.", 12), LayoutParams(-1, dp(52)))
-            addView(label("☁  Cloud AI framing is off. If you turn it on in\n     Settings, it uploads one frame only after you\n     confirm.", 12).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(68)))
-        }, LayoutParams(-1, -2).apply { topMargin = dp(18) })
+        page.addView(
+            label("        The score updates about every 3 seconds.\n        Pause any time.", 12).apply {
+                setTextColor(Color.rgb(140, 201, 217))
+            },
+            LayoutParams(-1, dp(56))
+        )
+        page.addView(
+            LinearLayout(context).apply {
+                orientation = VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(26, 42, 49))
+                    cornerRadius = dp(14).toFloat()
+                }
+                addView(label("♧  Scoring runs on this phone. Frames are not\n     uploaded or saved.", 12), LayoutParams(-1, dp(52)))
+                addView(
+                    label("☁  Cloud AI framing is off. If you turn it on in\n     Settings, it uploads one frame only after you\n     confirm.", 12).apply {
+                        setTextColor(Color.rgb(140, 201, 217))
+                    },
+                    LayoutParams(-1, dp(68))
+                )
+            },
+            LayoutParams(-1, -2).apply { topMargin = dp(18) }
+        )
         page.addView(android.view.View(context), LayoutParams(-1, 0, 1f))
         page.addView(button("Start with guidance", true, onGuidance), LayoutParams(-1, dp(52)))
         page.addView(button("Camera only", false, onCameraOnly), LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
-        page.addView(label("You can change this later in Settings.", 10).apply { gravity = Gravity.CENTER; setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(30)))
+        page.addView(
+            label("You can change this later in Settings.", 10).apply {
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(140, 201, 217))
+            },
+            LayoutParams(-1, dp(30))
+        )
     }
 
     fun showPermission(onSettings: () -> Unit, onChoose: () -> Unit, onRetry: () -> Unit) {
@@ -463,78 +892,172 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         page.setPadding(dp(20), dp(12), dp(20), dp(18))
         page.addView(label("CameraMate", 16).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-1, dp(50)))
         page.addView(android.view.View(context), LayoutParams(-1, 0, 1f))
-        page.addView(label("▧", 40).apply {
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(154, 176, 183))
-            background = GradientDrawable().apply { setColor(Color.rgb(28, 41, 48)); shape = GradientDrawable.OVAL }
-        }, LayoutParams(dp(86), dp(86)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        page.addView(label("Camera access is off", 22).apply { gravity = Gravity.CENTER; setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-1, dp(58)))
-        page.addView(label("CameraMate needs the camera to score your\nview. You can still get feedback on a photo\nyou already took.", 14).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            setTextColor(Color.rgb(140, 201, 217))
-        }, LayoutParams(-1, dp(100)))
+        page.addView(
+            label("▧", 40).apply {
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(154, 176, 183))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(28, 41, 48))
+                    shape = GradientDrawable.OVAL
+                }
+            },
+            LayoutParams(dp(86), dp(86)).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        )
+        page.addView(
+            label("Camera access is off", 22).apply {
+                gravity = Gravity.CENTER
+                setTypeface(typeface, Typeface.BOLD)
+            },
+            LayoutParams(-1, dp(58))
+        )
+        page.addView(
+            label("CameraMate needs the camera to score your\nview. You can still get feedback on a photo\nyou already took.", 14).apply {
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                setTextColor(Color.rgb(140, 201, 217))
+            },
+            LayoutParams(-1, dp(100))
+        )
         page.addView(android.view.View(context), LayoutParams(-1, 0, 1f))
         page.addView(button("Open settings", true, onSettings), LayoutParams(-1, dp(52)))
         page.addView(button("Choose a photo", false, onChoose), LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
-        page.addView(label("Try again", 13).apply {
-            gravity = Gravity.CENTER
-            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
-            setOnClickListener { onRetry() }
-        }, LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
+        page.addView(
+            label("Try again", 13).apply {
+                gravity = Gravity.CENTER
+                paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                setOnClickListener { onRetry() }
+            },
+            LayoutParams(-1, dp(48)).apply { topMargin = dp(8) }
+        )
     }
 
-    fun showSettings(history: List<AnalysisHistoryEntity>, cloudEnabled: Boolean, onBack: () -> Unit,
-                     onCloud: () -> Unit, onReset: () -> Unit, onClear: () -> Unit) {
+    fun showSettings(
+        history: List<AnalysisHistoryEntity>,
+        cloudEnabled: Boolean,
+        onBack: () -> Unit,
+        onCloud: () -> Unit,
+        onReset: () -> Unit,
+        onClear: () -> Unit
+    ) {
         openPage("Settings")
         page.removeAllViews()
         page.setPadding(dp(16), dp(4), dp(16), dp(14))
         val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(label("‹", 27).apply { gravity = Gravity.CENTER; setOnClickListener { onBack() }; contentDescription = "Back to camera" }, LayoutParams(dp(38), dp(44)))
+        top.addView(
+            label("‹", 27).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { onBack() }
+                contentDescription = "Back to camera"
+            },
+            LayoutParams(dp(38), dp(44))
+        )
         top.addView(label("Settings", 16).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-1, dp(44)))
         page.addView(top, LayoutParams(-1, dp(48)))
         val sections = ScrollView(context).apply { isFillViewport = true }
         val rows = LinearLayout(context).apply { orientation = VERTICAL }
         rows.addView(label("GUIDANCE", 11).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(42)))
         rows.addView(settingsRow("Score guidance", "", "●", true) { unavailable("Score guidance setting") }, LayoutParams(-1, dp(48)))
-        rows.addView(settingsRow("Live updates", "", "Every 3 s    6 s · saves battery", false) { unavailable("Live update interval") }, LayoutParams(-1, dp(48)))
-        rows.addView(settingsRow("Cloud AI framing", "Uploads one preview frame after you confirm", if (cloudEnabled) "●" else "○", cloudEnabled, onCloud), LayoutParams(-1, dp(64)))
-        rows.addView(divider(), LayoutParams(-1, dp(1)).apply { topMargin = dp(12); bottomMargin = dp(8) })
+        rows.addView(
+            settingsRow("Live updates", "", "Every 3 s    6 s · saves battery", false) { unavailable("Live update interval") },
+            LayoutParams(-1, dp(48))
+        )
+        rows.addView(
+            settingsRow("Cloud AI framing", "Uploads one preview frame after you confirm", if (cloudEnabled) "●" else "○", cloudEnabled, onCloud),
+            LayoutParams(-1, dp(64))
+        )
+        rows.addView(
+            divider(),
+            LayoutParams(-1, dp(1)).apply {
+                topMargin = dp(12)
+                bottomMargin = dp(8)
+            }
+        )
         rows.addView(label("HELP AND CAMERA", 11).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(38)))
-        rows.addView(settingsRow("How CameraMate handles photos", "", "›", false) {
-            AlertDialog.Builder(context).setMessage(PhotoHandlingText.SETTINGS_MESSAGE).setPositiveButton(android.R.string.ok, null).show()
-        }, LayoutParams(-1, dp(48)))
-        rows.addView(settingsRow("About the scoring model", "Experimental · scores are guidance only", "›", false) {
-            AlertDialog.Builder(context).setMessage("CameraMate uses an experimental on-device FrameSense model. Scores are guidance, not an objective photography standard.").setPositiveButton(android.R.string.ok, null).show()
-        }, LayoutParams(-1, dp(54)))
+        rows.addView(
+            settingsRow("How CameraMate handles photos", "", "›", false) {
+                AlertDialog.Builder(context).setMessage(PhotoHandlingText.SETTINGS_MESSAGE).setPositiveButton(android.R.string.ok, null).show()
+            },
+            LayoutParams(-1, dp(48))
+        )
+        rows.addView(
+            settingsRow("About the scoring model", "Experimental · scores are guidance only", "›", false) {
+                AlertDialog.Builder(
+                    context
+                ).setMessage(
+                    "CameraMate uses an experimental on-device FrameSense model. Scores are guidance, not an objective photography standard."
+                ).setPositiveButton(android.R.string.ok, null).show()
+            },
+            LayoutParams(-1, dp(54))
+        )
         rows.addView(settingsRow("Restore default camera", "1x zoom, 0 EV, auto focus", "↶", false, onReset), LayoutParams(-1, dp(58)))
-        rows.addView(divider(), LayoutParams(-1, dp(1)).apply { topMargin = dp(12); bottomMargin = dp(8) })
+        rows.addView(
+            divider(),
+            LayoutParams(-1, dp(1)).apply {
+                topMargin = dp(12)
+                bottomMargin = dp(8)
+            }
+        )
         rows.addView(label("SCORE HISTORY", 11).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(38)))
         history.take(2).forEach { entry ->
             val item = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            item.addView(label(if (entry.source == "PHOTO") "▧" else "◎", 18).apply {
-                gravity = Gravity.CENTER
-                background = GradientDrawable().apply { setColor(Color.rgb(68, 93, 103)); cornerRadius = dp(7).toFloat() }
-            }, LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(12) })
+            item.addView(
+                label(if (entry.source == "PHOTO") "▧" else "◎", 18).apply {
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable().apply {
+                        setColor(Color.rgb(68, 93, 103))
+                        cornerRadius = dp(7).toFloat()
+                    }
+                },
+                LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(12) }
+            )
             val date = java.text.SimpleDateFormat("MMM d HH:mm", Locale.getDefault()).format(java.util.Date(entry.createdAtMillis))
-            item.addView(label("$date · ${if (entry.source == "PHOTO") "Photo" else "Camera view"}\nStart here: ${entry.priority}", 12), LayoutParams(0, dp(54), 1f))
-            item.addView(label(String.format(Locale.US, "%.1f", entry.overallScore), 15).apply { gravity = Gravity.CENTER_VERTICAL or Gravity.END; setTypeface(typeface, Typeface.BOLD) }, LayoutParams(dp(48), dp(54)))
+            item.addView(
+                label("$date · ${if (entry.source == "PHOTO") "Photo" else "Camera view"}\nStart here: ${entry.priority}", 12),
+                LayoutParams(0, dp(54), 1f)
+            )
+            item.addView(
+                label(String.format(Locale.US, "%.1f", entry.overallScore), 15).apply {
+                    gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                    setTypeface(typeface, Typeface.BOLD)
+                },
+                LayoutParams(dp(48), dp(54))
+            )
             rows.addView(item, LayoutParams(-1, dp(58)))
         }
         if (history.isEmpty()) rows.addView(label("No scores saved yet.", 14))
         val historyActions = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        historyActions.addView(label("See all scores", 12).apply {
-            setTextColor(Color.rgb(127, 224, 200)); paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
-            setOnClickListener {
-                AlertDialog.Builder(context).setTitle("Score history")
-                    .setMessage(if (history.isEmpty()) "No scores saved yet." else history.joinToString("\n\n") { entry ->
-                        String.format(Locale.US, "%s · %.1f/10 · %s", if (entry.source == "PHOTO") "Photo" else "Camera view", entry.overallScore, entry.advice)
-                    }).setPositiveButton(android.R.string.ok, null).show()
-            }
-        }, LayoutParams(0, dp(50), 1f))
-        historyActions.addView(label("♧  Clear history", 12).apply {
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END; setTextColor(Color.rgb(255, 148, 136))
-            setOnClickListener { onClear() }
-        }, LayoutParams(-2, dp(50)))
+        historyActions.addView(
+            label("See all scores", 12).apply {
+                setTextColor(Color.rgb(127, 224, 200))
+                paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                setOnClickListener {
+                    AlertDialog.Builder(context).setTitle("Score history")
+                        .setMessage(
+                            if (history.isEmpty()) {
+                                "No scores saved yet."
+                            } else {
+                                history.joinToString("\n\n") { entry ->
+                                    String.format(
+                                        Locale.US,
+                                        "%s · %.1f/10 · %s",
+                                        if (entry.source == "PHOTO") "Photo" else "Camera view",
+                                        entry.overallScore,
+                                        entry.advice
+                                    )
+                                }
+                            }
+                        ).setPositiveButton(android.R.string.ok, null).show()
+                }
+            },
+            LayoutParams(0, dp(50), 1f)
+        )
+        historyActions.addView(
+            label("♧  Clear history", 12).apply {
+                gravity = Gravity.CENTER_VERTICAL or Gravity.END
+                setTextColor(Color.rgb(255, 148, 136))
+                setOnClickListener { onClear() }
+            },
+            LayoutParams(-2, dp(50))
+        )
         rows.addView(historyActions, LayoutParams(-1, dp(54)))
         sections.addView(rows)
         page.addView(sections, LayoutParams(-1, 0, 1f))
@@ -543,36 +1066,73 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun settingsRow(title: String, subtitle: String, trailing: String, selected: Boolean, click: () -> Unit): LinearLayout =
         LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            val copy = LinearLayout(context).apply { orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+            val copy = LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
             copy.addView(label(title, 13).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-1, -2))
             if (subtitle.isNotEmpty()) copy.addView(label(subtitle, 10).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, -2))
             addView(copy, LayoutParams(0, -1, 1f))
             if (trailing == "●" || trailing == "○") {
-                addView(FrameLayout(context).apply {
-                    background = GradientDrawable().apply {
-                        setColor(if (selected) Color.rgb(127, 224, 200) else Color.rgb(54, 72, 80))
-                        cornerRadius = dp(16).toFloat()
-                    }
-                    addView(android.view.View(context).apply {
-                        background = GradientDrawable().apply { setColor(if (selected) Color.rgb(12, 32, 30) else Color.rgb(220, 233, 236)); shape = GradientDrawable.OVAL }
-                    }, FrameLayout.LayoutParams(dp(18), dp(18), if (selected) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL).apply {
-                        if (selected) rightMargin = dp(4) else leftMargin = dp(4)
-                    })
-                }, LayoutParams(dp(44), dp(26)).apply { rightMargin = dp(2) })
+                addView(
+                    FrameLayout(context).apply {
+                        background = GradientDrawable().apply {
+                            setColor(if (selected) Color.rgb(127, 224, 200) else Color.rgb(54, 72, 80))
+                            cornerRadius = dp(16).toFloat()
+                        }
+                        addView(
+                            android.view.View(context).apply {
+                                background = GradientDrawable().apply {
+                                    setColor(if (selected) Color.rgb(12, 32, 30) else Color.rgb(220, 233, 236))
+                                    shape = GradientDrawable.OVAL
+                                }
+                            },
+                            FrameLayout.LayoutParams(
+                                dp(18),
+                                dp(18),
+                                if (selected) Gravity.END or Gravity.CENTER_VERTICAL else Gravity.START or Gravity.CENTER_VERTICAL
+                            ).apply {
+                                if (selected) rightMargin = dp(4) else leftMargin = dp(4)
+                            }
+                        )
+                    },
+                    LayoutParams(dp(44), dp(26)).apply { rightMargin = dp(2) }
+                )
             } else if (trailing.startsWith("Every 3 s")) {
                 val choices = LinearLayout(context).apply {
                     gravity = Gravity.CENTER_VERTICAL
-                    background = GradientDrawable().apply { setColor(Color.rgb(28, 42, 48)); cornerRadius = dp(18).toFloat() }
+                    background = GradientDrawable().apply {
+                        setColor(Color.rgb(28, 42, 48))
+                        cornerRadius = dp(18).toFloat()
+                    }
                 }
-                choices.addView(label("Every 3 s", 10).apply {
-                    gravity = Gravity.CENTER
-                    setTextColor(Color.rgb(12, 32, 30))
-                    background = GradientDrawable().apply { setColor(Color.rgb(228, 238, 241)); cornerRadius = dp(18).toFloat() }
-                }, LayoutParams(dp(75), dp(28)))
-                choices.addView(label("6 s · saves battery", 10).apply { gravity = Gravity.CENTER; setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(dp(120), dp(28)))
+                choices.addView(
+                    label("Every 3 s", 10).apply {
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.rgb(12, 32, 30))
+                        background = GradientDrawable().apply {
+                            setColor(Color.rgb(228, 238, 241))
+                            cornerRadius = dp(18).toFloat()
+                        }
+                    },
+                    LayoutParams(dp(75), dp(28))
+                )
+                choices.addView(
+                    label("6 s · saves battery", 10).apply {
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.rgb(140, 201, 217))
+                    },
+                    LayoutParams(dp(120), dp(28))
+                )
                 addView(choices, LayoutParams(dp(195), dp(30)))
             } else {
-                addView(label(trailing, 21).apply { gravity = Gravity.CENTER; setTextColor(Color.rgb(154, 176, 183)) }, LayoutParams(dp(46), -1))
+                addView(
+                    label(trailing, 21).apply {
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.rgb(154, 176, 183))
+                    },
+                    LayoutParams(dp(46), -1)
+                )
             }
             setOnClickListener { click() }
         }
@@ -584,22 +1144,38 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             .setPositiveButton(android.R.string.ok, null).show()
     }
 
-    fun showPhotoFeedback(score: edu.wisc.cameramate.domain.model.ShotScore, onBack: () -> Unit,
-                          onShoot: () -> Unit, onChoose: () -> Unit) {
+    fun showPhotoFeedback(score: edu.wisc.cameramate.domain.model.ShotScore, onBack: () -> Unit, onShoot: () -> Unit, onChoose: () -> Unit) {
         openPage("Photo feedback")
         page.removeAllViews()
         page.setPadding(dp(8), dp(4), dp(8), dp(12))
         val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(label("‹", 27).apply { gravity = Gravity.CENTER; setOnClickListener { onBack() }; contentDescription = "Back to photo" }, LayoutParams(dp(40), dp(42)))
+        top.addView(
+            label("‹", 27).apply {
+                gravity = Gravity.CENTER
+                setOnClickListener { onBack() }
+                contentDescription = "Back to photo"
+            },
+            LayoutParams(dp(40), dp(42))
+        )
         top.addView(label("Photo feedback", 16).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(0, dp(42), 1f))
-        top.addView(label("From your photos", 11).apply {
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(140, 201, 217))
-            background = GradientDrawable().apply { setColor(Color.rgb(12, 21, 26)); cornerRadius = dp(20).toFloat(); setStroke(dp(1), Color.rgb(47, 67, 73)) }
-        }, LayoutParams(dp(112), dp(29)))
+        top.addView(
+            label("From your photos", 11).apply {
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(140, 201, 217))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(12, 21, 26))
+                    cornerRadius = dp(20).toFloat()
+                    setStroke(dp(1), Color.rgb(47, 67, 73))
+                }
+            },
+            LayoutParams(dp(112), dp(29))
+        )
         page.addView(top, LayoutParams(-1, dp(48)))
         val viewport = FrameLayout(context).apply {
-            background = GradientDrawable().apply { setColor(Color.rgb(38, 54, 61)); cornerRadius = dp(13).toFloat() }
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(38, 54, 61))
+                cornerRadius = dp(13).toFloat()
+            }
             clipToOutline = true
         }
         movePhotoTo(viewport)
@@ -607,21 +1183,45 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val summary = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         summary.addView(label(String.format(Locale.US, "%.1f", score.overall), 28).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-2, dp(50)))
         summary.addView(label("/10", 12), LayoutParams(dp(32), dp(50)))
-        summary.addView(label(ScoreText.band(context, score.overall), 12).apply {
-            setTextColor(if (score.overall < 7.0) Color.rgb(255, 191, 82) else Color.rgb(127, 224, 200))
-        }, LayoutParams(0, dp(50), 1f))
+        summary.addView(
+            label(ScoreText.band(context, score.overall), 12).apply {
+                setTextColor(if (score.overall < 7.0) Color.rgb(255, 191, 82) else Color.rgb(127, 224, 200))
+            },
+            LayoutParams(0, dp(50), 1f)
+        )
         page.addView(summary, LayoutParams(-1, dp(50)))
-        page.addView(label(String.format(Locale.US, "Lighting %.1f · Composition %.1f · Framing %.1f",
-            score.lighting, score.composition, score.framing), 11).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(36)))
-        page.addView(label(ScoreText.startHere(context, score), 14).apply {
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = GradientDrawable().apply { setColor(Color.rgb(27, 40, 46)); cornerRadius = dp(12).toFloat() }
-        }, LayoutParams(-1, dp(80)).apply { bottomMargin = dp(18) })
+        page.addView(
+            label(
+                String.format(
+                    Locale.US,
+                    "Lighting %.1f · Composition %.1f · Framing %.1f",
+                    score.lighting,
+                    score.composition,
+                    score.framing
+                ),
+                11
+            ).apply { setTextColor(Color.rgb(140, 201, 217)) },
+            LayoutParams(-1, dp(36))
+        )
+        page.addView(
+            label(ScoreText.startHere(context, score), 14).apply {
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(27, 40, 46))
+                    cornerRadius = dp(12).toFloat()
+                }
+            },
+            LayoutParams(-1, dp(80)).apply { bottomMargin = dp(18) }
+        )
         page.addView(button("Shoot with this tip", true, onShoot), LayoutParams(-1, dp(50)))
         page.addView(button("Choose another photo", false, onChoose), LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
-        page.addView(label("Read once from your photos. Not copied or changed.", 11).apply {
-            gravity = Gravity.CENTER; setTextColor(Color.rgb(140, 201, 217))
-        }, LayoutParams(-1, dp(28)))
+        page.addView(
+            label("Read once from your photos. Not copied or changed.", 11).apply {
+                gravity = Gravity.CENTER
+                setTextColor(Color.rgb(140, 201, 217))
+            },
+            LayoutParams(-1, dp(28))
+        )
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -629,13 +1229,34 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         if (w != oldw || h != oldh) updateLayout(w > h)
     }
 
+    private fun measureCameraLayout(width: Int, height: Int, wide: Boolean) {
+        val gap = if (wide) 0 else (width / 24).coerceAtMost(dp(18))
+        val controlsHeight = if (message.visibility == VISIBLE) dp(147) else dp(125)
+        val availableWidth = if (wide) width - dp(300) else width
+        val availableHeight = if (wide) height else height - gap - controlsHeight
+        val (w, h) = edu.wisc.cameramate.domain.logic.PhotoAspect.fit(availableWidth, availableHeight, wide)
+        (frame.layoutParams as LayoutParams).apply {
+            this.width = w
+            this.height = h
+            weight = 0f
+            topMargin = gap
+            gravity = if (wide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+        }
+        if (!wide) (rail.layoutParams as LayoutParams).apply {
+            this.height = 0
+            weight = 1f
+            topMargin = ((availableHeight - h) / 6).coerceIn(0, dp(14))
+        }
+    }
+
     private fun updateLayout(wide: Boolean) {
         body.orientation = if (wide) HORIZONTAL else VERTICAL
-        frame.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(-1, 0, 1f)
         val railHeight = if (message.visibility == VISIBLE) 147 else 125
+        frame.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(-1, 0, 1f)
         rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
     }
 
+    @Suppress("ComplexCondition")
     fun render(model: SessionViewModel, busy: Boolean, ready: Boolean, scoringState: ScoringState, events: Events) {
         val hasPhoto = model.original != null
         val hasEdit = model.adjusted != null
@@ -668,22 +1289,14 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             renderControlsPanel(model, events)
         }
         renderControlsPanel(model, events)
-        zoomRow.removeAllViews()
         zoomRow.visibility = if (live) VISIBLE else GONE
-        if (live) listOf(0.5, 1.0, 2.0, 5.0).forEach { value ->
-            val selected = kotlin.math.abs(model.desiredCamera.zoomRatio - value) < 0.05
-            zoomRow.addView(button(if (value == 1.0) "1×" else if (value == 0.5) ".5" else value.toInt().toString(),
-                false) { events.zoom(value) }.apply {
-                textSize = 10f
-                setTextColor(if (selected) Color.rgb(127, 224, 200) else Color.WHITE)
-                background = GradientDrawable().apply { setColor(Color.rgb(12, 21, 26)); shape = GradientDrawable.OVAL }
-                isEnabled = gesturesEnabled && value in model.zoomMin..model.zoomMax
-                alpha = if (isEnabled) 1f else 0.5f
-                contentDescription = String.format(Locale.US, "Zoom %.1f times", value)
-            }, LayoutParams(dp(32), dp(32)).apply { leftMargin = dp(4); rightMargin = dp(4) })
-        }
+        zoomRow.commitZoom = events.zoom
+        zoomRow.previewZoom = events.previewZoom
+        zoomRow.bind(model.zoomMin, model.zoomMax, model.desiredCamera.zoomRatio, gesturesEnabled)
+        applyControlRotation()
         overlay.visibility = if (live) VISIBLE else GONE
         overlay.grid = model.grid
+        overlay.levelEnabled = live && model.levelEnabled && events.levelAvailable
         renderPresentation(model, busy, ready, hasEdit, live)
         renderProgress(busy, scoringState == ScoringState.Loading && (model.original != null && !model.liveResult || !model.liveGuidance))
         renderScore(model, busy, ready, live, scoringState)
@@ -711,7 +1324,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
         actionPager.selectPage(previousPage)
         updateActionPages()
-        if (!live && (!busy || model.enhancementStarted) && (pageTitle.isEmpty() || pageTitle == "Your photo")) renderPhotoConfirmation(model, events)
+        if (!live && (!busy || model.enhancementStarted || model.beautifyStarted) &&
+            (pageTitle.isEmpty() || pageTitle == "Your photo")
+        ) {
+            renderPhotoConfirmation(model, events)
+        }
     }
 
     private fun busyActions(model: SessionViewModel, live: Boolean, events: Events) {
@@ -735,9 +1352,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         photo.visibility = if (live) GONE else VISIBLE
         // Keep the preview surface laid out while hidden so controls can complete before showing it.
         preview.alpha = if (live) 1f else 0f
+        setBackgroundColor(if (live && !isPageOpen) Color.TRANSPARENT else Color.rgb(14, 20, 24))
+        frame.background.alpha = if (live) 0 else 255
+        if (!live || !ready || isPageOpen) resetSurround()
         badge.text = when {
             live && !ready -> "Camera unavailable  ·  Choose a photo or enable camera"
             live -> ""
+            model.beautifyStarted -> context.getString(R.string.photo_beautified)
             model.showAdjusted && hasEdit -> "Enhanced photo"
             else -> context.getString(R.string.photo_original)
         }
@@ -812,16 +1433,19 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         listOf(
             context.getString(R.string.score_lighting) to score.lighting,
             context.getString(R.string.score_composition) to score.composition,
-            context.getString(R.string.score_framing) to score.framing,
+            context.getString(R.string.score_framing) to score.framing
         ).forEach { (title, value) ->
             val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             row.addView(label(title, 11), LayoutParams(dp(92), dp(24)))
-            row.addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 100
-                progress = (value * 10).toInt().coerceIn(0, 100)
-                progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(127, 224, 200))
-                contentDescription = String.format(Locale.US, "%s %.1f out of 10", title, value)
-            }, LayoutParams(0, dp(8), 1f))
+            row.addView(
+                ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100
+                    progress = (value * 10).toInt().coerceIn(0, 100)
+                    progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(127, 224, 200))
+                    contentDescription = String.format(Locale.US, "%s %.1f out of 10", title, value)
+                },
+                LayoutParams(0, dp(8), 1f)
+            )
             row.addView(label(String.format(Locale.US, "%.1f", value), 11), LayoutParams(dp(38), dp(24)).apply { leftMargin = dp(8) })
             scoreBars.addView(row)
         }
@@ -872,11 +1496,20 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         params.rightMargin = if (scoreDetailsExpanded) 0 else dp(8)
         scoreCard.layoutParams = params
         rail.visibility = if (scoreDetailsExpanded) GONE else VISIBLE
-        expandedAdvice.background = if (scoreDetailsExpanded) GradientDrawable().apply {
-            setColor(Color.argb(42, 32, 35, 37)); cornerRadius = dp(10).toFloat()
-        } else null
-        expandedAdvice.setPadding(if (scoreDetailsExpanded) dp(10) else 0, if (scoreDetailsExpanded) dp(10) else 0,
-            if (scoreDetailsExpanded) dp(10) else 0, if (scoreDetailsExpanded) dp(10) else 0)
+        expandedAdvice.background = if (scoreDetailsExpanded) {
+            GradientDrawable().apply {
+                setColor(Color.argb(42, 32, 35, 37))
+                cornerRadius = dp(10).toFloat()
+            }
+        } else {
+            null
+        }
+        expandedAdvice.setPadding(
+            if (scoreDetailsExpanded) dp(10) else 0,
+            if (scoreDetailsExpanded) dp(10) else 0,
+            if (scoreDetailsExpanded) dp(10) else 0,
+            if (scoreDetailsExpanded) dp(10) else 0
+        )
         if (scoreDetailsExpanded) scoreCard.bringToFront()
     }
 
@@ -891,11 +1524,29 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         exposure.addView(button("EV +", false) { events.exposure(model.exposureStep) }, LayoutParams(0, dp(40), 1f))
         controlsPanel.addView(exposure, LayoutParams(-1, dp(42)))
         val links = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        links.addView(button("Choose photo", false) { controlsOpen = false; controlsPanel.visibility = GONE; events.choose() }, LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) })
-        links.addView(button("Settings", false) { controlsOpen = false; controlsPanel.visibility = GONE; events.settings() }, LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) })
+        links.addView(
+            button("Choose photo", false) {
+                controlsOpen = false
+                controlsPanel.visibility = GONE
+                events.choose()
+            },
+            LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) }
+        )
+        links.addView(
+            button("Settings", false) {
+                controlsOpen = false
+                controlsPanel.visibility = GONE
+                events.settings()
+            },
+            LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) }
+        )
         // T-18: spherical panorama capture opens as its own screen.
         links.addView(
-            button(context.getString(R.string.sphere_open), false) { controlsOpen = false; controlsPanel.visibility = GONE; events.sphere() }
+            button(context.getString(R.string.sphere_open), false) {
+                controlsOpen = false
+                controlsPanel.visibility = GONE
+                events.sphere()
+            }
                 .apply { contentDescription = context.getString(R.string.sphere_open_description) },
             LayoutParams(0, dp(40), 1f)
         )
@@ -904,33 +1555,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
-        guidanceModes.removeAllViews()
         guidanceModes.visibility = if (live) VISIBLE else GONE
-        if (!live) return
-        val segment = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply { setColor(Color.rgb(29, 42, 48)); cornerRadius = dp(22).toFloat() }
-        }
-        listOf(false, true).forEach { liveMode ->
-            segment.addView(
-                button(
-                    context.getString(if (liveMode) R.string.guidance_live else R.string.guidance_manual),
-                    false
-                ) { events.mode(liveMode) }.apply {
-                    isEnabled = !busy
-                    isSelected = model.liveGuidance == liveMode
-                    textSize = 12f
-                    if (isSelected) {
-                        setTextColor(Color.rgb(12, 21, 26))
-                        background = GradientDrawable().apply { setColor(Color.rgb(228, 238, 241)); cornerRadius = dp(25).toFloat() }
-                    } else {
-                        background = GradientDrawable().apply { setColor(Color.TRANSPARENT) }
-                    }
-                },
-                LayoutParams(dp(76), dp(36))
-            )
-        }
-        guidanceModes.addView(segment, LayoutParams(dp(152), dp(38)))
+        guidanceModes.select = events.mode
+        guidanceModes.bind(model.liveGuidance, !busy)
     }
 
     private fun renderQuickActions(model: SessionViewModel, busy: Boolean, ready: Boolean, live: Boolean, events: Events) {
@@ -942,41 +1569,94 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             val photoActions = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             quickActions.addView(photoActions, FrameLayout.LayoutParams(-1, -1))
             photoActions.addView(button("Score", false, ::toggleScoreCard), LayoutParams(0, dp(54), 1f).apply { rightMargin = dp(5) })
-            val saved = if (model.showAdjusted) model.savedEnhanced else model.savedOriginal
-            photoActions.addView(button(if (saved) "Saved" else "Save", true, events.save).apply { isEnabled = !saved },
-                LayoutParams(0, dp(54), 1f).apply { rightMargin = dp(5) })
+            val saved = when {
+                model.beautifyStarted -> model.savedBeautified
+                model.showAdjusted -> model.savedEnhanced
+                else -> model.savedOriginal
+            }
+            photoActions.addView(
+                button(if (saved) "Saved" else "Save", true, events.save).apply {
+                    isEnabled = !saved && (!model.beautifyStarted || model.hasBeautify)
+                },
+                LayoutParams(0, dp(54), 1f).apply { rightMargin = dp(5) }
+            )
             photoActions.addView(button(if (model.imported) "Another" else "Retake", false, events.next), LayoutParams(0, dp(54), 1f))
-            photoActions.addView(button("⋯", false) {
-                val anchor = photoActions.getChildAt(3)
-                PopupMenu(context, anchor).apply {
-                    menu.add("Back to camera").setOnMenuItemClickListener { events.live(); true }
-                    menu.add("Settings and history").setOnMenuItemClickListener { events.settings(); true }
-                    if (model.adjusted == null) menu.add("Enhance photo").setOnMenuItemClickListener { events.enhance(); true }
-                    show()
-                }
-            }.apply { contentDescription = "More photo actions" }, LayoutParams(dp(46), dp(54)).apply { leftMargin = dp(5) })
+            photoActions.addView(
+                button("⋯", false) {
+                    val anchor = photoActions.getChildAt(3)
+                    PopupMenu(context, anchor).apply {
+                        menu.add("Back to camera").setOnMenuItemClickListener {
+                            events.live()
+                            true
+                        }
+                        menu.add("Settings and history").setOnMenuItemClickListener {
+                            events.settings()
+                            true
+                        }
+                        if (model.adjusted == null && !model.beautifyStarted) {
+                            menu.add(context.getString(R.string.enhance_title)).setOnMenuItemClickListener {
+                                events.enhance()
+                                true
+                            }
+                        }
+                        if (!model.hasBeautify && !model.beautifyStarted) {
+                            menu.add(context.getString(R.string.beautify_title)).setOnMenuItemClickListener {
+                                events.beautify()
+                                true
+                            }
+                        }
+                        show()
+                    }
+                }.apply { contentDescription = "More photo actions" },
+                LayoutParams(dp(46), dp(54)).apply { leftMargin = dp(5) }
+            )
             return
         }
-        quickActions.addView(button("", false, events.choose).apply {
-            contentDescription = "Choose photo"
-            background = GradientDrawable().apply { setColor(Color.rgb(80, 108, 118)); cornerRadius = dp(12).toFloat(); setStroke(dp(1), Color.WHITE) }
-        }, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { leftMargin = dp(54) })
-        quickActions.addView(FrameLayout(context).apply {
-            contentDescription = if (ready) "Take photo" else "Enable camera"
-            isFocusable = true
-            setOnClickListener { events.capture() }
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.rgb(14, 20, 24))
-                setStroke(dp(2), Color.rgb(228, 238, 241))
-            }
-            addView(android.view.View(context).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.rgb(228, 238, 241)) }
-            }, FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER))
-        }, FrameLayout.LayoutParams(dp(68), dp(68), Gravity.CENTER))
-        quickActions.addView(button(if (model.liveGuidance) "Ⅱ Pause" else "☆ Score", false,
-            if (model.liveGuidance) events.pauseGuidance else ::toggleScoreCard).apply { isEnabled = ready },
-            FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(30) })
+        quickActions.addView(
+            ImageButton(context).apply {
+                setImageResource(android.R.drawable.ic_menu_gallery)
+                setColorFilter(Color.WHITE)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setOnClickListener { events.choose() }
+                contentDescription = "Choose photo"
+                background = GradientDrawable().apply {
+                    setColor(Color.rgb(80, 108, 118))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), Color.WHITE)
+                }
+            },
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(12) }
+        )
+        quickActions.addView(
+            FrameLayout(context).apply {
+                contentDescription = if (ready) "Take photo" else "Enable camera"
+                isFocusable = true
+                setOnClickListener { events.capture() }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(14, 20, 24))
+                    setStroke(dp(2), Color.rgb(228, 238, 241))
+                }
+                addView(
+                    android.view.View(context).apply {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(Color.rgb(228, 238, 241))
+                        }
+                    },
+                    FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)
+                )
+            },
+            FrameLayout.LayoutParams(dp(68), dp(68), Gravity.CENTER)
+        )
+        quickActions.addView(
+            button(
+                if (model.liveGuidance) "Ⅱ Pause" else "☆ Score",
+                false,
+                if (model.liveGuidance) events.pauseGuidance else ::toggleScoreCard
+            ).apply { isEnabled = ready },
+            FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) }
+        )
     }
 
     private fun toggleScoreCard() {
@@ -1009,14 +1689,18 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun resultActions(model: SessionViewModel, hasEdit: Boolean, events: Events) {
         action(
             context.getString(
-                if (model.shotScore?.forPhoto == true) R.string.guidance_score_again
-                else R.string.guidance_score_photo
+                if (model.shotScore?.forPhoto == true) {
+                    R.string.guidance_score_again
+                } else {
+                    R.string.guidance_score_photo
+                }
             ),
             false,
             events.score
         )
         if (!hasEdit) {
-            action("Enhance photo", true, events.enhance)
+            action(context.getString(R.string.enhance_title), true, events.enhance)
+            if (!model.hasBeautify && !model.beautifyStarted) action(context.getString(R.string.beautify_title), false, events.beautify)
         } else {
             val selected = if (model.showAdjusted) "enhanced" else "original"
             val saved = if (model.showAdjusted) model.savedEnhanced else model.savedOriginal
@@ -1059,13 +1743,18 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val mode: (Boolean) -> Unit,
         val pauseGuidance: () -> Unit,
         val zoom: (Double) -> Unit,
+        val previewZoom: (Double) -> Unit,
         val exposure: (Double) -> Unit,
         val focus: (FocusPoint) -> Unit,
         val flip: () -> Unit,
         val flash: () -> Unit,
         val grid: () -> Unit,
+        val levelAvailable: Boolean,
+        val level: () -> Unit,
         val choose: () -> Unit,
         val enhance: () -> Unit,
+        val beautify: () -> Unit,
+        val beautifyStrength: (Float) -> Unit,
         val compare: (Boolean) -> Unit,
         val live: () -> Unit,
         val save: () -> Unit,
@@ -1124,7 +1813,13 @@ private class SwipeActionPager(context: Context) : ViewFlipper(context) {
     }
 
     private fun slide(from: Float, to: Float) = TranslateAnimation(
-        Animation.RELATIVE_TO_PARENT, from, Animation.RELATIVE_TO_PARENT, to,
-        Animation.RELATIVE_TO_PARENT, 0f, Animation.RELATIVE_TO_PARENT, 0f
+        Animation.RELATIVE_TO_PARENT,
+        from,
+        Animation.RELATIVE_TO_PARENT,
+        to,
+        Animation.RELATIVE_TO_PARENT,
+        0f,
+        Animation.RELATIVE_TO_PARENT,
+        0f
     ).apply { duration = 160 }
 }

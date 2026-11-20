@@ -58,7 +58,7 @@ class SphereCaptureViewModel : ViewModel() {
     /** Set after the user finished, so leaving the screen does not ask again. */
     var finished = false
 
-    /** T-23: the walk-through being made on this screen, or null. It outlives each spot's capture. */
+    /** T-25: the walk-through being made on this screen, or null. It outlives each spot's capture. */
     var tour: Tour? = null
 
     /** True while the user aims at the floor where the next spot of [tour] will be. */

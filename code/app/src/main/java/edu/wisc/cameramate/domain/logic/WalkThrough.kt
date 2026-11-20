@@ -9,7 +9,7 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 /**
- * One 360° spot of a walk-through (T-23, AC-18). [folder] is the spot's panorama folder (`files/panoramas/<folder>/`,
+ * One 360° spot of a walk-through (T-25, AC-19). [folder] is the spot's panorama folder (`files/panoramas/<folder>/`,
  * holding `panorama.jpg`). [startYawDeg] is the rotation sensor's yaw when that spot's capture started, so the photo's
  * longitude 0 points that way. [x] and [y] place the spot on the floor in metres, in the sensor's horizontal axes
  * (x towards yaw 90°, y towards yaw 0°), with the first spot at the origin.

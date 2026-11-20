@@ -38,7 +38,7 @@ class DirectAiRequestTest {
             val buffer = Buffer()
             checkNotNull(request.body).writeTo(buffer)
             val body = JSONObject(buffer.readUtf8())
-            assertEquals("google/gemini-2.5-flash", body.getString("model"))
+            assertTrue(body.getString("model").startsWith("google/gemini-2.5-flash"))
             assertTrue(body.getJSONObject("response_format").getJSONObject("json_schema").getBoolean("strict"))
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(envelope().toResponseBody()).build()

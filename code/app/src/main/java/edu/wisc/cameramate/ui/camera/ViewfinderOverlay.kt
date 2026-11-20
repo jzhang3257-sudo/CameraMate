@@ -18,6 +18,40 @@ class ViewfinderOverlay(context: Context) : View(context) {
             invalidate()
         }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    var levelEnabled = false
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+    var horizonDegrees: Float? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            if (levelEnabled && isShown) invalidate()
+        }
+    private val levelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 2f
+        setShadowLayer(2f, 0f, 0f, Color.BLACK)
+    }
+
+    private fun drawLevel(canvas: Canvas, degrees: Float) {
+        val density = resources.displayMetrics.density
+        val levelError = kotlin.math.abs(degrees - 90f * kotlin.math.round(degrees / 90f))
+        levelPaint.color = if (levelError <= 2f) Color.rgb(127, 224, 200) else Color.WHITE
+        canvas.save()
+        canvas.translate(width / 2f, height / 2f)
+        canvas.scale(density, density)
+        canvas.drawCircle(0f, 0f, 24f, levelPaint)
+        canvas.drawLine(-5f, 0f, 5f, 0f, levelPaint)
+        canvas.drawLine(0f, -5f, 0f, 5f, levelPaint)
+        canvas.rotate(degrees)
+        canvas.drawLine(-34f, 0f, -20f, 0f, levelPaint)
+        canvas.drawLine(20f, 0f, 34f, 0f, levelPaint)
+        canvas.restore()
+    }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = Color.rgb(127, 224, 200)
@@ -62,6 +96,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
                 canvas.drawLine(0f, height * line / 3f, width.toFloat(), height * line / 3f, paint)
             }
         }
+        if (levelEnabled) horizonDegrees?.let { drawLevel(canvas, it) }
         target?.let {
             val inset = targetPaint.strokeWidth
             val left = (it.left * width).toFloat() + inset

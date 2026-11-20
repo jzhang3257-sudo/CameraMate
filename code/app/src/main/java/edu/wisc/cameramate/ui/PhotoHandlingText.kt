@@ -22,5 +22,7 @@ object PhotoHandlingText {
         "On-device scoring does not upload or save frames. Photos stay in app storage until you " +
             "choose Save to Photos. AI Compose is off by default and asks before uploading one " +
             "preview frame to OpenRouter and Google Gemini. OpenRouter does not keep it by default; " +
-            "Google may keep it for a limited time under its own terms."
+            "Google may keep it for a limited time under its own terms. AI Beautify sends one preview " +
+            "to fal.ai when you tap it and downloads the edited image to this phone; the original is " +
+            "never changed."
 }

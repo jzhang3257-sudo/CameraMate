@@ -2,13 +2,19 @@ package edu.wisc.cameramate.ui
 
 import android.Manifest
 import android.app.AlertDialog
-import android.graphics.Bitmap
-import android.os.SystemClock
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,19 +32,23 @@ import edu.wisc.cameramate.data.local.AnalysisHistoryRepository
 import edu.wisc.cameramate.data.local.CameraMateDatabase
 import edu.wisc.cameramate.data.local.PhotoImport
 import edu.wisc.cameramate.data.local.PhotoStorage
+import edu.wisc.cameramate.data.ml.FaceDetectors
+import edu.wisc.cameramate.data.remote.FalBeautifyClient
 import edu.wisc.cameramate.data.ml.ShotScorers
 import edu.wisc.cameramate.data.remote.EnhancementClient
+import edu.wisc.cameramate.domain.logic.CameraMotionFilter
 import edu.wisc.cameramate.domain.logic.CameraFeedback
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
 import edu.wisc.cameramate.domain.model.ShotScore
+import edu.wisc.cameramate.image.GpupixelBeautifier
 import edu.wisc.cameramate.ui.camera.CameraScreen
 import edu.wisc.cameramate.ui.camera.ScoreText
+import edu.wisc.cameramate.ui.photo.BeautifyComparison
 import edu.wisc.cameramate.ui.photo.PhotoPreview
-import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import edu.wisc.cameramate.ui.viewmodel.ScoringViewModel
-import edu.wisc.cameramate.ui.viewmodel.ScoringState
+import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -61,12 +71,48 @@ class MainActivity : ComponentActivity() {
     }
     private lateinit var camera: CameraSession
     private lateinit var screen: CameraScreen
+    private val sensors by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
+    private var motion = CameraMotionFilter()
+    private val ambientListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        override fun onSensorChanged(event: SensorEvent) {
+            val v = event.values
+            when (event.sensor.type) {
+                Sensor.TYPE_LIGHT -> screen.setAmbientLight(v[0])
+                Sensor.TYPE_GYROSCOPE -> screen.observeMotion(motion.rotating(v[0], v[1], v[2], event.timestamp))
+                Sensor.TYPE_ACCELEROMETER -> screen.observeMotion(motion.accelerating(v[0], v[1], v[2], event.timestamp))
+            }
+        }
+    }
+    private var captureRotation: Int? = null
+    /* Generated with the assistance of OpenAI Codex */
+    private val orientationListener by lazy {
+        object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                val displayRotation = screen.display?.rotation ?: Surface.ROTATION_0
+                screen.overlay.horizonDegrees = if (orientation == ORIENTATION_UNKNOWN) null else
+                    (-orientation - displayRotation * 90).toFloat()
+                // Leave a dead band around diagonals so small movements don't flip the icons.
+                val rotation = when (orientation) {
+                    in 0..30, in 330..359 -> Surface.ROTATION_0
+                    in 60..120 -> Surface.ROTATION_270
+                    in 150..210 -> Surface.ROTATION_180
+                    in 240..300 -> Surface.ROTATION_90
+                    else -> return
+                }
+                captureRotation = rotation
+                screen.setControlRotation(((rotation - displayRotation + 4) % 4) * 90f)
+            }
+        }
+    }
     private var ready = false
     private var busy = false
     private var work: Job? = null
     private var binding: Job? = null
 
     private lateinit var photoComparison: edu.wisc.cameramate.ui.photo.PhotoComparison
+    private lateinit var beautifyComparison: BeautifyComparison
+    private var strengthJob: Job? = null
 
     private lateinit var photoPreview: PhotoPreview
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -92,6 +138,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         camera = CameraSession(this)
+        if (GpupixelBeautifier.isSupportedAbi()) GpupixelBeautifier.initialize(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -100,10 +147,23 @@ class MainActivity : ComponentActivity() {
         screen = CameraScreen(this)
         photoPreview = PhotoPreview(screen.photo, lifecycleScope)
         photoComparison = edu.wisc.cameramate.ui.photo.PhotoComparison(screen.comparison, lifecycleScope)
+        beautifyComparison = BeautifyComparison(screen.beautifyHost, lifecycleScope)
         session.validateRestoredEnhancement()
-        setContentView(screen)
+        session.validateRestoredBeautify()
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
+        setContentView(android.widget.FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(screen.preview)
+            addView(screen)
+        })
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { session.enhancementState.collect { render() } }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { session.beautifyState.collect { render() } }
         }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { session.savingState.collect { render() } }
@@ -134,8 +194,19 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     when {
-                        session.enhancementStarted && session.expandedPhoto -> { session.expandedPhoto = false; render() }
-                        session.enhancing -> { session.cancelEnhancement(); render() }
+                        session.beautifying -> {
+                            session.cancelBeautify()
+                            render()
+                        }
+                        session.beautifyStarted && session.original != null && !session.saving -> nextPhoto(false)
+                        session.enhancementStarted && session.expandedPhoto -> {
+                            session.expandedPhoto = false
+                            render()
+                        }
+                        session.enhancing -> {
+                            session.cancelEnhancement()
+                            render()
+                        }
                         session.enhancementStarted && session.original != null && !session.saving -> nextPhoto(false)
                         session.saving -> Unit
                         // The photo page is redrawn while a photo is shown, so Back leaves it the way its ‹ does.
@@ -158,13 +229,22 @@ class MainActivity : ComponentActivity() {
         render()
         if (!getPreferences(MODE_PRIVATE).getBoolean("welcomeSeen", false)) {
             screen.showWelcome(::completeWelcome, ::completeWelcome)
-        } else if (!hasPermission() && !session.enhancementStarted) {
+        } else if (!hasPermission() && !session.enhancementStarted && !session.beautifyStarted) {
             showPermissionPage()
         }
     }
 
     override fun onStart() {
         super.onStart()
+        motion = CameraMotionFilter()
+        val light = sensors.getDefaultSensor(Sensor.TYPE_LIGHT)
+        screen.resetSurround()
+        screen.setAmbientLight(0f)
+        screen.useSceneLight(light == null || !sensors.registerListener(ambientListener, light, SensorManager.SENSOR_DELAY_NORMAL))
+        for (type in listOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE)) {
+            sensors.getDefaultSensor(type)?.let { sensors.registerListener(ambientListener, it, SensorManager.SENSOR_DELAY_GAME) }
+        }
+        if (orientationListener.canDetectOrientation()) orientationListener.enable()
         if (hasPermission() && screen.isPermissionPage) screen.closePage()
         resumeCamera()
     }
@@ -186,17 +266,25 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        orientationListener.disable()
+        sensors.unregisterListener(ambientListener)
+        screen.useSceneLight(false)
+        screen.resetSurround()
+        screen.overlay.horizonDegrees = null
         val cameraWasReady = ready
         ready = false
         if (busy) session.message = "Paused. Your photo and previous edit are safe. Try again when ready."
         work?.cancel()
+        strengthJob?.cancel()
         cancelScoring()
         binding?.cancel()
         photoPreview.clear()
         photoComparison.clear()
-
-
-        if (!isChangingConfigurations) session.cancelEnhancement()
+        beautifyComparison.clear()
+        if (!isChangingConfigurations) {
+            session.cancelEnhancement()
+            session.cancelBeautify()
+        }
         if (cameraWasReady) session.desiredCamera = camera.effective
         camera.close()
         super.onStop()
@@ -239,13 +327,14 @@ class MainActivity : ComponentActivity() {
         if (lifecycle.currentState == Lifecycle.State.DESTROYED) return
         screen.render(
             session,
-            busy || session.saving || session.enhancing,
+            busy || session.saving || session.enhancing || session.beautifying,
             ready,
             scoringModel.state.value,
             CameraScreen.Events(
                 capture = ::requestCapture, compose = ::compose, score = { scoreCurrent(recordHistory = true) },
                 mode = ::selectGuidanceMode,
                 pauseGuidance = ::toggleLiveGuidance,
+                previewZoom = camera::previewZoom,
                 zoom = { value ->
                     cameraAction("Changing framing...") {
                         camera.cancelFocus()
@@ -263,7 +352,7 @@ class MainActivity : ComponentActivity() {
                 },
                 focus = { point ->
                     cameraAction("Focusing...") {
-                        session.focusStatus = "Tap focus: ${camera.focus(screen.preview, point).replace('_', ' ')}"
+                        session.focusStatus = "Tap focus: ${camera.focus(screen.preview, screen.toPreviewPoint(point)).replace('_', ' ')}"
                         screen.overlay.showFocus(point, session.focusStatus)
                     }
                 },
@@ -278,7 +367,13 @@ class MainActivity : ComponentActivity() {
                     session.grid = !session.grid
                     render()
                 },
-                choose = { choosePhoto() }, enhance = ::enhance,
+                levelAvailable = orientationListener.canDetectOrientation(),
+                level = {
+                    session.levelEnabled = !session.levelEnabled
+                    render()
+                },
+                choose = { choosePhoto() }, enhance = ::enhance, beautify = ::beautify,
+                beautifyStrength = ::applyBeautifyStrength,
                 compare = { adjusted ->
                     if (session.liveResult || session.showAdjusted != adjusted) {
                         cancelScoring()
@@ -296,15 +391,29 @@ class MainActivity : ComponentActivity() {
             )
         )
         val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
-        if (session.hasVariants && !session.liveResult && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            photoPreview.clear()
-            photoComparison.show(session, ::render) {
-                session.validateRestoredEnhancement()
-                session.message = getString(R.string.enhance_error)
+        val started = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        when {
+            session.beautifyStarted && session.hasBeautify && !session.liveResult && started -> {
+                photoPreview.clear()
+                photoComparison.clear()
+                beautifyComparison.show(session, ::render) {
+                    session.validateRestoredBeautify()
+                    session.message = getString(R.string.beautify_error)
+                }
             }
-        } else {
-            photoComparison.clear()
-            if (file != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) showPhoto(file)
+            session.hasVariants && !session.liveResult && started -> {
+                photoPreview.clear()
+                beautifyComparison.clear()
+                photoComparison.show(session, ::render) {
+                    session.validateRestoredEnhancement()
+                    session.message = getString(R.string.enhance_error)
+                }
+            }
+            else -> {
+                photoComparison.clear()
+                beautifyComparison.clear()
+                if (file != null && started) showPhoto(file)
+            }
         }
     }
 
@@ -330,8 +439,11 @@ class MainActivity : ComponentActivity() {
     private fun showPermissionPage() {
         screen.showPermission(
             onSettings = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) },
-            onChoose = { screen.closePage(); choosePhoto() },
-            onRetry = ::requestCapture,
+            onChoose = {
+                screen.closePage()
+                choosePhoto()
+            },
+            onRetry = ::requestCapture
         )
     }
 
@@ -346,7 +458,9 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val history = scoreHistory.observeRecent().first()
             val prefs = getPreferences(MODE_PRIVATE)
-            screen.showSettings(history, prefs.getBoolean("cloudCompose", false),
+            screen.showSettings(
+                history,
+                prefs.getBoolean("cloudCompose", false),
                 onBack = ::closePage,
                 onCloud = {
                     val enabled = !prefs.getBoolean("cloudCompose", false)
@@ -371,7 +485,7 @@ class MainActivity : ComponentActivity() {
                                 openSettings()
                             }
                         }.show()
-                },
+                }
             )
         }
     }
@@ -400,6 +514,8 @@ class MainActivity : ComponentActivity() {
     private fun returnToCamera() {
         if (busy || session.saving) return
         session.cancelEnhancement()
+        session.cancelBeautify()
+        strengthJob?.cancel()
         cancelScoring()
         session.liveResult = true
         session.shotScore = null
@@ -418,7 +534,7 @@ class MainActivity : ComponentActivity() {
             val photo = (if (session.showAdjusted) session.adjusted else null) ?: session.original ?: return
             launchScore(null, photo, null, recordHistory)
         } else if (ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING) {
-            val frame = screen.preview.bitmap ?: return
+            val frame = screen.framedBitmap() ?: return
             launchScore(frame, null, session.cameraLimits(camera.effective), recordHistory)
         }
     }
@@ -429,7 +545,10 @@ class MainActivity : ComponentActivity() {
         val settings = camera.effective
         if (photo != null || !session.liveGuidance) session.message = getString(R.string.score_running)
         scoringModel.score(
-            scorer = ShotScorers.get(this), frame = frame, photo = photo, limits = limits,
+            scorer = ShotScorers.get(this),
+            frame = frame,
+            photo = photo,
+            limits = limits,
             isCurrent = {
                 if (photo != null) {
                     session.original != null && !session.liveResult
@@ -442,7 +561,7 @@ class MainActivity : ComponentActivity() {
                 session.shotScore = null
                 session.message = getString(R.string.score_failed)
             },
-            onChanged = ::render,
+            onChanged = ::render
         )
     }
 
@@ -453,11 +572,23 @@ class MainActivity : ComponentActivity() {
             session.message = getString(if (photo != null) R.string.score_photo_done else R.string.score_view_done)
         }
         if (recordHistory) recordScore(result, photo?.absolutePath)
-        if (photo != null && session.imported) screen.showPhotoFeedback(result,
-            onBack = { screen.closePage(); render() },
-            onShoot = { screen.closePage(); returnToCamera() },
-            onChoose = { screen.closePage(); choosePhoto() },
-        )
+        if (photo != null && session.imported) {
+            screen.showPhotoFeedback(
+                result,
+                onBack = {
+                    screen.closePage()
+                    render()
+                },
+                onShoot = {
+                    screen.closePage()
+                    returnToCamera()
+                },
+                onChoose = {
+                    screen.closePage()
+                    choosePhoto()
+                }
+            )
+        }
     }
 
     private fun cancelScoring() {
@@ -478,7 +609,7 @@ class MainActivity : ComponentActivity() {
                     compositionScore = result.composition,
                     framingScore = result.framing,
                     priority = priority,
-                    advice = advice,
+                    advice = advice
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -499,8 +630,11 @@ class MainActivity : ComponentActivity() {
         if (before == null && (session.shotScore?.camera?.isEmpty != false || session.scoredCamera != camera.effective)) return
         runWork(getString(if (before != null) R.string.fix_undoing else R.string.fix_applying)) {
             val (results, changed) = scoringModel.fixCamera(camera, session, ::updateCameraState, ::restoreAfterFailure) ?: return@runWork
-            session.message = if (before != null) getString(R.string.fix_undone) + limitedNotice(results, changed)
-            else String.format(Locale.US, getString(R.string.fix_applied), camera.effective.zoomRatio, camera.effective.exposureEv) + limitedNotice(results, changed)
+            session.message = if (before != null) {
+                getString(R.string.fix_undone) + limitedNotice(results, changed)
+            } else {
+                String.format(Locale.US, getString(R.string.fix_applied), camera.effective.zoomRatio, camera.effective.exposureEv) + limitedNotice(results, changed)
+            }
         }
     }
 
@@ -513,7 +647,7 @@ class MainActivity : ComponentActivity() {
         // AC-04: taking a photo cancels a pending score.
         cancelScoring()
         val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
-        camera.takePhoto(directory.resolve("original.jpg"), screen.preview)
+        camera.takePhoto(directory.resolve("original.jpg"), screen.preview, screen.shotBounds(), captureRotation)
         selectPhoto(directory, false)
     }
 
@@ -539,6 +673,7 @@ class MainActivity : ComponentActivity() {
         session.cameraSummary = ""
         session.savedOriginal = imported
         session.savedEnhanced = false
+        session.savedBeautified = false
         session.message = if (imported) {
             "Photo ready. Its working copy stays in app storage."
         } else {
@@ -547,12 +682,82 @@ class MainActivity : ComponentActivity() {
         photoPreview.clear()
     }
 
+    @Suppress("ComplexCondition")
     private fun enhance() {
         /* Generated with the assistance of OpenAI Codex */
-        if (busy || session.saving || session.enhancing || session.hasVariants || session.shotPath == null) return
+        if (busy || session.saving || session.enhancing || session.beautifying || session.hasVariants || session.shotPath == null) return
+        if (session.beautifyStarted) {
+            if (session.hasBeautify) {
+                AlertDialog.Builder(this)
+                    .setTitle(getString(R.string.beautify_title))
+                    .setMessage(getString(R.string.beautify_replace))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.beautify_switch_enhance) { _, _ ->
+                        session.clearBeautifyPreview()
+                        startEnhancement()
+                    }
+                    .show()
+            } else {
+                session.clearBeautifyPreview()
+                startEnhancement()
+            }
+            return
+        }
+        startEnhancement()
+    }
+
+    @Suppress("ComplexCondition")
+    private fun startEnhancement() {
+        if (busy || session.saving || session.enhancing || session.hasVariants || session.beautifyStarted) return
         cancelScoring()
         session.enhance(EnhancementClient())
         render()
+    }
+
+    @Suppress("ComplexCondition")
+    private fun beautify() {
+        if (busy || session.saving || session.enhancing || session.beautifying || session.shotPath == null) return
+        if (session.hasVariants) {
+            AlertDialog.Builder(this)
+                .setTitle(getString(R.string.beautify_title))
+                .setMessage(getString(R.string.beautify_replace))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.beautify_switch_beautify) { _, _ ->
+                    session.clearEnhancementPreview()
+                    startBeautifyWithAdvice()
+                }
+                .show()
+        } else if (session.hasBeautify) {
+            render()
+        } else {
+            startBeautifyWithAdvice()
+        }
+    }
+
+    private fun startBeautifyWithAdvice() {
+        if (busy || session.saving || session.enhancing || session.beautifying || session.shotPath == null) return
+        cancelScoring()
+        session.beautifyWithFal(FalBeautifyClient(), FaceDetectors.get(this))
+        render()
+    }
+
+    @Suppress("ComplexCondition")
+    private fun startBeautify() {
+        if (busy || session.saving || session.enhancing || session.beautifying || session.shotPath == null) return
+        cancelScoring()
+        session.beautify(FaceDetectors.get(this))
+        render()
+    }
+
+    /** Debounces the Natural/Balanced/Strong switch so one selection renders one preview. */
+    private fun applyBeautifyStrength(strength: Float) {
+        if (session.saving || session.beautifying) return
+        strengthJob?.cancel()
+        strengthJob = lifecycleScope.launch {
+            delay(250)
+            session.applyBeautifyStrength(FaceDetectors.get(this@MainActivity), strength)
+            render()
+        }
     }
 
     private fun updateCameraState() {
@@ -619,9 +824,9 @@ class MainActivity : ComponentActivity() {
         session.shotScore = null
         session.fixBefore = null
         check(ready && screen.preview.previewStreamState.value == PreviewView.StreamState.STREAMING)
-        val snapshot = checkNotNull(screen.preview.bitmap)
-        val width = screen.preview.width
-        val height = screen.preview.height
+        val snapshot = checkNotNull(screen.framedBitmap())
+        val width = screen.frame.width
+        val height = screen.frame.height
         val rotation = screen.preview.display?.rotation
         val generation = camera.generation
         val before = camera.effective
@@ -651,13 +856,13 @@ class MainActivity : ComponentActivity() {
         val plan = EnhancementClient().compose(jpeg, caps)
         check(
             ready && generation == camera.generation && camera.effective == before &&
-                width == screen.preview.width && height == screen.preview.height && rotation == screen.preview.display?.rotation &&
+                width == screen.frame.width && height == screen.frame.height && rotation == screen.preview.display?.rotation &&
                 SystemClock.elapsedRealtime() - started < 60000
         ) { "The viewfinder changed. Compose again." }
         session.message = "Applying focus, framing and exposure..."
         render()
         try {
-            val results = camera.applyComposition(plan, screen.preview)
+            val results = camera.applyComposition(plan, screen.preview, screen::toPreviewPoint)
             kotlin.coroutines.coroutineContext.ensureActive()
             updateCameraState()
             session.composeAdvice = plan.reason
@@ -713,14 +918,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun savePhoto() {
+        if (session.beautifyStarted) {
+            session.saveBeautified(applicationContext, FaceDetectors.get(this))
+            return
+        }
         if (session.enhancementStarted) {
             session.saveSelected(applicationContext)
             return
         }
         runWork("Saving to Photos...") {
-        val enhanced = session.showAdjusted && session.adjusted != null
-        val source = checkNotNull(if (enhanced) session.adjusted else session.original)
-        publishPhoto(source, enhanced)
+            val enhanced = session.showAdjusted && session.adjusted != null
+            val source = checkNotNull(if (enhanced) session.adjusted else session.original)
+            publishPhoto(source, enhanced)
         }
     }
 
@@ -757,6 +966,8 @@ class MainActivity : ComponentActivity() {
             choosePhoto()
             return
         }
+        strengthJob?.cancel()
+        session.cancelBeautify()
         session.rememberPhoto()
         photoPreview.clear()
         cancelScoring()
@@ -779,12 +990,14 @@ class MainActivity : ComponentActivity() {
     private fun resumePhoto() {
         if (busy || session.saving) return
         session.restorePhoto()
+        session.validateRestoredBeautify()
         if (session.imported) {
             binding?.cancel()
             camera.close()
             ready = false
         }
         photoPreview.clear()
+        beautifyComparison.clear()
         render()
     }
 
@@ -810,7 +1023,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun cancelWork() {
-        if (session.enhancing) { session.cancelEnhancement(); render(); return }
+        if (session.enhancing) {
+            session.cancelEnhancement()
+            render()
+            return
+        }
+        if (session.beautifying) {
+            session.cancelBeautify()
+            render()
+            return
+        }
         work?.cancel()
         session.desiredCamera = camera.effective
         session.message = "Cancelled. Your photo and previous edit are safe."
