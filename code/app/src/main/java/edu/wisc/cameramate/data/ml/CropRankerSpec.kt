@@ -41,10 +41,11 @@ data class CropRankerSpec(
             std = listOf(0.229f, 0.224f, 0.225f),
             calibration = ShotScoring.Calibration(
                 modelVersion = "framesense-mnv3s-baseline-1",
-                rawLow = 1.5,
-                rawHigh = 4.0,
-                minGain = 0.15,
-                framingPenaltyPerPoint = 8.0
+                // Tuned on 177 SPAQ smartphone photos against human scores (testset/scoring/tune.py).
+                rawLow = 1.8,
+                rawHigh = 3.75,
+                minGain = 0.4,
+                framingPenaltyPerPoint = 2.0
             )
         )
 

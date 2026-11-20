@@ -25,6 +25,7 @@ Keep this list short. Each team member should have no more than one or two activ
 |----|------|------|-------|----------------|
 | T-23 | AI Beautify (plan19's T-22): after confirmation, ask OpenRouter/Gemini for a strict region plan (smoothing/protect polygons, blemishes, strengths), render the plan locally with a detail-preserving guided filter and lip/eye/shaping, show a before/after preview with three strengths, save a separate 2048 px `_beautified` copy, and keep an On-device only fallback | AC-18, US-11 | Team | `feature/T-23-ai-beautify` |
 | T-24 | Lock the phone camera layout to portrait, animate compact controls to the grip, frame and save 4:3 photos with modes and shutter below the viewfinder, add a switchable horizon level next to the grid control, and start the entire area outside the shot black and gradually reveal the live scene when the phone is steady in light | Camera capture and composition guidance | Team | `features/T-24-camera-orientation-and-horizon-level` |
+| T-25 | Add a sharpness gate for saved/selected photos (photos below sharpness 4.0 are scored on sharpness alone with blur advice; Live view unchanged) and retune scoring calibration and lighting constants on 177 SPAQ smartphone photos | AC-05, AC-11 | Chunyu Song | `feature/T-25-scoring-sharpness` |
 
 ## Next
 
