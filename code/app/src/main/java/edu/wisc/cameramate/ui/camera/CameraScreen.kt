@@ -215,9 +215,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private val bandPaint = Paint().apply { color = Color.BLACK }
     private val bands = object : Drawable() {
         override fun draw(canvas: Canvas) {
-            val top = -preview.top.toFloat()
-            canvas.drawRect(0f, 0f, bounds.width().toFloat(), top, bandPaint)
-            canvas.drawRect(0f, top + frame.height, bounds.width().toFloat(), bounds.height().toFloat(), bandPaint)
+            val cut = shotBounds()
+            canvas.save()
+            canvas.clipOutRect(cut)
+            canvas.drawPaint(bandPaint)
+            canvas.restore()
         }
         override fun setAlpha(alpha: Int) { bandPaint.alpha = alpha; invalidateSelf() }
         override fun setColorFilter(colorFilter: ColorFilter?) = Unit
@@ -226,30 +228,98 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private var shadeAnimator: ValueAnimator? = null
     private var targetShade = -1
 
-    fun setAmbientLight(lux: Float) {
-        // Log scaling keeps the transition useful across room light and daylight.
+    private var lux = 0f
+    private var stable = false
+    private val settle = Runnable {
+        settlePending = false
+        stable = true
+        updateShade()
+    }
+
+    fun setAmbientLight(value: Float) {
+        lux = value
+        updateShade()
+    }
+
+    fun resetSurround() {
+        if (settlePending) removeCallbacks(settle)
+        settlePending = false
+        stable = false
+        if (targetShade == 255 && bandPaint.alpha == 255) return
+        shadeAnimator?.cancel()
+        targetShade = 255
+        bands.alpha = 255
+    }
+
+    fun observeMotion(moving: Boolean) {
+        if (!isShown || isPageOpen || shownSource != "camera" ||
+            preview.previewStreamState.value != PreviewView.StreamState.STREAMING) {
+            resetSurround()
+            return
+        }
+        if (moving) { resetSurround(); return }
+        if (!stable && !settlePending) {
+            settlePending = true
+            postDelayed(settle, 900)
+        }
+    }
+
+    private var settlePending = false
+
+    // COMPATIBLE mode uses a TextureView. Sample a tiny copy only on phones without a light sensor.
+    private val lightSample by lazy { Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888) }
+    private val sampleScene = object : Runnable {
+        override fun run() {
+            if (!isPageOpen && shownSource == "camera" && preview.previewStreamState.value == PreviewView.StreamState.STREAMING) {
+                val texture = (0 until preview.childCount).map { preview.getChildAt(it) }
+                    .filterIsInstance<android.view.TextureView>().firstOrNull()
+                val sample = texture?.getBitmap(lightSample)
+                if (sample != null) {
+                    var sum = 0f
+                    for (y in 0 until 8) for (x in 0 until 8) {
+                        val pixel = sample.getPixel(x, y)
+                        sum += 0.2126f * Color.red(pixel) + 0.7152f * Color.green(pixel) + 0.0722f * Color.blue(pixel)
+                    }
+                    val luma = sum / (64f * 255f)
+                    setAmbientLight(500f * luma * luma)
+                }
+            }
+            postDelayed(this, 600)
+        }
+    }
+
+    fun useSceneLight(enabled: Boolean) {
+        removeCallbacks(sampleScene)
+        if (enabled) post(sampleScene)
+    }
+
+    private fun updateShade() {
         val brightness = (kotlin.math.ln(1f + lux.coerceAtLeast(0f)) / kotlin.math.ln(501f)).coerceIn(0f, 1f)
-        val target = (255 - 172 * brightness).toInt()
-        if (kotlin.math.abs(target - targetShade) < 4) return
+        val target = if (stable && lux >= 3f) (255 - 180 * brightness).toInt() else 255
+        if (kotlin.math.abs(target - targetShade) < 3) return
         targetShade = target
         shadeAnimator?.cancel()
         shadeAnimator = ValueAnimator.ofInt(bandPaint.alpha, target).apply {
-            duration = 320
+            duration = if (target == 255) 160 else 1000
             addUpdateListener { bands.alpha = it.animatedValue as Int }
             start()
         }
     }
 
-    fun toPreviewPoint(point: FocusPoint) = FocusPoint(
-        (point.x * frame.width - preview.left) / preview.width,
-        (point.y * frame.height - preview.top) / preview.height
-    )
+    fun shotBounds() = android.graphics.Rect(frame.left + body.left, frame.top + body.top,
+        frame.right + body.left, frame.bottom + body.top)
+
+    fun toPreviewPoint(point: FocusPoint): FocusPoint {
+        val rect = shotBounds()
+        return FocusPoint((rect.left + point.x * rect.width()) / preview.width,
+            (rect.top + point.y * rect.height()) / preview.height)
+    }
 
     fun framedBitmap(): Bitmap? {
-        if (frame.width <= 0 || frame.height <= 0) return null
+        val rect = shotBounds()
         val full = preview.bitmap ?: return null
-        if (full.width < frame.width || full.height < frame.height) { full.recycle(); return null }
-        val crop = Bitmap.createBitmap(full, (full.width - frame.width) / 2, (full.height - frame.height) / 2, frame.width, frame.height)
+        if (!rect.intersect(0, 0, full.width, full.height)) { full.recycle(); return null }
+        val crop = Bitmap.createBitmap(full, rect.left, rect.top, rect.width(), rect.height())
         if (crop !== full) full.recycle()
         return crop
     }
@@ -300,7 +370,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapUp(e: MotionEvent): Boolean {
                 if (gesturesEnabled && preview.width > 0 && preview.height > 0) {
-                    currentEvents?.focus(FocusPoint(((e.x + preview.left) / frame.width).toDouble(), ((e.y + preview.top) / frame.height).toDouble()))
+                    currentEvents?.focus(FocusPoint((e.x / frame.width).toDouble(), (e.y / frame.height).toDouble()))
                     preview.performClick()
                 }
                 return true
@@ -344,9 +414,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         clipChildren = false
         body.clipChildren = false
         header.translationZ = dp(1).toFloat()
-        frame.addView(preview, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        // The outer FrameLayout hosts the edge-to-edge preview below this control layout.
         preview.foreground = bands
-        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sizeLivePreview() }
+        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bands.invalidateSelf() }
         frame.addView(photo, FrameLayout.LayoutParams(-1, -1))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         frame.addView(sheetScrim, FrameLayout.LayoutParams(-1, -1))
@@ -367,7 +437,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             }
         )
         frame.addView(zoomRow, FrameLayout.LayoutParams(-1, dp(42), Gravity.BOTTOM))
-        preview.setOnTouchListener { _, event ->
+        overlay.setOnTouchListener { _, event ->
             if (gesturesEnabled) {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) multiTouchGesture = false
                 if (event.pointerCount > 1) multiTouchGesture = true
@@ -396,6 +466,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     private fun openPage(title: String) {
+        resetSurround()
+        setBackgroundColor(Color.rgb(14, 20, 24))
         pageTitle = title
         restorePhoto()
         page.removeAllViews()
@@ -438,7 +510,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun restorePhoto() {
         if (photo.parent === frame) return
         (photo.parent as? ViewGroup)?.removeView(photo)
-        frame.addView(photo, 1, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(photo, 0, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun movePhotoTo(container: FrameLayout) {
@@ -1167,15 +1239,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         rail.layoutParams = if (wide) LayoutParams(dp(300), -1) else LayoutParams(-1, dp(railHeight))
     }
 
-    private fun sizeLivePreview() {
-        val extended = shownSource == "camera" && body.orientation == VERTICAL
-        val desired = if (extended) maxOf(frame.height, frame.width * 16 / 9) else -1
-        val params = preview.layoutParams
-        if (params.height != desired) { params.height = desired; preview.layoutParams = params }
-        frame.clipChildren = !extended
-        frame.clipToOutline = !extended
-    }
-
     @Suppress("ComplexCondition")
     fun render(model: SessionViewModel, busy: Boolean, ready: Boolean, scoringState: ScoringState, events: Events) {
         val hasPhoto = model.original != null
@@ -1295,8 +1358,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         photo.visibility = if (live) GONE else VISIBLE
         // Keep the preview surface laid out while hidden so controls can complete before showing it.
         preview.alpha = if (live) 1f else 0f
-        setBackgroundColor(if (live && !isPageOpen) Color.BLACK else Color.rgb(14, 20, 24))
-        sizeLivePreview()
+        setBackgroundColor(if (live && !isPageOpen) Color.TRANSPARENT else Color.rgb(14, 20, 24))
+        frame.background.alpha = if (live) 0 else 255
+        if (!live || !ready || isPageOpen) resetSurround()
         badge.text = when {
             live && !ready -> "Camera unavailable  ·  Choose a photo or enable camera"
             live -> ""

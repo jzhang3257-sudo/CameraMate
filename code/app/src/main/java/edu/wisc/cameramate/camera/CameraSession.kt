@@ -3,7 +3,14 @@ package edu.wisc.cameramate.camera
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
-import android.util.Rational
+import android.graphics.Bitmap
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.RectF
+import android.media.ExifInterface
+import androidx.camera.core.ImageProxy
+import kotlinx.coroutines.Dispatchers
 import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -25,7 +32,6 @@ import edu.wisc.cameramate.domain.model.ComposePlan
 import edu.wisc.cameramate.domain.model.FocusPoint
 import java.io.File
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -154,29 +160,59 @@ class CameraSession(private val context: Context) {
     }
 
     /* Generated with the assistance of OpenAI Codex */
-    suspend fun takePhoto(file: File, view: android.view.View, captureRotation: Int?) {
+    private data class FramedJpeg(val bytes: ByteArray, val region: Rect, val rotation: Int)
+
+    suspend fun takePhoto(file: File, view: PreviewView, frame: Rect, captureRotation: Int?) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
-        val displayRotation = view.display?.rotation ?: Surface.ROTATION_0
-        useCase.targetRotation = captureRotation ?: displayRotation
-        check(view.width > 0 && view.height > 0) { "Viewfinder is not laid out." }
-        val sideways = (useCase.targetRotation - displayRotation) % 2 != 0
-        useCase.setCropAspectRatio(if (sideways) Rational(view.height, view.width) else Rational(view.width, view.height))
-        suspendCancellableCoroutine { continuation ->
-            useCase.takePicture(
-                ImageCapture.OutputFileOptions.Builder(file).build(),
-                ContextCompat.getMainExecutor(context),
-                object : ImageCapture.OnImageSavedCallback {
-                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                        if (continuation.isActive) continuation.resume(Unit)
-                    }
-                    override fun onError(exception: ImageCaptureException) {
-                        if (continuation.isActive) continuation.resumeWithException(exception)
+        useCase.targetRotation = captureRotation ?: view.display?.rotation ?: Surface.ROTATION_0
+        val viewToSensor = Matrix()
+        check(view.sensorToViewTransform?.invert(viewToSensor) == true && !frame.isEmpty) { "Preview is not ready." }
+        val sensorRegion = RectF(frame)
+        viewToSensor.mapRect(sensorRegion)
+        val shot = suspendCancellableCoroutine<FramedJpeg> { continuation ->
+            useCase.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    image.use {
+                        if (!continuation.isActive) return
+                        continuation.resumeWith(runCatching {
+                            val region = RectF(sensorRegion)
+                            image.imageInfo.sensorToBufferTransformMatrix.mapRect(region)
+                            val crop = Rect().also { region.round(it) }
+                            check(crop.intersect(image.cropRect)) { "Capture does not cover the viewfinder." }
+                            val buffer = image.planes[0].buffer
+                            FramedJpeg(ByteArray(buffer.remaining()).also { buffer.get(it) }, crop, image.imageInfo.rotationDegrees)
+                        })
                     }
                 }
-            )
+                override fun onError(exception: ImageCaptureException) {
+                    if (continuation.isActive) continuation.resumeWithException(exception)
+                }
+            })
+        }
+        withContext(Dispatchers.IO) {
+            val decoder = checkNotNull(BitmapRegionDecoder.newInstance(shot.bytes, 0, shot.bytes.size, false))
+            val bitmap = try { checkNotNull(decoder.decodeRegion(shot.region, null)) } finally { decoder.recycle() }
+            try {
+                file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
+                val exif = ExifInterface(file)
+                val source = ExifInterface(shot.bytes.inputStream())
+                for (tag in listOf(ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_MAKE,
+                    ExifInterface.TAG_MODEL, ExifInterface.TAG_FOCAL_LENGTH, ExifInterface.TAG_F_NUMBER,
+                    ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_ISO_SPEED_RATINGS,
+                    ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE)) {
+                    source.getAttribute(tag)?.let { exif.setAttribute(tag, it) }
+                }
+                val orientation = when (shot.rotation) {
+                    90 -> ExifInterface.ORIENTATION_ROTATE_90
+                    180 -> ExifInterface.ORIENTATION_ROTATE_180
+                    270 -> ExifInterface.ORIENTATION_ROTATE_270
+                    else -> ExifInterface.ORIENTATION_NORMAL
+                }
+                exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+                exif.saveAttributes()
+            } finally { bitmap.recycle() }
         }
     }
-
     /**
      * Focuses at normalized view coordinates. Letterbox points return `unsupported`;
      * an unavailable preview or timeout returns `unconfirmed`. Metering expires after 15 seconds.

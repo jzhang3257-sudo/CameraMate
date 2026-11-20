@@ -72,8 +72,23 @@ class MainActivity : ComponentActivity() {
     private lateinit var screen: CameraScreen
     private val sensors by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
     private val ambientListener = object : SensorEventListener {
+        private val anchor = FloatArray(3)
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
-        override fun onSensorChanged(event: SensorEvent) { screen.setAmbientLight(event.values[0]) }
+        override fun onSensorChanged(event: SensorEvent) {
+            val v = event.values
+            when (event.sensor.type) {
+                Sensor.TYPE_LIGHT -> screen.setAmbientLight(v[0])
+                Sensor.TYPE_GYROSCOPE -> screen.observeMotion(v[0]*v[0] + v[1]*v[1] + v[2]*v[2] > 0.0144f)
+                Sensor.TYPE_ACCELEROMETER -> {
+                    val dx = v[0] - anchor[0]
+                    val dy = v[1] - anchor[1]
+                    val dz = v[2] - anchor[2]
+                    val moving = dx*dx + dy*dy + dz*dz > 0.16f
+                    if (moving) v.copyInto(anchor, endIndex = 3)
+                    screen.observeMotion(moving)
+                }
+            }
+        }
     }
     private var captureRotation: Int? = null
     /* Generated with the assistance of OpenAI Codex */
@@ -141,7 +156,15 @@ class MainActivity : ComponentActivity() {
         beautifyComparison = BeautifyComparison(screen.beautifyHost, lifecycleScope)
         session.validateRestoredEnhancement()
         session.validateRestoredBeautify()
-        setContentView(screen)
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        window.isStatusBarContrastEnforced = false
+        window.isNavigationBarContrastEnforced = false
+        setContentView(android.widget.FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(screen.preview)
+            addView(screen)
+        })
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { session.enhancementState.collect { render() } }
         }
@@ -220,9 +243,11 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         val light = sensors.getDefaultSensor(Sensor.TYPE_LIGHT)
-        if (light == null || !sensors.registerListener(ambientListener, light, SensorManager.SENSOR_DELAY_NORMAL)) {
-            // With a fixed tint the visible scene itself still darkens or brightens the bands.
-            screen.setAmbientLight(50f)
+        screen.resetSurround()
+        screen.setAmbientLight(0f)
+        screen.useSceneLight(light == null || !sensors.registerListener(ambientListener, light, SensorManager.SENSOR_DELAY_NORMAL))
+        for (type in listOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_GYROSCOPE)) {
+            sensors.getDefaultSensor(type)?.let { sensors.registerListener(ambientListener, it, SensorManager.SENSOR_DELAY_GAME) }
         }
         if (orientationListener.canDetectOrientation()) orientationListener.enable()
         if (hasPermission() && screen.isPermissionPage) screen.closePage()
@@ -248,6 +273,8 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         orientationListener.disable()
         sensors.unregisterListener(ambientListener)
+        screen.useSceneLight(false)
+        screen.resetSurround()
         screen.overlay.horizonDegrees = null
         val cameraWasReady = ready
         ready = false
@@ -624,7 +651,7 @@ class MainActivity : ComponentActivity() {
         // AC-04: taking a photo cancels a pending score.
         cancelScoring()
         val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
-        camera.takePhoto(directory.resolve("original.jpg"), screen.frame, captureRotation)
+        camera.takePhoto(directory.resolve("original.jpg"), screen.preview, screen.shotBounds(), captureRotation)
         selectPhoto(directory, false)
     }
 

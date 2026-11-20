@@ -24,7 +24,7 @@ Keep this list short. Each team member should have no more than one or two activ
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
 | T-23 | AI Beautify (plan19's T-22): after confirmation, ask OpenRouter/Gemini for a strict region plan (smoothing/protect polygons, blemishes, strengths), render the plan locally with a detail-preserving guided filter and lip/eye/shaping, show a before/after preview with three strengths, save a separate 2048 px `_beautified` copy, and keep an On-device only fallback | AC-18, US-11 | Team | `feature/T-23-ai-beautify` |
-| T-24 | Lock the phone camera layout to portrait, animate compact controls to the grip, orient saved photos, add a switchable horizon level next to the grid control, and reveal the surrounding preview through light-responsive black bands | Camera capture and composition guidance | Team | `features/T-24-camera-orientation-and-horizon-level` |
+| T-24 | Lock the phone camera layout to portrait, animate compact controls to the grip, orient saved photos, add a switchable horizon level next to the grid control, and start the entire area outside the shot black and gradually reveal the live scene when the phone is steady in light | Camera capture and composition guidance | Team | `features/T-24-camera-orientation-and-horizon-level` |
 
 ## Next
 
