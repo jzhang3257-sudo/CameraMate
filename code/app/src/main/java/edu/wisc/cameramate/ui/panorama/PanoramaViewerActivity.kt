@@ -33,6 +33,7 @@ import androidx.lifecycle.lifecycleScope
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.data.local.PanoramaStorage
 import edu.wisc.cameramate.domain.logic.SphereViewState
+import edu.wisc.cameramate.ui.CameraPalette
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -240,10 +241,10 @@ class PanoramaViewerActivity : ComponentActivity(), SensorEventListener {
     private fun button(label: String, primary: Boolean, click: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
-        setTextColor(Color.WHITE)
+        setTextColor(if (primary) Color.BLACK else Color.WHITE)
         background = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
-            setColor(if (primary) Color.rgb(8, 127, 117) else Color.rgb(52, 70, 77))
+            setColor(if (primary) Color.WHITE else CameraPalette.control)
         }
         setOnClickListener { click() }
     }
