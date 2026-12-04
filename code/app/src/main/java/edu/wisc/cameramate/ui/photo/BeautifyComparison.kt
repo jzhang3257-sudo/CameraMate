@@ -86,12 +86,14 @@ class BeautifyComparison(private val host: FrameLayout, private val scope: Lifec
         val button = Button(context).apply {
             text = context.getString(R.string.beautify_show_original)
             isAllCaps = false
-            textSize = 11f
+            textSize = 12f
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            minimumHeight = dp(48)
             setTextColor(Color.WHITE)
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.argb(180, 14, 20, 24))
+                setColor(Color.argb(180, 0, 0, 0))
                 cornerRadius = (18 * resources.displayMetrics.density)
-                setStroke((1 * resources.displayMetrics.density).toInt(), Color.argb(120, 228, 238, 241))
+                setStroke((1 * resources.displayMetrics.density).toInt(), Color.argb(120, 255, 255, 255))
             }
             contentDescription = context.getString(R.string.beautify_compare_accessibility)
             setOnClickListener {
@@ -104,7 +106,7 @@ class BeautifyComparison(private val host: FrameLayout, private val scope: Lifec
         toggle = button
         host.addView(
             button,
-            FrameLayout.LayoutParams(dp(132), dp(36), Gravity.BOTTOM or Gravity.END).apply {
+            FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
                 rightMargin = dp(8)
                 bottomMargin = dp(8)
             }
@@ -138,7 +140,7 @@ class BeautifyComparison(private val host: FrameLayout, private val scope: Lifec
         private var split = 0.5f
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { isAntiAlias = true }
         private val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(228, 238, 241)
+            color = Color.WHITE
             strokeWidth = 2f * resources.displayMetrics.density
         }
         private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {

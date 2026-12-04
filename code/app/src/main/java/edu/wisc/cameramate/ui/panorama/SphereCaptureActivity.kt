@@ -54,6 +54,7 @@ import edu.wisc.cameramate.domain.logic.nearestPending
 import edu.wisc.cameramate.domain.model.ShotPose
 import edu.wisc.cameramate.domain.model.SphereShot
 import edu.wisc.cameramate.domain.model.SphereTarget
+import edu.wisc.cameramate.ui.CameraPalette
 import edu.wisc.cameramate.ui.viewmodel.SphereCaptureViewModel
 import edu.wisc.cameramate.ui.viewmodel.StitchState
 import java.io.File
@@ -610,7 +611,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     /** Full-screen page for stitching progress and the finished photo; it covers (and blocks) the capture screen. */
     private fun buildStitchPanel(): FrameLayout {
         stitchPanel = FrameLayout(this).apply {
-            setBackgroundColor(Color.rgb(12, 18, 22))
+            setBackgroundColor(Color.BLACK)
             isClickable = true
             visibility = View.GONE
         }
@@ -647,10 +648,10 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private fun button(label: String, primary: Boolean, click: () -> Unit) = Button(this).apply {
         text = label
         isAllCaps = false
-        setTextColor(Color.WHITE)
+        setTextColor(if (primary) Color.BLACK else Color.WHITE)
         background = GradientDrawable().apply {
             cornerRadius = dp(14).toFloat()
-            setColor(if (primary) Color.rgb(8, 127, 117) else Color.rgb(52, 70, 77))
+            setColor(if (primary) Color.WHITE else CameraPalette.control)
         }
         setOnClickListener { click() }
     }

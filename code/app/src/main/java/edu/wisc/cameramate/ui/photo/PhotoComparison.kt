@@ -10,6 +10,7 @@ import androidx.lifecycle.LifecycleCoroutineScope
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.domain.model.EnhancementRules
 import edu.wisc.cameramate.image.ImagePipeline
+import edu.wisc.cameramate.ui.CameraPalette
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import kotlinx.coroutines.*
 import java.io.File
@@ -69,17 +70,17 @@ class PhotoComparison(private val host: FrameLayout, private val scope: Lifecycl
         }
         fun tile(style: String): LinearLayout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(3), dp(3), dp(3), dp(3))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             addView(TextView(context).apply {
                 text = name(style); setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(-1, dp(30)))
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             addView(image(style), LinearLayout.LayoutParams(-1, 0, 1f))
             contentDescription = name(style)
             setOnClickListener {
                 if (!model.saving) { model.selectVariant(style); onChange() }
             }
         }
-        val columns = LinearLayout(context)
+        val columns = LinearLayout(context).apply { setPadding(dp(4), dp(4), dp(4), dp(4)) }
         columns.addView(tile("original"), LinearLayout.LayoutParams(0, -1, 1f))
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         EnhancementRules.styles.forEach { style ->
@@ -95,7 +96,7 @@ class PhotoComparison(private val host: FrameLayout, private val scope: Lifecycl
             setOnClickListener { model.expandedPhoto = false; onChange() }
         }
         expanded = FrameLayout(context).apply {
-            setBackgroundColor(Color.rgb(23, 34, 40))
+            setBackgroundColor(CameraPalette.surface)
             addView(expandedImage, FrameLayout.LayoutParams(-1, -1))
             addView(Button(context).apply {
                 text = context.getString(R.string.enhance_close)

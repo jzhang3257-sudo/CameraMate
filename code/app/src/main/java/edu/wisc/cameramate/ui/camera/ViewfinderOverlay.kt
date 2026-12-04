@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.view.View
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.NormalizedBox
+import edu.wisc.cameramate.ui.CameraPalette
 
 /** Composition grid and short-lived focus feedback; never intercepts camera gestures. */
 class ViewfinderOverlay(context: Context) : View(context) {
@@ -40,7 +41,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
     private fun drawLevel(canvas: Canvas, degrees: Float) {
         val density = resources.displayMetrics.density
         val levelError = kotlin.math.abs(degrees - 90f * kotlin.math.round(degrees / 90f))
-        levelPaint.color = if (levelError <= 2f) Color.rgb(127, 224, 200) else Color.WHITE
+        levelPaint.color = if (levelError <= 2f) CameraPalette.accent else Color.WHITE
         canvas.save()
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(density, density)
@@ -54,7 +55,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
     }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        color = Color.rgb(127, 224, 200)
+        color = CameraPalette.accent
         strokeWidth = 2 * resources.displayMetrics.density
         pathEffect = DashPathEffect(floatArrayOf(10 * resources.displayMetrics.density, 6 * resources.displayMetrics.density), 0f)
     }
@@ -108,7 +109,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
             canvas.drawText(targetLabel, left + radius, top + paint.textSize + radius / 2, paint)
         }
         point?.let {
-            paint.color = Color.rgb(127, 224, 200)
+            paint.color = CameraPalette.accent
             val x = (it.x * width).toFloat()
             val y = (it.y * height).toFloat()
             val radius = 24 * resources.displayMetrics.density
