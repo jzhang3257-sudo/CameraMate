@@ -58,6 +58,7 @@
     <string name="move_tilt_up">tilt up slightly</string>
     <string name="move_tilt_down">tilt down slightly</string>
     <string name="move_closer">move closer</string>
+    <string name="move_step_back">step back</string>
     <string name="move_hold">hold this framing</string>
 
     <string name="advice_light_dark">find more light or face the light source.</string>
@@ -69,6 +70,17 @@
     <string name="advice_composition_hold">try a lower or higher angle, or place the subject on a grid line.</string>
     <string name="advice_fill_frame">let your subject fill more of the frame.</string>
     <string name="advice_with_fix">%1$s Tap Fix it to let the camera help.</string>
+    <string name="advice_face_cut">a face is cut off at the edge; %1$s so the whole face is in the frame.</string>
+    <string name="advice_face_cut_back">a face is cut off at the edge; step back so the whole face fits.</string>
+    <string name="advice_face_shadow">their face is in shadow; turn them toward the light, or tap their face so the camera exposes for it.</string>
+    <string name="advice_face_small">the person is very small; move closer so they fill more of the frame.</string>
+    <string name="advice_tilted">the phone is tilted about %1$.0f°; straighten it (turn on the level ⊕ to check).</string>
+    <string name="advice_box_aim">%1$s until the Better frame box is centred</string>
+    <string name="advice_box_then_zoom">%1$s, then tap Fix it to zoom to %2$.1fx.</string>
+    <string name="advice_box_then_closer">%1$s, then move closer until it fills the screen.</string>
+    <string name="advice_box_zoom">tap Fix it to zoom to %1$.1fx so the Better frame box fills the screen.</string>
+    <string name="advice_box_closer">move closer until the Better frame box fills the screen.</string>
+    <string name="score_also">Also: %1$s</string>
 
     <string name="control_zoom">zoom</string>
     <string name="control_exposure">exposure</string>
