@@ -59,7 +59,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | AC-18 | Manual | Real-phone live AI before/after/save (CPH2647) | Pass | 2026-11-19 |
 | AC-18 | Manual | Backend `/v1/beautify-advice` | Not run | — |
 | AC-18 | Manual | GPU path on the CPH2647 phone, x86_64 CPU fallback, deep/medium/light skin, backlight/warm/low light, glasses/multiple faces, 12 MP portrait save, TalkBack | Not run | — |
-| AC-19 | Unit | `WalkThroughTest` (T-25, 6 tests: floor distance from the aim angle, steps and bearings, markers in each spot's photo, keeping the heading, tour JSON round trip, a spot outside the panorama folder refused) | Pass | 2026-11-19 |
+| AC-19 | Unit | `WalkThroughTest` (T-32, 6 tests: floor distance from the aim angle, steps and bearings, markers in each spot's photo, keeping the heading, tour JSON round trip, a spot outside the panorama folder refused) | Pass | 2026-11-19 |
 | AC-19 | Manual | Emulator: a three-spot walk-through written from stitched sets; **Walk-throughs** lists it, the viewer shows an oval "Spot 2 · 2.0 m" on the floor, tapping it turns, zooms and fades into spot 2 | Pass (emulator; spots are from different rooms, so only the mechanics are checked) | 2026-11-19 |
 | AC-19 | Manual | Phone (iQOO Z1): make a walk-through of three spots in one flat with **Walk to a next spot** and **Set spot**; check marker directions and distances and the steps | Not run | — |
 
@@ -112,7 +112,7 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 Newest first. These are the detailed records behind the tables above.
 
-### T-25 walk-through of several 360° spots — 2026-11-19
+### T-32 walk-through of several 360° spots — 2026-11-19
 
 Assisted by Anthropic Claude. Branch `feature/T-25-walk-through` from `feature/T-22-feature-alignment`.
 

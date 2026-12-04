@@ -161,7 +161,7 @@
     <string name="sphere_upright">Keep the phone upright</string>
     <string name="sphere_hold">Hold still…</string>
     <string name="sphere_taking">Taking shot…</string>
-    <!-- T-25 walk-through -->
+    <!-- T-32 walk-through -->
     <string name="tour_title">Walk-through</string>
     <string name="tour_spot">Walk-through · spot %1$d of %2$d</string>
     <string name="tour_hint">Tap a circle on the floor to walk there. Drag to look around.</string>

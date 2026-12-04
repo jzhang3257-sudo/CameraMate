@@ -11,7 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Walk-through geometry and storage (T-25, AC-19). */
+/** Walk-through geometry and storage (T-32, AC-19). */
 class WalkThroughTest {
     @Test
     fun aimingAtTheFloorGivesTheDistanceToThatSpot() {

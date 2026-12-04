@@ -87,7 +87,7 @@ private const val GHOST_ALPHA = 0.5f
  *
  * Nothing on this screen has to be waited for or can be lost: Finish queues the set for stitching in the background
  * ([StitchQueue]) and the result appears in the 360° album; leaving mid-set keeps the shots, which can be continued
- * later after lining up with an earlier shot. A walk-through (T-25) is optional: "Add a next spot" starts a draft that
+ * later after lining up with an earlier shot. A walk-through (T-32) is optional: "Add a next spot" starts a draft that
  * is only saved at Set spot, every step can go back one step, and the set's 360° photo is made whatever happens to it.
  */
 class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
@@ -383,7 +383,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    /** T-25: while aiming at a spot's floor, says how far away the floor under the centre ring is. */
+    /** T-32: while aiming at a spot's floor, says how far away the floor under the centre ring is. */
     private fun aimAtFloor(axis: Vec3) {
         val distance = WalkThrough.floorDistance(PhoneOrientation.pitchDeg(axis))
         val format = if (model.step == SphereStep.AIM) R.string.tour_aim_distance else R.string.tour_look_back_distance

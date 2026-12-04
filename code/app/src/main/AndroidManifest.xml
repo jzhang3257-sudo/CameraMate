@@ -27,7 +27,7 @@
         <activity android:name=".ui.panorama.PanoramaViewerActivity" android:exported="false"
             android:screenOrientation="portrait" android:label="@string/viewer_title"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />
-        <!-- T-25: walk-through viewer; floor markers assume portrait like the 360° viewer. -->
+        <!-- T-32: walk-through viewer; floor markers assume portrait like the 360° viewer. -->
         <activity android:name=".ui.panorama.TourViewerActivity" android:exported="false"
             android:screenOrientation="portrait" android:label="@string/tour_title"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />

@@ -32,7 +32,7 @@ Keep this list short. Each team member should have no more than one or two activ
 | T-27 | Improve AI scoring: save Live scores, improve the framing box, and keep calibrating on real phone photos | AC-05, AC-08, AC-11 | Chunyu Song | — |
 | T-28 | Improve camera usability and reliability: walk every screen with TalkBack, force failure cases, check that retry/return always work, and fix the bugs found | AC-12, AC-13, QR-03, QR-04 | Bowen Zheng | — |
 | T-29 | Finish AI Beautify (skin matrix, multiple faces, 12 MP save), update TESTING.md, and prepare the final demo flow | AC-18, QR-01, QR-02 | Jingqi Xu | — |
-| AC-19 | Build walk-throughs that connect several 360° spots and validate the capture and navigation flow on phones. | AC-19 | Junkai Zhang | `feature/T-25-walk-through` |
+| T-32 | Build walk-throughs that connect several 360° spots and validate the capture and navigation flow on phones. | AC-19 | Junkai Zhang | `feature/T-25-walk-through` |
 
 ## Next
 

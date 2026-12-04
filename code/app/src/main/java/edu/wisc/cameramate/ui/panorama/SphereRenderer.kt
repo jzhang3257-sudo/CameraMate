@@ -19,7 +19,7 @@ import javax.microedition.khronos.opengles.GL10
  * Draws a 360° photo on the inside of a sphere (T-20) with OpenGL ES 2.0. The photo is kept by the caller so it can
  * be uploaded again when the GL context is recreated; the view comes from [state], read under its lock.
  *
- * A walk-through (T-25) also sets [next], seen through [nextState] and faded in by [nextAlpha] over the photo, and calls
+ * A walk-through (T-32) also sets [next], seen through [nextState] and faded in by [nextAlpha] over the photo, and calls
  * [promoteNext] when the step is done, which makes it the photo without uploading it again.
  */
 class SphereRenderer(private val state: SphereViewState, private val nextState: SphereViewState = SphereViewState()) : GLSurfaceView.Renderer {
