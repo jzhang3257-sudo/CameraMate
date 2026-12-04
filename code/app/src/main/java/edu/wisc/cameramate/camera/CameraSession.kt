@@ -190,6 +190,7 @@ class CameraSession(private val context: Context) {
 
     suspend fun takePhoto(file: File, view: PreviewView, frame: Rect, captureRotation: Int?) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
+        val mirrorSelfie = lensFacing == CameraSelector.LENS_FACING_FRONT
         useCase.targetRotation = captureRotation ?: view.display?.rotation ?: Surface.ROTATION_0
         val viewToSensor = Matrix()
         check(view.sensorToViewTransform?.invert(viewToSensor) == true && !frame.isEmpty) { "Preview is not ready." }
@@ -236,12 +237,7 @@ class CameraSession(private val context: Context) {
                     ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE)) {
                     source.getAttribute(tag)?.let { exif.setAttribute(tag, it) }
                 }
-                val orientation = when (shot.rotation) {
-                    90 -> ExifInterface.ORIENTATION_ROTATE_90
-                    180 -> ExifInterface.ORIENTATION_ROTATE_180
-                    270 -> ExifInterface.ORIENTATION_ROTATE_270
-                    else -> ExifInterface.ORIENTATION_NORMAL
-                }
+                val orientation = captureExifOrientation(shot.rotation, mirrorSelfie)
                 exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
                 exif.saveAttributes()
             } finally { bitmap.recycle() }
@@ -509,4 +505,12 @@ class CameraSession(private val context: Context) {
             ImageCapture.FLASH_MODE_AUTO
         )
     }
+}
+
+// Match the preview by reflecting the upright image, after applying the sensor rotation.
+internal fun captureExifOrientation(rotation: Int, mirror: Boolean): Int = when (rotation) {
+    90 -> if (mirror) ExifInterface.ORIENTATION_TRANSPOSE else ExifInterface.ORIENTATION_ROTATE_90
+    180 -> if (mirror) ExifInterface.ORIENTATION_FLIP_VERTICAL else ExifInterface.ORIENTATION_ROTATE_180
+    270 -> if (mirror) ExifInterface.ORIENTATION_TRANSVERSE else ExifInterface.ORIENTATION_ROTATE_270
+    else -> if (mirror) ExifInterface.ORIENTATION_FLIP_HORIZONTAL else ExifInterface.ORIENTATION_NORMAL
 }
