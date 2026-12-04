@@ -80,7 +80,17 @@
     <string name="advice_box_then_closer">%1$s, then move closer until it fills the screen.</string>
     <string name="advice_box_zoom">tap Fix it to zoom to %1$.1fx so the Better frame box fills the screen.</string>
     <string name="advice_box_closer">move closer until the Better frame box fills the screen.</string>
+    <string name="advice_box_photo">frame it like the Better frame box on the photo: %1$s.</string>
+    <string name="advice_box_photo_plain">frame it like the Better frame box on the photo.</string>
     <string name="score_also">Also: %1$s</string>
+    <string name="score_change_up">▲ +%1$.1f since last score</string>
+    <string name="score_change_down">▼ %1$.1f since last score</string>
+    <string name="score_change_same">No change since last score</string>
+    <string name="loop_ready">✓ Looks good · take the shot.</string>
+    <string name="loop_nothing_nearby">No better framing nearby · take it, or try another angle or subject.</string>
+    <string name="loop_plateau">The score has stopped rising · this is about as good as it gets here. Take the shot.</string>
+    <string name="score_target_centred">Centred · tap Score again</string>
+    <string name="score_target_centred_fix">Centred · now tap Fix it</string>
 
     <string name="control_zoom">zoom</string>
     <string name="control_exposure">exposure</string>

@@ -522,6 +522,12 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         container.addView(photo, FrameLayout.LayoutParams(-1, -1))
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** Shows the photo score's Better frame box over the photo, so the "Next time" advice has something to point at. */
+    private fun addPhotoTarget(container: FrameLayout, box: edu.wisc.cameramate.domain.model.NormalizedBox) {
+        container.addView(PhotoTargetView(context, photo, box, context.getString(R.string.score_target_label)), FrameLayout.LayoutParams(-1, -1))
+    }
+
     @Suppress("CyclomaticComplexMethod")
     private fun renderPhotoConfirmation(model: SessionViewModel, events: Events) {
         openPage("Your photo")
@@ -571,7 +577,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 (comparison.parent as? ViewGroup)?.removeView(comparison)
                 viewport.addView(comparison, FrameLayout.LayoutParams(-1, -1))
             }
-            else -> movePhotoTo(viewport)
+            else -> {
+                movePhotoTo(viewport)
+                model.shotScore?.takeIf { it.forPhoto }?.targetBox?.let { addPhotoTarget(viewport, it) }
+            }
         }
         if (!model.beautifyStarted && !model.enhancementStarted) viewport.addView(scoreStrip(model, events), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         page.addView(viewport, LayoutParams(-1, 0, 1f))
@@ -957,10 +966,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         rows.addView(label("GUIDANCE", 11).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(42)))
         rows.addView(settingsRow("Score guidance", "", "●", true) { unavailable("Score guidance setting") }, LayoutParams(-1, dp(48)))
         rows.addView(
-            settingsRow("Live updates", "", "Every 3 s    6 s · saves battery", false) { unavailable("Live update interval") },
-            LayoutParams(-1, dp(48))
-        )
-        rows.addView(
             settingsRow("Cloud AI framing", "Uploads one preview frame after you confirm", if (cloudEnabled) "●" else "○", cloudEnabled, onCloud),
             LayoutParams(-1, dp(64))
         )
@@ -1179,6 +1184,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             clipToOutline = true
         }
         movePhotoTo(viewport)
+        score.targetBox?.let { addPhotoTarget(viewport, it) }
         page.addView(viewport, LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(12) })
         val summary = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         summary.addView(label(String.format(Locale.US, "%.1f", score.overall), 28).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-2, dp(50)))
@@ -1397,7 +1403,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val loading = state == ScoringState.Loading
         val error = state == ScoringState.RecoverableError
         val current = score != null && model.scoredCamera == model.desiredCamera
-        overlay.showTarget(score?.targetBox?.takeIf { live && current }, context.getString(R.string.score_target_label))
+        overlay.showTarget(
+            score?.targetBox?.takeIf { live && current },
+            context.getString(R.string.score_target_label),
+            context.getString(if (score?.camera?.zoomRatio != null) R.string.score_target_centred_fix else R.string.score_target_centred)
+        )
         scoreCard.visibility = if (!scoreCardOpen || score == null && !loading && !error) GONE else VISIBLE
         scoreStatus.visibility = if (loading || error) VISIBLE else GONE
         scoreStatus.text = if (error) "⚠  Couldn't score this view\n     Your camera settings are unchanged. Try again, or\n     keep shooting without a score." else context.getString(R.string.score_running)
@@ -1420,7 +1430,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
         scoreTitle.text = "/10"
         scoreValue.text = String.format(Locale.US, "%.1f", score.overall)
-        scoreBand.text = ScoreText.band(context, score.overall)
+        scoreBand.text = listOfNotNull(
+            ScoreText.band(context, score.overall),
+            model.scoreDelta?.takeIf { !score.forPhoto }?.let { ScoreText.change(context, it) }
+        ).joinToString("   ")
         scoreBand.setTextColor(if (score.overall < 7.0) Color.rgb(255, 191, 82) else Color.rgb(127, 224, 200))
         scoreDimensions.text = String.format(
             Locale.US,
@@ -1450,7 +1463,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             row.addView(label(String.format(Locale.US, "%.1f", value), 11), LayoutParams(dp(38), dp(24)).apply { leftMargin = dp(8) })
             scoreBars.addView(row)
         }
-        scorePriority.text = ScoreText.startHere(context, score)
+        scorePriority.text = ScoreText.loopHeadline(context, score, model.stalledRounds) ?: ScoreText.startHere(context, score)
         expandedAdvice.text = scorePriority.text
         moveAdvice.text = if (score.moves.isEmpty()) "Hold this view." else ScoreText.moves(context, score.moves)
         cameraAdvice.text = score.camera?.takeUnless { it.isEmpty }?.let { ScoreText.fix(context, it) } ?: "Exposure is fine."
@@ -1556,7 +1569,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
-        guidanceModes.visibility = if (live) VISIBLE else GONE
+        // Live guidance is hidden for M4 (T-27); Manual is the only mode, so the strip is not shown.
+        guidanceModes.visibility = GONE
         guidanceModes.select = events.mode
         guidanceModes.bind(model.liveGuidance, !busy)
     }

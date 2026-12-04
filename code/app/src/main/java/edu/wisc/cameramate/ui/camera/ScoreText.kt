@@ -3,6 +3,8 @@ package edu.wisc.cameramate.ui.camera
 
 import android.content.Context
 import edu.wisc.cameramate.R
+import edu.wisc.cameramate.domain.logic.LoopVerdict
+import edu.wisc.cameramate.domain.logic.ScoreLoop
 import edu.wisc.cameramate.domain.logic.ShotScoring
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraSuggestion
@@ -86,6 +88,15 @@ object ScoreText {
 
     /** Points the user at the Better frame box: turn until it is centred, then zoom or step in until it fills the view. */
     private fun boxAdvice(context: Context, score: ShotScore): String {
+        // A saved photo cannot be re-aimed: the box drawn on it shows what the next shot should look like.
+        if (score.forPhoto) {
+            val steps = score.moves.filter { it != MoveHint.HOLD }
+            return if (steps.isEmpty()) {
+                context.getString(R.string.advice_box_photo_plain)
+            } else {
+                context.getString(R.string.advice_box_photo, moves(context, steps))
+            }
+        }
         val aim = score.moves.filter { it in AIM_MOVES }
         val zoom = score.camera?.zoomRatio
         val closer = MoveHint.MOVE_CLOSER in score.moves
@@ -119,6 +130,28 @@ object ScoreText {
             ScoreDimension.LIGHTING -> camera.exposureEv != null
             ScoreDimension.SHARPNESS -> false
             else -> camera.zoomRatio != null
+        }
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Score change since the last Score again, e.g. "▲ +1.2 since last score". */
+    fun change(context: Context, delta: Double): String = when {
+        delta >= 0.05 -> String.format(Locale.US, context.getString(R.string.score_change_up), delta)
+        delta <= -0.05 -> String.format(Locale.US, context.getString(R.string.score_change_down), delta)
+        else -> context.getString(R.string.score_change_same)
+    }
+
+    /**
+     * Replaces Start here when the score loop is done (T-27): ready to shoot, nothing better nearby, or no
+     * longer improving. Null while there is still advice to follow. Photos always get their Next time advice.
+     */
+    fun loopHeadline(context: Context, score: ShotScore, stalledRounds: Int): String? {
+        if (score.forPhoto) return null
+        return when (ScoreLoop.verdict(score, stalledRounds)) {
+            LoopVerdict.READY -> context.getString(R.string.loop_ready)
+            LoopVerdict.NOTHING_NEARBY -> context.getString(R.string.loop_nothing_nearby)
+            LoopVerdict.PLATEAU -> context.getString(R.string.loop_plateau) + " " + startHere(context, score)
+            LoopVerdict.KEEP_GOING -> null
         }
     }
 
