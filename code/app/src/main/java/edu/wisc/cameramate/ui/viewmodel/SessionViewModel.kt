@@ -512,6 +512,25 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     /** When the previous camera score arrived ([android.os.SystemClock.elapsedRealtime]); null before the first. */
     var previousViewScoreAt: Long? = null
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** On-device Gemma explanation of [shotScore] (T-30); transient, it is redone after the activity is recreated. */
+    var aiState: AiExplainState = AiExplainState.Idle
+
+    /** True when AI tips can be offered at all: on this phone, in the cloud, or both. */
+    var aiSupported: Boolean = false
+
+    /** True when this phone has enough memory for the on-device model. */
+    var aiDeviceSupported: Boolean = false
+
+    /** The engine the user chose for AI tips; null until they choose (they are asked on first use). */
+    var aiEngine: AiEngine? = null
+
+    /** True when the model file is downloaded and verified. */
+    var aiModelReady: Boolean = false
+
+    /** Small copy of the camera frame that [shotScore] was computed from, for the explanation; null for photos. */
+    var scoredFrame: android.graphics.Bitmap? = null
+
     fun resetScoreRound() {
         previousViewScore = null
         previousViewScoreAt = null

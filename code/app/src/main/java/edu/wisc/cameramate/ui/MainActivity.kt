@@ -26,6 +26,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.core.graphics.scale
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.camera.CameraSession
 import edu.wisc.cameramate.data.local.AnalysisHistoryRepository
@@ -33,9 +34,15 @@ import edu.wisc.cameramate.data.local.CameraMateDatabase
 import edu.wisc.cameramate.data.local.PhotoImport
 import edu.wisc.cameramate.data.local.PhotoStorage
 import edu.wisc.cameramate.data.ml.FaceDetectors
+import edu.wisc.cameramate.data.ml.GemmaExplainer
+import edu.wisc.cameramate.data.ml.GemmaExplainers
+import edu.wisc.cameramate.data.ml.GemmaModelStore
+import edu.wisc.cameramate.data.ml.ModelProgress
 import edu.wisc.cameramate.data.remote.FalBeautifyClient
 import edu.wisc.cameramate.data.ml.ShotScorers
+import edu.wisc.cameramate.data.remote.CloudTipsClient
 import edu.wisc.cameramate.data.remote.EnhancementClient
+import edu.wisc.cameramate.domain.logic.AiTips
 import edu.wisc.cameramate.domain.logic.CameraMotionFilter
 import edu.wisc.cameramate.domain.logic.CameraFeedback
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
@@ -46,10 +53,13 @@ import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
 import edu.wisc.cameramate.domain.model.ShotScore
 import edu.wisc.cameramate.image.GpupixelBeautifier
+import edu.wisc.cameramate.image.ImagePipeline
 import edu.wisc.cameramate.ui.camera.CameraScreen
 import edu.wisc.cameramate.ui.camera.ScoreText
 import edu.wisc.cameramate.ui.photo.BeautifyComparison
 import edu.wisc.cameramate.ui.photo.PhotoPreview
+import edu.wisc.cameramate.ui.viewmodel.AiEngine
+import edu.wisc.cameramate.ui.viewmodel.AiExplainState
 import edu.wisc.cameramate.ui.viewmodel.ScoringViewModel
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.io.ByteArrayOutputStream
@@ -59,6 +69,7 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -168,6 +179,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         camera = CameraSession(this)
+        // T-30: offer the on-device AI only on phones with enough memory; the model check reads two small file facts.
+        session.aiDeviceSupported = GemmaExplainer.deviceCanRun(this)
+        session.aiSupported = session.aiDeviceSupported || cloudTips.available
+        session.aiModelReady = GemmaExplainers.store(this).isReady()
+        session.aiEngine = getPreferences(MODE_PRIVATE).getString(AI_ENGINE_KEY, null)
+            ?.let { name -> AiEngine.entries.firstOrNull { it.name == name } }
         if (GpupixelBeautifier.isSupportedAbi()) GpupixelBeautifier.initialize(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -416,6 +433,7 @@ class MainActivity : ComponentActivity() {
                 live = ::returnToCamera, save = ::savePhoto,
                 next = { nextPhoto(session.imported && !session.enhancementStarted) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera,
                 fix = ::fixCamera,
+                explain = ::onAiAction,
                 settings = ::openSettings,
                 sphere = ::openSphereCapture
             )
@@ -492,6 +510,8 @@ class MainActivity : ComponentActivity() {
                 history,
                 prefs.getBoolean("cloudCompose", false),
                 onBack = ::closePage,
+                aiEngine = aiEngineLabel().takeIf { session.aiSupported },
+                onAiEngine = ::cycleAiEngine,
                 onCloud = {
                     val enabled = !prefs.getBoolean("cloudCompose", false)
                     prefs.edit().putBoolean("cloudCompose", enabled).apply()
@@ -574,6 +594,8 @@ class MainActivity : ComponentActivity() {
         val generation = camera.generation
         val settings = camera.effective
         if (photo != null || !session.liveGuidance) session.message = getString(R.string.score_running)
+        // T-30: the scorer recycles the frame, so keep a small copy for the on-device AI explanation.
+        val explainCopy = frame?.let { scaledCopy(it) }
         scoringModel.score(
             scorer = ShotScorers.get(this),
             frame = frame,
@@ -587,8 +609,13 @@ class MainActivity : ComponentActivity() {
                     (session.original == null || session.liveResult) && ready && camera.generation == generation && camera.effective == settings
                 }
             },
-            onResult = { showScore(it, settings, photo, recordHistory) },
+            onResult = {
+                session.scoredFrame?.recycle()
+                session.scoredFrame = explainCopy
+                showScore(it, settings, photo, recordHistory)
+            },
             onError = {
+                explainCopy?.recycle()
                 session.shotScore = null
                 session.message = getString(R.string.score_failed)
             },
@@ -596,7 +623,174 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    private var aiDownload: Job? = null
+    private var aiExplain: Job? = null
+
+    private val AiExplainState.downloading get() = this is AiExplainState.Downloading || this is AiExplainState.Verifying
+
+    private fun scaledCopy(frame: Bitmap): Bitmap {
+        val factor = AI_IMAGE_EDGE.toDouble() / maxOf(frame.width, frame.height)
+        return if (factor >= 1) frame.copy(Bitmap.Config.ARGB_8888, false) else frame.scale((frame.width * factor).toInt(), (frame.height * factor).toInt())
+    }
+
+    private val cloudTips by lazy { CloudTipsClient() }
+
+    /** Engines this phone and build can offer, phone first. */
+    private fun aiEngines(): List<AiEngine> = buildList {
+        if (session.aiDeviceSupported) add(AiEngine.DEVICE)
+        if (cloudTips.available) add(AiEngine.CLOUD)
+    }
+
+    private fun setAiEngine(engine: AiEngine?) {
+        session.aiEngine = engine
+        getPreferences(MODE_PRIVATE).edit().putString(AI_ENGINE_KEY, engine?.name).apply()
+    }
+
+    /**
+     * T-30: the AI tips button. Cancels what is running; otherwise asks which engine to use (first time), downloads
+     * the on-device model after a yes, or explains the score.
+     */
+    private fun onAiAction() {
+        val state = session.aiState
+        if (state is AiExplainState.Verifying) return
+        if (state.busy) {
+            if (state is AiExplainState.Downloading) aiDownload?.cancel() else aiExplain?.cancel()
+            session.aiState = AiExplainState.Idle
+            render()
+            return
+        }
+        val store = GemmaExplainers.store(this)
+        when (session.aiEngine?.takeIf { it in aiEngines() }) {
+            null -> chooseAiEngine()
+            AiEngine.CLOUD -> explainScore(AiEngine.CLOUD)
+            AiEngine.DEVICE -> if (store.isReady()) explainScore(AiEngine.DEVICE) else confirmAiDownload(store)
+        }
+    }
+
+    /** Lets the user pick where AI tips run; picking Cloud is the consent to upload the photo for each request. */
+    private fun chooseAiEngine() {
+        val engines = aiEngines()
+        if (engines.isEmpty()) return
+        val labels = engines.map { getString(if (it == AiEngine.DEVICE) R.string.ai_engine_device_long else R.string.ai_engine_cloud_long) }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.ai_choose_title)
+            .setItems(labels.toTypedArray()) { _, which ->
+                setAiEngine(engines[which])
+                onAiAction()
+            }
+            .setNegativeButton(R.string.ai_download_no, null)
+            .show()
+    }
+
+    /** Settings: Ask each time → On this phone → Cloud → Ask each time, skipping engines this phone cannot use. */
+    private fun cycleAiEngine() {
+        val order = listOf<AiEngine?>(null) + aiEngines()
+        setAiEngine(order[(order.indexOf(session.aiEngine).coerceAtLeast(0) + 1) % order.size])
+        openSettings()
+    }
+
+    private fun aiEngineLabel(): String = getString(
+        when (session.aiEngine) {
+            AiEngine.DEVICE -> R.string.ai_engine_device
+            AiEngine.CLOUD -> R.string.ai_engine_cloud
+            null -> R.string.ai_engine_ask
+        }
+    )
+
+    private fun confirmAiDownload(store: GemmaModelStore) {
+        if (!store.hasSpaceFor()) {
+            session.aiState = AiExplainState.Failed(getString(R.string.ai_no_space))
+            render()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.ai_download_title)
+            .setMessage(R.string.ai_download_message)
+            .setPositiveButton(R.string.ai_download_yes) { _, _ -> downloadAi(store) }
+            .setNegativeButton(R.string.ai_download_no, null)
+            .show()
+    }
+
+    /** Downloads and verifies the model, then explains the current score. Leaving the app stops it; it resumes later. */
+    private fun downloadAi(store: GemmaModelStore) {
+        aiDownload?.cancel()
+        session.aiState = AiExplainState.Downloading(store.downloadedBytes(), store.size)
+        render()
+        aiDownload = lifecycleScope.launch {
+            try {
+                store.download { progress ->
+                    runOnUiThread {
+                        if (!session.aiState.downloading) return@runOnUiThread
+                        session.aiState = when (progress) {
+                            is ModelProgress.Downloading -> AiExplainState.Downloading(progress.bytes, progress.total)
+                            is ModelProgress.Verifying -> AiExplainState.Verifying((progress.bytes * 100 / progress.total).toInt())
+                        }
+                        render()
+                    }
+                }
+                session.aiModelReady = true
+                session.aiState = AiExplainState.Idle
+                if (session.shotScore != null) explainScore(AiEngine.DEVICE) else render()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                session.aiState = AiExplainState.Failed(getString(R.string.ai_failed, e.message ?: "the download failed"))
+                render()
+            }
+        }
+    }
+
+    /**
+     * Asks the chosen model about the current score's frame or photo; the answer is filtered so it never contradicts
+     * the box. If the cloud cannot be reached and the on-device model is ready, the phone answers instead (never the
+     * other way round: a photo the user kept on the phone is not uploaded without their choice).
+     */
+    private fun explainScore(engine: AiEngine) {
+        val score = session.shotScore ?: return
+        aiExplain?.cancel()
+        session.aiState = AiExplainState.Thinking(cloud = engine == AiEngine.CLOUD)
+        render()
+        val frame = session.scoredFrame?.takeIf { !score.forPhoto && !it.isRecycled }?.copy(Bitmap.Config.ARGB_8888, false)
+        val photo = if (score.forPhoto) (if (session.showAdjusted) session.adjusted else null) ?: session.original else null
+        aiExplain = lifecycleScope.launch {
+            val result = try {
+                val image = frame ?: withContext(Dispatchers.IO) { ImagePipeline.decode(checkNotNull(photo), AI_IMAGE_EDGE) }
+                try {
+                    val prompt = AiTips.prompt(score)
+                    val answer = if (engine == AiEngine.CLOUD) cloudAnswer(image, prompt) else GemmaExplainers.get(this@MainActivity).explain(image, prompt)
+                    val tips = AiTips.filter(AiTips.parse(answer), score)
+                    if (tips.isEmpty()) AiExplainState.Failed(getString(R.string.ai_no_tips)) else AiExplainState.Tips(tips)
+                } finally {
+                    image.recycle()
+                }
+            } catch (e: TimeoutCancellationException) {
+                android.util.Log.w(TAG, "On-device AI timed out", e)
+                AiExplainState.Failed(getString(R.string.ai_failed, "it took too long"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AiExplainState.Failed(getString(R.string.ai_failed, e.message ?: "unknown error"))
+            }
+            if (session.shotScore === score) {
+                session.aiState = result
+                render()
+            }
+        }
+    }
+
+    private suspend fun cloudAnswer(image: Bitmap, prompt: String): String = try {
+        cloudTips.explain(image, prompt)
+    } catch (e: java.io.IOException) {
+        if (!session.aiDeviceSupported || !GemmaExplainers.store(this).isReady()) throw e
+        android.util.Log.w(TAG, "Cloud AI unavailable; answering on the phone", e)
+        GemmaExplainers.get(this).explain(image, prompt)
+    }
+
     private fun showScore(result: ShotScore, settings: CameraAdjustments, photo: File?, recordHistory: Boolean) {
+        // T-30: tips belong to one score; a running download keeps going.
+        aiExplain?.cancel()
+        if (!session.aiState.downloading) session.aiState = AiExplainState.Idle
         if (photo == null) {
             // T-27: compare with the previous camera score so the card can show the change and when to stop.
             // After a long pause the user has probably moved to another scene, so a new round starts.
@@ -628,7 +822,8 @@ class MainActivity : ComponentActivity() {
                 onChoose = {
                     screen.closePage()
                     choosePhoto()
-                }
+                },
+                onExplain = ::onAiAction
             )
         }
     }
@@ -1092,5 +1287,9 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val TAG = "CameraMate"
         const val RESULT_KIND = "ON_DEVICE_FRAMESENSE"
+
+        /** Longest edge of the image given to the on-device AI (T-30). */
+        const val AI_IMAGE_EDGE = 768
+        const val AI_ENGINE_KEY = "aiEngine"
     }
 }

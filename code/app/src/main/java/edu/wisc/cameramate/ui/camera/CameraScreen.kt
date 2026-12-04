@@ -31,6 +31,8 @@ import edu.wisc.cameramate.data.local.AnalysisHistoryEntity
 import edu.wisc.cameramate.domain.model.CameraSuggestion
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.ui.PhotoHandlingText
+import edu.wisc.cameramate.ui.viewmodel.AiEngine
+import edu.wisc.cameramate.ui.viewmodel.AiExplainState
 import edu.wisc.cameramate.ui.viewmodel.ScoringState
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.util.Locale
@@ -57,6 +59,15 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private val scoreDisclosure = label("", 11)
     private val moveAdvice = label("", 12)
     private val cameraAdvice = label("", 12)
+
+    /* Generated with the assistance of Anthropic Claude */
+    // T-30: on-device Gemma tips in the expanded score card, and on the photo feedback page while it is open.
+    private val aiTitle = label("", 10).apply { setTextColor(Color.rgb(140, 201, 217)) }
+    private val aiText = label("", 13)
+    private val aiButton = button("", false) { aiClick() }
+    private var aiClick: () -> Unit = {}
+    private var photoAiText: TextView? = null
+    private var photoAiButton: Button? = null
     private val scoreToggle = object : android.view.View(context) {
         private val arrowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(229, 237, 240)
@@ -158,6 +169,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         addView(scoreStatus, LayoutParams(-1, -2).apply { topMargin = dp(4) })
         addView(errorActions, LayoutParams(-1, dp(40)).apply { topMargin = dp(7) })
         addView(fixButton, LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
+        scoreDetails.addView(aiTitle, LayoutParams(-1, dp(30)).apply { topMargin = dp(8) })
+        scoreDetails.addView(aiText, LayoutParams(-1, -2))
+        scoreDetails.addView(aiButton, LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
         scoreDetails.addView(scoreBars, LayoutParams(-1, -2).apply { topMargin = dp(14) })
         scoreDetails.addView(label("YOU MOVE", 10).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(30)))
         scoreDetails.addView(moveAdvice, LayoutParams(-1, -2))
@@ -475,6 +489,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         pageTitle = title
         restorePhoto()
         page.removeAllViews()
+        photoAiText = null
+        photoAiButton = null
         page.setPadding(dp(16), dp(16), dp(16), dp(16))
         header.visibility = GONE
         badge.visibility = GONE
@@ -485,6 +501,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     fun closePage() {
         restorePhoto()
+        photoAiText = null
+        photoAiButton = null
         pageTitle = ""
         page.visibility = GONE
         header.visibility = VISIBLE
@@ -604,6 +622,12 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             },
             LayoutParams(-1, dp(34))
         )
+        // T-30: AI tips for the photo just taken, under its score; renderAi fills them in.
+        if (model.shotScore?.forPhoto == true) {
+            photoAiText = label("", 13).apply { setPadding(dp(4), 0, dp(4), dp(6)) }.also { page.addView(it, LayoutParams(-1, -2)) }
+            photoAiButton = button("", false, events.explain).also { page.addView(it, LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) }) }
+            renderAi(model, events)
+        }
         val actions = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         actions.addView(
             button(if (model.imported) "Choose another" else "↶  Retake", false) { events.next() },
@@ -943,6 +967,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         history: List<AnalysisHistoryEntity>,
         cloudEnabled: Boolean,
         onBack: () -> Unit,
+        aiEngine: String?,
+        onAiEngine: () -> Unit,
         onCloud: () -> Unit,
         onReset: () -> Unit,
         onClear: () -> Unit
@@ -964,7 +990,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val sections = ScrollView(context).apply { isFillViewport = true }
         val rows = LinearLayout(context).apply { orientation = VERTICAL }
         rows.addView(label("GUIDANCE", 11).apply { setTextColor(Color.rgb(140, 201, 217)) }, LayoutParams(-1, dp(42)))
-        rows.addView(settingsRow("Score guidance", "", "●", true) { unavailable("Score guidance setting") }, LayoutParams(-1, dp(48)))
+        // T-30: where AI tips run; replaces the old "Score guidance" placeholder. Hidden when no engine is available.
+        aiEngine?.let {
+            rows.addView(
+                settingsRow(context.getString(R.string.ai_settings_title), context.getString(R.string.ai_settings_subtitle), it, true, onAiEngine),
+                LayoutParams(-1, dp(64))
+            )
+        }
         rows.addView(
             settingsRow("Cloud AI framing", "Uploads one preview frame after you confirm", if (cloudEnabled) "●" else "○", cloudEnabled, onCloud),
             LayoutParams(-1, dp(64))
@@ -1149,7 +1181,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             .setPositiveButton(android.R.string.ok, null).show()
     }
 
-    fun showPhotoFeedback(score: edu.wisc.cameramate.domain.model.ShotScore, onBack: () -> Unit, onShoot: () -> Unit, onChoose: () -> Unit) {
+    fun showPhotoFeedback(
+        score: edu.wisc.cameramate.domain.model.ShotScore,
+        onBack: () -> Unit,
+        onShoot: () -> Unit,
+        onChoose: () -> Unit,
+        onExplain: () -> Unit
+    ) {
         openPage("Photo feedback")
         page.removeAllViews()
         page.setPadding(dp(8), dp(4), dp(8), dp(12))
@@ -1219,8 +1257,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 }
             },
             // Wraps to fit any "Also: …" tips under Next time (T-27); never shorter than the old fixed card.
-            LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
+            LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
         )
+        // T-30: on-device Gemma tips for this photo; text and button are kept up to date by renderAi.
+        photoAiText = label("", 13).apply { setPadding(dp(12), 0, dp(12), 0) }.also { page.addView(it, LayoutParams(-1, -2)) }
+        photoAiButton = button("", false, onExplain).also { page.addView(it, LayoutParams(-1, dp(44)).apply { bottomMargin = dp(10) }) }
         page.addView(button("Shoot with this tip", true, onShoot), LayoutParams(-1, dp(50)))
         page.addView(button("Choose another photo", false, onChoose), LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         page.addView(
@@ -1308,6 +1349,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         renderPresentation(model, busy, ready, hasEdit, live)
         renderProgress(busy, scoringState == ScoringState.Loading && (model.original != null && !model.liveResult || !model.liveGuidance))
         renderScore(model, busy, ready, live, scoringState)
+        renderAi(model, events)
         renderGuidanceModes(model, busy, events, live)
         renderQuickActions(model, busy, ready, live, events)
         renderTabs(model, busy, events, hasPhoto, hasEdit, live)
@@ -1478,6 +1520,51 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         scorePriority.contentDescription = scorePriority.text
         renderFixButton(model, score.camera?.takeIf { live && current && !it.isEmpty }, live, ready && !busy)
         renderScoreDetails()
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-30: the on-device Gemma section; hidden on phones without enough memory or when there is no score. */
+    private fun renderAi(model: SessionViewModel, events: Events) {
+        aiClick = events.explain
+        val shown = model.aiSupported && model.shotScore != null
+        val text = aiStatus(model.aiState)
+        val action = context.getString(aiAction(model))
+        aiTitle.text = context.getString(R.string.ai_title)
+        aiTitle.visibility = if (shown) VISIBLE else GONE
+        listOfNotNull(aiText, photoAiText).forEach {
+            it.text = text
+            it.visibility = if (shown && text.isNotEmpty()) VISIBLE else GONE
+        }
+        listOfNotNull(aiButton, photoAiButton).forEach {
+            it.text = action
+            it.isEnabled = model.aiState !is AiExplainState.Verifying
+            it.visibility = if (shown) VISIBLE else GONE
+        }
+    }
+
+    private fun aiStatus(state: AiExplainState): String = when (state) {
+        AiExplainState.Idle -> ""
+        is AiExplainState.Downloading -> String.format(
+            Locale.US,
+            context.getString(R.string.ai_downloading),
+            state.percent,
+            state.bytes / 1e9,
+            state.total / 1e9
+        )
+        is AiExplainState.Verifying -> String.format(Locale.US, context.getString(R.string.ai_verifying), state.percent)
+        is AiExplainState.Thinking -> context.getString(if (state.cloud) R.string.ai_thinking_cloud else R.string.ai_thinking)
+        is AiExplainState.Tips -> state.tips.joinToString("\n") { "✦ $it" }
+        is AiExplainState.Failed -> state.message
+    }
+
+    private fun aiAction(model: SessionViewModel): Int = when {
+        model.aiState is AiExplainState.Downloading -> R.string.ai_cancel_download
+        model.aiState.busy -> R.string.ai_cancel
+        model.aiState is AiExplainState.Tips -> R.string.ai_again
+        model.aiEngine == null -> R.string.ai_get_any
+        model.aiEngine == AiEngine.CLOUD -> R.string.ai_explain_cloud
+        model.aiModelReady -> R.string.ai_explain
+        else -> R.string.ai_get
     }
 
     /** One button, two states: apply the latest supported suggestion, or undo the fix that is active. */
@@ -1781,6 +1868,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val cancel: () -> Unit,
         val reset: () -> Unit,
         val fix: () -> Unit,
+        val explain: () -> Unit,
         val settings: () -> Unit,
         val sphere: () -> Unit
     )
