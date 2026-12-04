@@ -56,3 +56,12 @@ The downloaded reference repositories are development-only and excluded from the
 - Repository: https://github.com/opencv/opencv
 - License: Apache-2.0; see licenses/Apache-2.0.txt. Copyright the OpenCV authors (see the repository's LICENSE and COPYRIGHT files).
 - Used from `app/src/main/cpp/sphere_blend.cpp`: `cv::detail::ChannelsCompensator`, `GraphCutSeamFinder` and `MultiBandBlender`, plus core and imgproc. No OpenCV source is copied.
+
+# Film rolls
+
+## RawTherapee Film Simulation Collection
+- Artifact: `HaldCLUT.zip` version 2015-09-20 from https://rawtherapee.com/shared/HaldCLUT.zip (MD5 4742e362a70c1a1c0fb9042a17d285e1), used at development time only; the zip is not in Git or the APK.
+- Authors: Pat David, Pavlov Dmitry, Michael Ezra.
+- License: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/.
+- Six Hald CLUTs were resampled from level 12 to 33³ by `tools/film_luts/haldclut_to_lut.py` and ship in `app/src/main/assets/film_luts/`, which stay under CC BY-SA 4.0; that folder's LICENSE.md lists each file's source. The app shows the credit in Settings > Film looks.
+- The collection's trademark disclaimer applies: film names only say which stock a table approximates; there is no affiliation with or endorsement by the trademark owners.
