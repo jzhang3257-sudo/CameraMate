@@ -493,11 +493,27 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         set(value) {
             if (value == null) savedState.remove<DoubleArray>("fixBefore") else writeCamera("fixBefore", value)
         }
-    var liveGuidance: Boolean
-        get() = savedState["liveGuidance"] ?: false
-        set(value) {
-            savedState["liveGuidance"] = value
-        }
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * Live guidance is hidden for M4 (T-27): the mode strip is gone and this always starts false, so a saved
+     * Live choice from an older version cannot bring it back. The Live code paths stay in place for now.
+     */
+    var liveGuidance: Boolean = false
+
+    /** Overall of the previous camera-view score in this round of Score again (T-27); null before the first. */
+    var previousViewScore: Double? = null
+
+    /** Change from [previousViewScore] to the current score; null for the first score of a round. */
+    var scoreDelta: Double? = null
+
+    /** Consecutive Score again results that did not rise enough; see [edu.wisc.cameramate.domain.logic.ScoreLoop]. */
+    var stalledRounds: Int = 0
+
+    fun resetScoreRound() {
+        previousViewScore = null
+        scoreDelta = null
+        stalledRounds = 0
+    }
     var liveGuidancePaused: Boolean
         get() = savedState["liveGuidancePaused"] ?: false
         set(value) {

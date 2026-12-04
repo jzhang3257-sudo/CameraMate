@@ -40,6 +40,8 @@ import edu.wisc.cameramate.domain.logic.CameraMotionFilter
 import edu.wisc.cameramate.domain.logic.CameraFeedback
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
 import edu.wisc.cameramate.domain.logic.SceneCheck
+import edu.wisc.cameramate.domain.logic.ScoreLoop
+import edu.wisc.cameramate.domain.logic.LensGeometry
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
 import edu.wisc.cameramate.domain.model.ShotScore
@@ -80,12 +82,36 @@ class MainActivity : ComponentActivity() {
             val v = event.values
             when (event.sensor.type) {
                 Sensor.TYPE_LIGHT -> screen.setAmbientLight(v[0])
-                Sensor.TYPE_GYROSCOPE -> screen.observeMotion(motion.rotating(v[0], v[1], v[2], event.timestamp))
+                Sensor.TYPE_GYROSCOPE -> {
+                    screen.observeMotion(motion.rotating(v[0], v[1], v[2], event.timestamp))
+                    trackTarget(v[0], v[1], event.timestamp)
+                }
                 Sensor.TYPE_ACCELEROMETER -> screen.observeMotion(motion.accelerating(v[0], v[1], v[2], event.timestamp))
             }
         }
     }
     private var captureRotation: Int? = null
+    private var lastGyroNanos = 0L
+
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * Moves the Better frame box with the scene while the phone turns (T-27). Gyroscope axes are the device's:
+     * x points right and y up when held upright, so rotation about y turns the view left/right and about x up/down.
+     */
+    private fun trackTarget(pitchRate: Float, yawRate: Float, nanos: Long) {
+        val dt = if (lastGyroNanos == 0L) 0.0 else (nanos - lastGyroNanos) / 1e9
+        lastGyroNanos = nanos
+        if (dt <= 0.0 || dt > 0.2 || !::camera.isInitialized) return
+        val zoom = camera.effective.zoomRatio.coerceAtLeast(1.0)
+        val fov = LensGeometry.FALLBACK
+        screen.overlay.turnBy(
+            Math.toDegrees(yawRate * dt),
+            Math.toDegrees(pitchRate * dt),
+            fov.horizontalDeg / zoom,
+            fov.verticalDeg / zoom
+        )
+    }
+
     /** Phone roll from level for the scene check (T-27); null until the orientation sensor reports. */
     private var rollDegrees: Double? = null
     /* Generated with the assistance of OpenAI Codex */
@@ -571,6 +597,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showScore(result: ShotScore, settings: CameraAdjustments, photo: File?, recordHistory: Boolean) {
+        if (photo == null) {
+            // T-27: compare with the previous camera score so the card can show the change and when to stop.
+            val previous = session.previousViewScore
+            session.scoreDelta = previous?.let { result.overall - it }
+            session.stalledRounds = ScoreLoop.stalled(previous, result.overall, session.stalledRounds)
+            session.previousViewScore = result.overall
+        }
         session.shotScore = result
         session.scoredCamera = if (photo != null) null else settings
         if (photo != null || !session.liveGuidance) {
@@ -671,6 +704,8 @@ class MainActivity : ComponentActivity() {
         session.resultPath = null
         cancelScoring()
         session.shotScore = null
+        // A photo was taken or chosen: the next camera score starts a new round of Score again.
+        session.resetScoreRound()
         session.imported = imported
         session.showAdjusted = false
         session.liveResult = false

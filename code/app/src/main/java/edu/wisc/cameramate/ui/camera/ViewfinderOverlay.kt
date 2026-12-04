@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.view.View
+import edu.wisc.cameramate.domain.logic.TargetTracking
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.NormalizedBox
 
@@ -76,13 +77,44 @@ class ViewfinderOverlay(context: Context) : View(context) {
     }
 
     /* Generated with the assistance of Anthropic Claude */
-    /** Dashed "better frame" suggested by the on-device score; null hides it. */
-    fun showTarget(value: NormalizedBox?, label: String) {
-        if (value == target && label == targetLabel) return
+    /**
+     * Dashed "better frame" suggested by the on-device score; null hides it. A new score's box (a different
+     * instance) starts where the model put it; [centredLabel] replaces [label] once the user has turned it to the centre.
+     */
+    fun showTarget(value: NormalizedBox?, label: String, centredLabel: String = label) {
+        if (value === target && label == targetLabel && centredLabel == targetCentredLabel) return
+        if (value !== target) {
+            shiftX = 0.0
+            shiftY = 0.0
+        }
         target = value
         targetLabel = label
-        contentDescription = if (value == null) null else label
+        targetCentredLabel = centredLabel
+        describeTarget()
         invalidate()
+    }
+
+    /** Moves the box with the scene as the phone turns (T-27); see [TargetTracking.shift] for the directions. */
+    fun turnBy(yawDeg: Double, pitchDeg: Double, horizontalFovDeg: Double, verticalFovDeg: Double) {
+        if (target == null) return
+        val (dx, dy) = TargetTracking.shift(yawDeg, pitchDeg, horizontalFovDeg, verticalFovDeg)
+        shiftX += dx
+        shiftY += dy
+        describeTarget()
+        invalidate()
+    }
+
+    private var shiftX = 0.0
+    private var shiftY = 0.0
+    private var targetCentredLabel = ""
+
+    private fun shownTarget(): NormalizedBox? = target?.let { TargetTracking.moved(it, shiftX, shiftY) }
+
+    private fun shownLabel(box: NormalizedBox) = if (TargetTracking.centred(box)) targetCentredLabel else targetLabel
+
+    private fun describeTarget() {
+        val label = shownTarget()?.let(::shownLabel)
+        if (contentDescription?.toString() != label) contentDescription = label
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -97,7 +129,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
             }
         }
         if (levelEnabled) horizonDegrees?.let { drawLevel(canvas, it) }
-        target?.let {
+        shownTarget()?.let {
             val inset = targetPaint.strokeWidth
             val left = (it.left * width).toFloat() + inset
             val top = (it.top * height).toFloat() + inset
@@ -105,7 +137,10 @@ class ViewfinderOverlay(context: Context) : View(context) {
             canvas.drawRoundRect(left, top, (it.right * width).toFloat() - inset, (it.bottom * height).toFloat() - inset, radius, radius, targetPaint)
             paint.color = targetPaint.color
             paint.textSize = 12 * resources.displayMetrics.scaledDensity
-            canvas.drawText(targetLabel, left + radius, top + paint.textSize + radius / 2, paint)
+            // Keep the label readable while the box slides partly off screen.
+            val labelX = (left + radius).coerceIn(radius, (width - radius * 8).coerceAtLeast(radius))
+            val labelY = (top + paint.textSize + radius / 2).coerceIn(paint.textSize + radius, height - radius)
+            canvas.drawText(shownLabel(it), labelX, labelY, paint)
         }
         point?.let {
             paint.color = Color.rgb(127, 224, 200)
