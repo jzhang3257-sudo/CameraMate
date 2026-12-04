@@ -599,6 +599,10 @@ class MainActivity : ComponentActivity() {
     private fun showScore(result: ShotScore, settings: CameraAdjustments, photo: File?, recordHistory: Boolean) {
         if (photo == null) {
             // T-27: compare with the previous camera score so the card can show the change and when to stop.
+            // After a long pause the user has probably moved to another scene, so a new round starts.
+            val now = SystemClock.elapsedRealtime()
+            if (ScoreLoop.newRound(session.previousViewScoreAt, now)) session.resetScoreRound()
+            session.previousViewScoreAt = now
             val previous = session.previousViewScore
             session.scoreDelta = previous?.let { result.overall - it }
             session.stalledRounds = ScoreLoop.stalled(previous, result.overall, session.stalledRounds)

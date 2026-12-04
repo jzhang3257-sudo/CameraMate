@@ -509,8 +509,12 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     /** Consecutive Score again results that did not rise enough; see [edu.wisc.cameramate.domain.logic.ScoreLoop]. */
     var stalledRounds: Int = 0
 
+    /** When the previous camera score arrived ([android.os.SystemClock.elapsedRealtime]); null before the first. */
+    var previousViewScoreAt: Long? = null
+
     fun resetScoreRound() {
         previousViewScore = null
+        previousViewScoreAt = null
         scoreDelta = null
         stalledRounds = 0
     }
