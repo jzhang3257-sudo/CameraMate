@@ -43,6 +43,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.camera.PanoramaCamera
+import edu.wisc.cameramate.camera.ParallaxTracker
 import edu.wisc.cameramate.data.local.NotPanoramaException
 import edu.wisc.cameramate.data.local.PanoramaCameraInfo
 import edu.wisc.cameramate.data.local.PanoramaStitching
@@ -70,6 +71,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_START_PITCH_DEG = 25.0
+private const val MAX_METERING_WAIT_MS = 700L
+private const val MAX_PLACEMENT_WAIT_MS = 1400L
+private const val PLACEMENT_RESIDUAL_DEG = 1.25
 
 /**
  * Guided capture of a spherical panorama (T-18): the phone's rotation sensor places one dot per planned shot
@@ -101,6 +105,9 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private var sensor: Sensor? = null
 
     private val gate = CaptureGate()
+    private val placement = ParallaxTracker()
+    private var placementWaitStarted: Long? = null
+    private var meteringWaitStarted: Long? = null
     private val matrix = FloatArray(9)
     private var hasPose = false
     private var ready = false
@@ -158,7 +165,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         if (binding?.isActive == true || ready) return
         binding = lifecycleScope.launch {
             try {
-                camera.bind(this@SphereCaptureActivity, preview)
+                camera.bind(this@SphereCaptureActivity, preview, placement)
                 ready = true
                 hintRes = R.string.sphere_intro
             } catch (e: CancellationException) {
@@ -199,6 +206,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        placement.close()
         stitchPreview?.recycle()
         stitchPreview = null
         super.onDestroy()
@@ -207,6 +215,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private fun stopCamera() {
         binding?.cancel()
         ready = false
+        placement.enabled = false
         camera.close()
     }
 
@@ -219,10 +228,14 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         sensorManager.unregisterListener(this)
         sensorRegistered = false
         gate.reset()
+        placementWaitStarted = null
+        meteringWaitStarted = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         SensorManager.getRotationMatrixFromVector(matrix, event.values)
+        placement.enabled = model.started && !model.complete && ready
+        if (placement.enabled) placement.onPose(event.timestamp, matrix)
         hasPose = true
         val axis = PhoneOrientation.cameraAxis(matrix)
         overlay.poseMatrix = matrix
@@ -236,6 +249,8 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         overlay.next = next
         overlay.captured = model.capturedTargets
         if (next == null) {
+            placementWaitStarted = null
+            meteringWaitStarted = null
             overlay.aim = AimState.MOVE_TO_TARGET
             overlay.invalidate()
             setHint(R.string.sphere_done_hint)
@@ -251,8 +266,32 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         if (model.capturing) {
             setHint(R.string.sphere_taking)
         } else {
-            setHint(hintFor(aim, next))
-            if (aim == AimState.CAPTURE && ready) capture(next, matrix.copyOf())
+            if (aim != AimState.CAPTURE || !ready) {
+                placementWaitStarted = null
+                meteringWaitStarted = null
+                setHint(hintFor(aim, next))
+                return
+            }
+            val now = SystemClock.elapsedRealtime()
+            val placementStarted = placementWaitStarted ?: now.also { placementWaitStarted = it }
+            val check = placement.status
+            if (now - placementStarted < MAX_PLACEMENT_WAIT_MS && check != null &&
+                SystemClock.elapsedRealtimeNanos() - check.checkedAtNanos in 0..450_000_000L &&
+                check.axis.angleTo(axis) < 3.0 && (check.worst?.misalignmentDeg ?: 0.0) > PLACEMENT_RESIDUAL_DEG
+            ) {
+                meteringWaitStarted = null
+                setHint(R.string.sphere_check_placement)
+                return
+            }
+            val meteringStarted = meteringWaitStarted ?: now.also { meteringWaitStarted = it }
+            if (camera.isMetering(now) && now - meteringStarted < MAX_METERING_WAIT_MS) {
+                setHint(R.string.sphere_wait_for_metering)
+                return
+            }
+            placementWaitStarted = null
+            meteringWaitStarted = null
+            setHint(R.string.sphere_taking)
+            capture(next, matrix.copyOf())
         }
     }
 
@@ -361,6 +400,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private fun start() {
         if (model.settingSpot) return setSpot()
         if (!ready || !hasPose || model.started) return
+        placement.clear()
         val axis = PhoneOrientation.cameraAxis(matrix)
         if (abs(PhoneOrientation.pitchDeg(axis)) > MAX_START_PITCH_DEG) {
             setHint(R.string.sphere_start_level)
@@ -414,6 +454,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 camera.takePhoto(file, preview) {
                     exposed = matrix.copyOf()
                     exposedAt = SystemClock.elapsedRealtime()
+                    placement.keep(target.index)
                     vibrateShot()
                 }
                 val used = exposed ?: r.also { vibrateShot() }
@@ -436,9 +477,11 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 PanoramaStorage.writeManifest(dir, info, model.targets, model.shots)
                 if (model.complete) overlay.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             } catch (e: CancellationException) {
+                placement.remove(target.index)
                 file.delete()
                 throw e
             } catch (_: Exception) {
+                placement.remove(target.index)
                 file.delete()
                 Toast.makeText(this@SphereCaptureActivity, R.string.sphere_shot_failed, Toast.LENGTH_SHORT).show()
             } finally {
@@ -454,6 +497,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         val dir = model.sessionDir ?: return
         val info = model.cameraInfo ?: return
         val shot = model.undo() ?: return
+        placement.remove(shot.target.index)
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { File(dir, shot.fileName).delete() }
             runCatching { PanoramaStorage.writeManifest(dir, info, model.targets, model.shots) }
@@ -464,10 +508,14 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private fun showFinished() {
         val dir = model.sessionDir ?: return
         model.finished = true
+        // After Back from the result page the photo already exists: show it again instead of stitching twice.
+        val made = model.made != null
         AlertDialog.Builder(this)
             .setTitle(R.string.sphere_done_title)
             .setMessage(resources.getQuantityString(R.plurals.sphere_done_message, model.shots.size, model.shots.size, dir.name))
-            .setPositiveButton(R.string.sphere_make_photo) { _, _ -> beginStitch() }
+            .setPositiveButton(if (made) R.string.sphere_show_photo else R.string.sphere_make_photo) { _, _ ->
+                if (made) showResult() else beginStitch()
+            }
             .setNeutralButton(R.string.sphere_share) { _, _ -> share(dir) }
             .setNegativeButton(R.string.sphere_done) { _, _ -> finish() }
             .setOnCancelListener { finish() }
@@ -480,6 +528,12 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         // The rotation sensor stays on (T-25): a walk-through relies on its heading carrying over from one spot to the next.
         stopCamera()
         model.startStitch()
+    }
+
+    /** Back to the result page of the photo already made from this set; the camera is off there, as while stitching. */
+    private fun showResult() {
+        stopCamera()
+        model.reopenResult()
     }
 
     private fun renderStitch(state: StitchState) {
@@ -519,6 +573,8 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 addStitchAction(getString(if (state.saved) R.string.sphere_saved else R.string.sphere_save_photos), false) { savePhoto(state.photo) }
                     .apply { isEnabled = !state.saved; alpha = if (state.saved) 0.5f else 1f }
                 addStitchAction(getString(R.string.sphere_share_photo), false) { sharePhoto(state.photo) }
+                // The Finish dialog is gone once the photo is made, so the shot set can still be shared from here.
+                model.sessionDir?.let { dir -> addStitchAction(getString(R.string.sphere_share), false) { share(dir, leave = false) } }
                 addStitchAction(getString(R.string.sphere_done), false) { finish() }
             }
             is StitchState.Failed -> {
@@ -595,8 +651,11 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    /** Hands the ZIP to the system share sheet only when the user asks; nothing is uploaded automatically. */
-    private fun share(dir: File) {
+    /**
+     * Hands the ZIP to the system share sheet only when the user asks; nothing is uploaded automatically.
+     * From the Finish dialog the screen closes afterwards; from the stitched result ([leave] false) it stays open.
+     */
+    private fun share(dir: File, leave: Boolean = true) {
         lifecycleScope.launch {
             try {
                 val zip = PanoramaStorage.zip(dir)
@@ -604,12 +663,12 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 val send = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 startActivity(Intent.createChooser(send, getString(R.string.sphere_share_chooser)))
-                finish()
+                if (leave) finish()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 Toast.makeText(this@SphereCaptureActivity, R.string.sphere_share_error, Toast.LENGTH_LONG).show()
-                showFinished()
+                if (leave) showFinished()
             }
         }
     }
@@ -617,7 +676,11 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private fun leave() {
         when (model.stitch.value) {
             is StitchState.Running, is StitchState.Failed -> return cancelStitch()
-            is StitchState.Done -> return finish()
+            // Back goes one step: from the result to the dialog with the shots (Share ZIP, Done).
+            is StitchState.Done -> {
+                model.closeResult()
+                return showFinished()
+            }
             StitchState.Idle -> Unit
         }
         when {

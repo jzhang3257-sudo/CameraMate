@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(OpenCV REQUIRED COMPONENTS core imgproc features2d flann calib3d stitching)
 
-add_library(cameramate_stitch SHARED sphere_blend.cpp sphere_features.cpp)
+add_library(cameramate_stitch SHARED sphere_blend.cpp sphere_features.cpp parallax_features.cpp)
 target_compile_options(cameramate_stitch PRIVATE -O2 -Wall -Wextra)
 # c++_shared is named explicitly: under a path with spaces CMake calls clang++ by its 8.3 short name, and the
 # driver then links as C and leaves the C++ runtime out.

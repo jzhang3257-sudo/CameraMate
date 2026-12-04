@@ -74,6 +74,7 @@ class SphereCaptureViewModel : ViewModel() {
         targets = SpherePlanner.plan(camera.fieldOfView)
         shotsByTarget.clear()
         finished = false
+        made = null
     }
 
     fun add(shot: SphereShot) {
@@ -91,6 +92,7 @@ class SphereCaptureViewModel : ViewModel() {
         shotsByTarget.clear()
         capturing = false
         finished = false
+        made = null
     }
 
     private val stitchState = MutableStateFlow<StitchState>(StitchState.Idle)
@@ -136,5 +138,20 @@ class SphereCaptureViewModel : ViewModel() {
 
     fun markSaved() {
         (stitchState.value as? StitchState.Done)?.let { stitchState.value = it.copy(saved = true) }
+    }
+
+    /** The photo made from this set while its result page is closed, so Back can return to the Finish dialog. */
+    var made: StitchState.Done? = null
+        private set
+
+    /** Back on the result page: keep the made photo and go back to the shots. */
+    fun closeResult() {
+        made = stitchState.value as? StitchState.Done ?: return
+        stitchState.value = StitchState.Idle
+    }
+
+    /** Shows the result page again without stitching a second time. */
+    fun reopenResult() {
+        made?.let { stitchState.value = it }
     }
 }

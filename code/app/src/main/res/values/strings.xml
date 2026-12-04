@@ -192,6 +192,7 @@
         <item quantity="other">%1$d shots are saved on this phone in %2$s. Make 360° photo stitches them on this phone; nothing is uploaded.</item>
     </plurals>
     <string name="sphere_make_photo">Make 360° photo</string>
+    <string name="sphere_show_photo">Show 360° photo</string>
     <string name="sphere_stitch_title">Making your 360° photo</string>
     <string name="sphere_stitch_progress">Stitching on this phone… %1$d%%</string>
     <string name="sphere_stitch_cancel">Cancel</string>
@@ -234,4 +235,6 @@
     <string name="sphere_keep_shooting">Keep shooting</string>
     <string name="sphere_discard">Discard</string>
     <string name="sphere_keep_leave">Keep and leave</string>
+    <string name="sphere_wait_for_metering">Hold still while the camera adjusts to the light.</string>
+    <string name="sphere_check_placement">Keep the lens over your starting spot and turn the phone.</string>
 </resources>

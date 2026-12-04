@@ -2,18 +2,27 @@
 package edu.wisc.cameramate.camera
 
 import android.content.Context
+import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.os.SystemClock
+import android.util.Size
 import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -41,6 +50,16 @@ class PanoramaCamera(private val context: Context) {
     private var camera: Camera? = null
     private var capture: ImageCapture? = null
     private var preview: Preview? = null
+    private var analysis: ImageAnalysis? = null
+    @Volatile private var metering = MeteringState()
+
+    private data class MeteringState(val awaiting: Boolean = false, val observedAt: Long = 0)
+
+    /** True only when a recent Camera2 result explicitly reports metering is still adjusting. */
+    fun isMetering(nowMillis: Long): Boolean {
+        val state = metering
+        return state.awaiting && nowMillis - state.observedAt in 0..200
+    }
 
     /** Field of view of one captured frame at [zoomRatio], held upright. */
     var fieldOfView: FieldOfView = LensGeometry.FALLBACK
@@ -53,21 +72,49 @@ class PanoramaCamera(private val context: Context) {
     var zoomRatio = 1.0
         private set
 
-    suspend fun bind(owner: LifecycleOwner, view: PreviewView) {
+    suspend fun bind(owner: LifecycleOwner, view: PreviewView, placement: ParallaxTracker) {
         val cameraProvider = ProcessCameraProvider.getInstance(context).await()
         provider = cameraProvider
         val rotation = view.display?.rotation ?: Surface.ROTATION_0
         val resolution = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
-        val newPreview = Preview.Builder().setResolutionSelector(resolution).setTargetRotation(rotation).build()
+        val previewBuilder = Preview.Builder().setResolutionSelector(resolution).setTargetRotation(rotation)
+        Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                val ae = result.get(CaptureResult.CONTROL_AE_STATE)
+                val awb = result.get(CaptureResult.CONTROL_AWB_STATE)
+                metering = MeteringState(
+                    ae == CaptureResult.CONTROL_AE_STATE_SEARCHING ||
+                        ae == CaptureResult.CONTROL_AE_STATE_PRECAPTURE ||
+                        awb == CaptureResult.CONTROL_AWB_STATE_SEARCHING,
+                    SystemClock.elapsedRealtime()
+                )
+            }
+        })
+        val newPreview = previewBuilder.build()
             .also { it.surfaceProvider = view.surfaceProvider }
         val newCapture = ImageCapture.Builder().setResolutionSelector(resolution).setTargetRotation(rotation)
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality(PANORAMA_JPEG_QUALITY)
             .setFlashMode(ImageCapture.FLASH_MODE_OFF).build()
         ownUseCases().takeIf { it.isNotEmpty() }?.let { cameraProvider.unbind(*it) }
-        camera = cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, newPreview, newCapture)
+        val smallResolution = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+            .build()
+        val newAnalysis = ImageAnalysis.Builder().setResolutionSelector(smallResolution)
+            .setTargetRotation(rotation).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build().also { it.setAnalyzer(placement.executor, placement) }
+        camera = try {
+            cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, newPreview, newCapture, newAnalysis)
+                .also { analysis = newAnalysis }
+        } catch (_: IllegalArgumentException) {
+            newAnalysis.clearAnalyzer()
+            analysis = null
+            cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, newPreview, newCapture)
+        }
         preview = newPreview
         capture = newCapture
         applyWidestZoom()
+        placement.fieldOfView = fieldOfView
     }
 
     /** Chooses the smallest zoom ratio (ultra-wide when the phone exposes it) and measures the resulting field of view. */
@@ -124,11 +171,14 @@ class PanoramaCamera(private val context: Context) {
 
     fun close() {
         releaseControls()
+        analysis?.clearAnalyzer()
         ownUseCases().takeIf { it.isNotEmpty() }?.let { provider?.unbind(*it) }
         camera = null
         capture = null
         preview = null
+        analysis = null
+        metering = MeteringState()
     }
 
-    private fun ownUseCases(): Array<UseCase> = listOfNotNull<UseCase>(preview, capture).toTypedArray()
+    private fun ownUseCases(): Array<UseCase> = listOfNotNull<UseCase>(preview, capture, analysis).toTypedArray()
 }
