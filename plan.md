@@ -30,6 +30,7 @@ Keep this list short. Each team member should have no more than one or two activ
 | T-27 | Improve AI scoring: save Live scores, improve the framing box, and keep calibrating on real phone photos | AC-05, AC-08, AC-11 | Chunyu Song | — |
 | T-28 | Improve camera usability and reliability: walk every screen with TalkBack, force failure cases, check that retry/return always work, and fix the bugs found | AC-12, AC-13, QR-03, QR-04 | Bowen Zheng | — |
 | T-29 | Finish AI Beautify (skin matrix, multiple faces, 12 MP save), update TESTING.md, and prepare the final demo flow | AC-18, QR-01, QR-02 | Jingqi Xu | — |
+| T-30 | On-device AI explanation of a score: after scoring, Gemma 4 E2B (LiteRT-LM, runs on the phone, no upload) looks at the frame or photo with its score and Better frame box and gives 2–3 specific tips; it only explains and never gives its own direction, tips that contradict the box are dropped, and the rule-based advice stays as the fallback when the model is missing, too slow or out of memory | AC-05, AC-06, AC-11 | Chunyu Song | `feature/T-30-gemma-advice` |
 
 ## Next
 
