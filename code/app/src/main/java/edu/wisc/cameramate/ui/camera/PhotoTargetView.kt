@@ -40,7 +40,8 @@ class PhotoTargetView(context: Context, private val photo: ImageView, private va
         val drawable = photo.drawable ?: return
         val imageWidth = drawable.intrinsicWidth.toFloat()
         val imageHeight = drawable.intrinsicHeight.toFloat()
-        if (imageWidth <= 0 || imageHeight <= 0 || width == 0 || height == 0) return
+        if (imageWidth <= 0 || imageHeight <= 0) return
+        if (width == 0 || height == 0) return
         val scale = min(width / imageWidth, height / imageHeight)
         val left0 = (width - imageWidth * scale) / 2
         val top0 = (height - imageHeight * scale) / 2

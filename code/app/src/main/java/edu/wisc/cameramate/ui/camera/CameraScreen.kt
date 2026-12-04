@@ -1210,14 +1210,16 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             LayoutParams(-1, dp(36))
         )
         page.addView(
-            label(ScoreText.startHere(context, score), 14).apply {
+            label(ScoreText.startHereWithTips(context, score), 14).apply {
+                minHeight = dp(80)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
                 background = GradientDrawable().apply {
                     setColor(Color.rgb(27, 40, 46))
                     cornerRadius = dp(12).toFloat()
                 }
             },
-            LayoutParams(-1, dp(80)).apply { bottomMargin = dp(18) }
+            // Wraps to fit any "Also: …" tips under Next time (T-27); never shorter than the old fixed card.
+            LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
         )
         page.addView(button("Shoot with this tip", true, onShoot), LayoutParams(-1, dp(50)))
         page.addView(button("Choose another photo", false, onChoose), LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
@@ -1432,7 +1434,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         scoreValue.text = String.format(Locale.US, "%.1f", score.overall)
         scoreBand.text = listOfNotNull(
             ScoreText.band(context, score.overall),
-            model.scoreDelta?.takeIf { !score.forPhoto }?.let { ScoreText.change(context, it) }
+            model.scoreDelta?.takeIf { !score.forPhoto }?.let { AdviceText.change(context, it) }
         ).joinToString("   ")
         scoreBand.setTextColor(if (score.overall < 7.0) Color.rgb(255, 191, 82) else Color.rgb(127, 224, 200))
         scoreDimensions.text = String.format(
@@ -1463,8 +1465,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             row.addView(label(String.format(Locale.US, "%.1f", value), 11), LayoutParams(dp(38), dp(24)).apply { leftMargin = dp(8) })
             scoreBars.addView(row)
         }
-        scorePriority.text = ScoreText.loopHeadline(context, score, model.stalledRounds) ?: ScoreText.startHere(context, score)
-        expandedAdvice.text = scorePriority.text
+        scorePriority.text = AdviceText.loopHeadline(context, score, model.stalledRounds) ?: ScoreText.startHere(context, score)
+        // The expanded card also lists the "Also: …" tips (tilt, small subject, other scene problems).
+        expandedAdvice.text = (listOf(scorePriority.text) + AdviceText.tips(context, score)).joinToString("\n")
         moveAdvice.text = if (score.moves.isEmpty()) "Hold this view." else ScoreText.moves(context, score.moves)
         cameraAdvice.text = score.camera?.takeUnless { it.isEmpty }?.let { ScoreText.fix(context, it) } ?: "Exposure is fine."
         scoreDisclosure.text = context.getString(R.string.score_disclosure)
