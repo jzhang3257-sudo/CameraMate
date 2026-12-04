@@ -65,6 +65,7 @@ class SceneCheckTest {
         val scene = SceneFacts(listOf(face(0.0, 0.6, 0.15, 0.8)))
         val score = assemble(raw, scene)
         assertNull(score.targetBox)
+        assertNull(score.guideBox)
         assertFalse(MoveHint.AIM_RIGHT in score.moves)
     }
 
