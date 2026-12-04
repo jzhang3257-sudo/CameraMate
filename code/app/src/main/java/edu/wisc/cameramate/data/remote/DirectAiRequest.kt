@@ -55,6 +55,29 @@ object DirectAiRequest {
             .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** Model for the cloud explanation of a score (T-33); checked on OpenRouter on 2026-12-04. */
+    const val TIPS_MODEL = "google/gemini-3.1-flash-lite"
+
+    /**
+     * Cloud explanation of an on-device score (T-33): one bounded photo plus the [prompt] built by
+     * [edu.wisc.cameramate.domain.logic.AiTips.prompt]; the answer is plain text tips, filtered on the phone.
+     */
+    fun createTips(jpeg: ByteArray, prompt: String, key: String): Request {
+        require(jpeg.size <= 2 * 1024 * 1024) { "Image is too large." }
+        val parts = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
+            .put(
+                JSONObject().put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg)))
+            )
+        val payload = JSONObject().put("model", TIPS_MODEL)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", parts)))
+            .put("temperature", 0.4).put("max_tokens", 400)
+        return Request.Builder().url("${BASE_URL}chat/completions")
+            .header("Authorization", "Bearer $key").header("X-Title", "CameraMate Student Demo")
+            .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
+    }
+
     /**
      * Vision-only beauty planner. The response is a small region/parameter JSON, never an image;
      * the phone renders it locally. The image is sent as a data URL after explicit confirmation.

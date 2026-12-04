@@ -15,8 +15,11 @@ interface ShotScorer {
     /** Loads the model ahead of the first score; the first load can take several seconds on slower phones. */
     suspend fun warmUp()
 
-    /** Scores a live-view snapshot with the current camera [limits]; takes ownership of [frame] and recycles it. */
-    suspend fun scoreFrame(frame: Bitmap, limits: CameraLimits): ShotScore
+    /**
+     * Scores a live-view snapshot with the current camera [limits]; takes ownership of [frame] and recycles it.
+     * [rollDegrees] is how far the phone is rotated from level, or null when unknown.
+     */
+    suspend fun scoreFrame(frame: Bitmap, limits: CameraLimits, rollDegrees: Double?): ShotScore
 
     /** Decodes and scores a saved photo for future-shot guidance; the file itself is never modified. */
     suspend fun scorePhoto(file: File): ShotScore
@@ -27,6 +30,7 @@ object ShotScorers {
     @Volatile private var instance: ShotScorer? = null
 
     fun get(context: Context): ShotScorer = instance ?: synchronized(this) {
-        instance ?: CropRankerScorer(context.applicationContext.assets, CropRankerSpec.CURRENT).also { instance = it }
+        instance ?: CropRankerScorer(context.applicationContext.assets, CropRankerSpec.CURRENT, FaceDetectors.get(context))
+            .also { instance = it }
     }
 }

@@ -32,6 +32,8 @@ import edu.wisc.cameramate.domain.model.CameraSuggestion
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.ui.CameraPalette
 import edu.wisc.cameramate.ui.PhotoHandlingText
+import edu.wisc.cameramate.ui.viewmodel.AiEngine
+import edu.wisc.cameramate.ui.viewmodel.AiExplainState
 import edu.wisc.cameramate.ui.viewmodel.ScoringState
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.util.Locale
@@ -58,6 +60,15 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private val scoreDisclosure = label("", 11)
     private val moveAdvice = label("", 12)
     private val cameraAdvice = label("", 12)
+
+    /* Generated with the assistance of Anthropic Claude */
+    // T-33: on-device Gemma tips in the expanded score card, and on the photo feedback page while it is open.
+    private val aiTitle = label("", 10).apply { setTextColor(Color.rgb(140, 201, 217)) }
+    private val aiText = label("", 13)
+    private val aiButton = button("", false) { aiClick() }
+    private var aiClick: () -> Unit = {}
+    private var photoAiText: TextView? = null
+    private var photoAiButton: Button? = null
     private val scoreToggle = object : android.view.View(context) {
         private val arrowPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -159,6 +170,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         addView(scoreStatus, LayoutParams(-1, -2).apply { topMargin = dp(4) })
         addView(errorActions, LayoutParams(-1, dp(40)).apply { topMargin = dp(7) })
         addView(fixButton, LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
+        scoreDetails.addView(aiTitle, LayoutParams(-1, dp(30)).apply { topMargin = dp(8) })
+        scoreDetails.addView(aiText, LayoutParams(-1, -2))
+        scoreDetails.addView(aiButton, LayoutParams(-1, dp(42)).apply { topMargin = dp(6) })
         scoreDetails.addView(scoreBars, LayoutParams(-1, -2).apply { topMargin = dp(14) })
         scoreDetails.addView(label("YOU MOVE", 10).apply { setTextColor(CameraPalette.muted) }, LayoutParams(-1, dp(30)))
         scoreDetails.addView(moveAdvice, LayoutParams(-1, -2))
@@ -476,6 +490,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         pageTitle = title
         restorePhoto()
         page.removeAllViews()
+        photoAiText = null
+        photoAiButton = null
         page.setPadding(dp(16), dp(16), dp(16), dp(16))
         header.visibility = GONE
         badge.visibility = GONE
@@ -486,6 +502,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     fun closePage() {
         restorePhoto()
+        photoAiText = null
+        photoAiButton = null
         pageTitle = ""
         page.visibility = GONE
         header.visibility = VISIBLE
@@ -521,6 +539,12 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun movePhotoTo(container: FrameLayout) {
         (photo.parent as? ViewGroup)?.removeView(photo)
         container.addView(photo, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Shows the photo score's Better frame box over the photo, so the "Next time" advice has something to point at. */
+    private fun addPhotoTarget(container: FrameLayout, box: edu.wisc.cameramate.domain.model.NormalizedBox) {
+        container.addView(PhotoTargetView(context, photo, box, context.getString(R.string.score_target_label)), FrameLayout.LayoutParams(-1, -1))
     }
 
     @Suppress("CyclomaticComplexMethod")
@@ -579,7 +603,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 (comparison.parent as? ViewGroup)?.removeView(comparison)
                 viewport.addView(comparison, FrameLayout.LayoutParams(-1, -1))
             }
-            else -> movePhotoTo(viewport)
+            else -> {
+                movePhotoTo(viewport)
+                model.shotScore?.takeIf { it.forPhoto }?.targetBox?.let { addPhotoTarget(viewport, it) }
+            }
         }
         if (!model.beautifyStarted && !model.enhancementStarted) viewport.addView(scoreStrip(model, events), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         page.addView(viewport, LayoutParams(-1, 0, 1f))
@@ -615,6 +642,12 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             },
             LayoutParams(-1, dp(34))
         )
+        // T-33: AI tips for the photo just taken, under its score; renderAi fills them in.
+        if (model.shotScore?.forPhoto == true) {
+            photoAiText = label("", 13).apply { setPadding(dp(4), 0, dp(4), dp(6)) }.also { page.addView(it, LayoutParams(-1, -2)) }
+            photoAiButton = button("", false, events.explain).also { page.addView(it, LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) }) }
+            renderAi(model, events)
+        }
         val actions = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         actions.addView(
             button(if (model.imported) "Choose another" else "↶  Retake", false) { events.next() },
@@ -952,6 +985,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         history: List<AnalysisHistoryEntity>,
         cloudEnabled: Boolean,
         onBack: () -> Unit,
+        aiEngine: String?,
+        onAiEngine: () -> Unit,
         onCloud: () -> Unit,
         onReset: () -> Unit,
         onClear: () -> Unit
@@ -973,11 +1008,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val sections = ScrollView(context).apply { isFillViewport = true }
         val rows = LinearLayout(context).apply { orientation = VERTICAL }
         rows.addView(label("GUIDANCE", 11).apply { setTextColor(CameraPalette.muted) }, LayoutParams(-1, dp(42)))
-        rows.addView(settingsRow("Score guidance", "", "●", true) { unavailable("Score guidance setting") }, LayoutParams(-1, dp(48)))
-        rows.addView(
-            settingsRow("Live updates", "", "Every 3 s    6 s · saves battery", false) { unavailable("Live update interval") },
-            LayoutParams(-1, dp(48))
-        )
+        // T-33: where AI tips run; replaces the old "Score guidance" and "Live updates" placeholders.
+        aiEngine?.let {
+            rows.addView(
+                settingsRow(context.getString(R.string.ai_settings_title), context.getString(R.string.ai_settings_subtitle), it, true, onAiEngine),
+                LayoutParams(-1, dp(64))
+            )
+        }
         rows.addView(
             settingsRow("Cloud AI framing", "Uploads one preview frame after you confirm", if (cloudEnabled) "●" else "○", cloudEnabled, onCloud),
             LayoutParams(-1, dp(64))
@@ -1162,7 +1199,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             .setPositiveButton(android.R.string.ok, null).show()
     }
 
-    fun showPhotoFeedback(score: edu.wisc.cameramate.domain.model.ShotScore, onBack: () -> Unit, onShoot: () -> Unit, onChoose: () -> Unit) {
+    fun showPhotoFeedback(
+        score: edu.wisc.cameramate.domain.model.ShotScore,
+        onBack: () -> Unit,
+        onShoot: () -> Unit,
+        onChoose: () -> Unit,
+        onExplain: () -> Unit
+    ) {
         openPage("Photo feedback")
         page.removeAllViews()
         page.setPadding(dp(8), dp(4), dp(8), dp(12))
@@ -1197,6 +1240,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             clipToOutline = true
         }
         movePhotoTo(viewport)
+        score.targetBox?.let { addPhotoTarget(viewport, it) }
         page.addView(viewport, LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(12) })
         val summary = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         summary.addView(label(String.format(Locale.US, "%.1f", score.overall), 28).apply { setTypeface(typeface, Typeface.BOLD) }, LayoutParams(-2, dp(50)))
@@ -1222,15 +1266,20 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             LayoutParams(-1, dp(36))
         )
         page.addView(
-            label(ScoreText.startHere(context, score), 14).apply {
+            label(ScoreText.startHereWithTips(context, score), 14).apply {
+                minHeight = dp(80)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
                 background = GradientDrawable().apply {
                     setColor(CameraPalette.surface)
                     cornerRadius = dp(12).toFloat()
                 }
             },
-            LayoutParams(-1, dp(80)).apply { bottomMargin = dp(18) }
+            // Wraps to fit any "Also: …" tips under Next time (T-27); never shorter than the old fixed card.
+            LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
         )
+        // T-33: on-device Gemma tips for this photo; text and button are kept up to date by renderAi.
+        photoAiText = label("", 13).apply { setPadding(dp(12), 0, dp(12), 0) }.also { page.addView(it, LayoutParams(-1, -2)) }
+        photoAiButton = button("", false, onExplain).also { page.addView(it, LayoutParams(-1, dp(44)).apply { bottomMargin = dp(10) }) }
         page.addView(button("Shoot with this tip", true, onShoot), LayoutParams(-1, dp(50)))
         page.addView(button("Choose another photo", false, onChoose), LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
         page.addView(
@@ -1318,6 +1367,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         renderPresentation(model, busy, ready, hasEdit, live)
         renderProgress(busy, scoringState == ScoringState.Loading && (model.original != null && !model.liveResult || !model.liveGuidance))
         renderScore(model, busy, ready, live, scoringState)
+        renderAi(model, events)
         renderGuidanceModes(model, busy, events, live)
         renderQuickActions(model, busy, ready, live, events)
         renderTabs(model, busy, events, hasPhoto, hasEdit, live)
@@ -1415,7 +1465,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val loading = state == ScoringState.Loading
         val error = state == ScoringState.RecoverableError
         val current = score != null && model.scoredCamera == model.desiredCamera
-        overlay.showTarget(score?.targetBox?.takeIf { live && current }, context.getString(R.string.score_target_label))
+        overlay.showTarget(
+            score?.targetBox?.takeIf { live && current },
+            context.getString(R.string.score_target_label),
+            context.getString(if (score?.camera?.zoomRatio != null) R.string.score_target_centred_fix else R.string.score_target_centred)
+        )
         scoreCard.visibility = if (!scoreCardOpen || score == null && !loading && !error) GONE else VISIBLE
         scoreStatus.visibility = if (loading || error) VISIBLE else GONE
         scoreStatus.text = if (error) "⚠  Couldn't score this view\n     Your camera settings are unchanged. Try again, or\n     keep shooting without a score." else context.getString(R.string.score_running)
@@ -1438,7 +1492,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
         scoreTitle.text = "/10"
         scoreValue.text = String.format(Locale.US, "%.1f", score.overall)
-        scoreBand.text = ScoreText.band(context, score.overall)
+        scoreBand.text = listOfNotNull(
+            ScoreText.band(context, score.overall),
+            model.scoreDelta?.takeIf { !score.forPhoto }?.let { AdviceText.change(context, it) }
+        ).joinToString("   ")
         scoreBand.setTextColor(if (score.overall < 7.0) CameraPalette.accent else Color.WHITE)
         scoreDimensions.text = String.format(
             Locale.US,
@@ -1468,8 +1525,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             row.addView(label(String.format(Locale.US, "%.1f", value), 11), LayoutParams(dp(38), dp(24)).apply { leftMargin = dp(8) })
             scoreBars.addView(row)
         }
-        scorePriority.text = ScoreText.startHere(context, score)
-        expandedAdvice.text = scorePriority.text
+        scorePriority.text = AdviceText.loopHeadline(context, score, model.stalledRounds) ?: ScoreText.startHere(context, score)
+        // The expanded card also lists the "Also: …" tips (tilt, small subject, other scene problems).
+        expandedAdvice.text = (listOf(scorePriority.text) + AdviceText.tips(context, score)).joinToString("\n")
         moveAdvice.text = if (score.moves.isEmpty()) "Hold this view." else ScoreText.moves(context, score.moves)
         cameraAdvice.text = score.camera?.takeUnless { it.isEmpty }?.let { ScoreText.fix(context, it) } ?: "Exposure is fine."
         scoreDisclosure.text = context.getString(R.string.score_disclosure)
@@ -1480,6 +1538,51 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         scorePriority.contentDescription = scorePriority.text
         renderFixButton(model, score.camera?.takeIf { live && current && !it.isEmpty }, live, ready && !busy)
         renderScoreDetails()
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-33: the on-device Gemma section; hidden on phones without enough memory or when there is no score. */
+    private fun renderAi(model: SessionViewModel, events: Events) {
+        aiClick = events.explain
+        val shown = model.aiSupported && model.shotScore != null
+        val text = aiStatus(model.aiState)
+        val action = context.getString(aiAction(model))
+        aiTitle.text = context.getString(R.string.ai_title)
+        aiTitle.visibility = if (shown) VISIBLE else GONE
+        listOfNotNull(aiText, photoAiText).forEach {
+            it.text = text
+            it.visibility = if (shown && text.isNotEmpty()) VISIBLE else GONE
+        }
+        listOfNotNull(aiButton, photoAiButton).forEach {
+            it.text = action
+            it.isEnabled = model.aiState !is AiExplainState.Verifying
+            it.visibility = if (shown) VISIBLE else GONE
+        }
+    }
+
+    private fun aiStatus(state: AiExplainState): String = when (state) {
+        AiExplainState.Idle -> ""
+        is AiExplainState.Downloading -> String.format(
+            Locale.US,
+            context.getString(R.string.ai_downloading),
+            state.percent,
+            state.bytes / 1e9,
+            state.total / 1e9
+        )
+        is AiExplainState.Verifying -> String.format(Locale.US, context.getString(R.string.ai_verifying), state.percent)
+        is AiExplainState.Thinking -> context.getString(if (state.cloud) R.string.ai_thinking_cloud else R.string.ai_thinking)
+        is AiExplainState.Tips -> state.tips.joinToString("\n") { "✦ $it" }
+        is AiExplainState.Failed -> state.message
+    }
+
+    private fun aiAction(model: SessionViewModel): Int = when {
+        model.aiState is AiExplainState.Downloading -> R.string.ai_cancel_download
+        model.aiState.busy -> R.string.ai_cancel
+        model.aiState is AiExplainState.Tips -> R.string.ai_again
+        model.aiEngine == null -> R.string.ai_get_any
+        model.aiEngine == AiEngine.CLOUD -> R.string.ai_explain_cloud
+        model.aiModelReady -> R.string.ai_explain
+        else -> R.string.ai_get
     }
 
     /** One button, two states: apply the latest supported suggestion, or undo the fix that is active. */
@@ -1574,7 +1677,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
-        guidanceModes.visibility = if (live) VISIBLE else GONE
+        // Live guidance is hidden for M4 (T-27); Manual is the only mode, so the strip is not shown.
+        guidanceModes.visibility = GONE
         guidanceModes.select = events.mode
         guidanceModes.bind(model.liveGuidance, !busy)
     }
@@ -1783,6 +1887,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val cancel: () -> Unit,
         val reset: () -> Unit,
         val fix: () -> Unit,
+        val explain: () -> Unit,
         val settings: () -> Unit,
         val sphere: () -> Unit
     )

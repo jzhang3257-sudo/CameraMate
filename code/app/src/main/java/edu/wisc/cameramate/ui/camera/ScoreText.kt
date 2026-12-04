@@ -10,7 +10,6 @@ import edu.wisc.cameramate.domain.model.LightingIssue
 import edu.wisc.cameramate.domain.model.MoveHint
 import edu.wisc.cameramate.domain.model.ScoreDimension
 import edu.wisc.cameramate.domain.model.ShotScore
-import edu.wisc.cameramate.domain.model.UnsupportedControl
 import java.util.Locale
 
 /** Plain-language wording for a [ShotScore]; keeps user-facing text in resources. */
@@ -33,10 +32,17 @@ object ScoreText {
         }
     )
 
-    /** The single prioritized action for the lowest dimension (AC-05). */
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * The single prioritized action for the lowest dimension (AC-05). A scene problem (T-27) comes first, then the
+     * Better frame box; see [AdviceText] for how the box and the advice are kept consistent.
+     */
     fun advice(context: Context, score: ShotScore): String {
-        val text = when (score.priority) {
-            ScoreDimension.LIGHTING -> context.getString(
+        val issue = AdviceText.primaryIssue(score)
+        val text = when {
+            score.priority == ScoreDimension.SHARPNESS -> context.getString(R.string.advice_sharpness)
+            issue != null -> AdviceText.issueAdvice(context, issue)
+            score.priority == ScoreDimension.LIGHTING -> context.getString(
                 when (score.lightingIssue) {
                     LightingIssue.TOO_DARK -> R.string.advice_light_dark
                     LightingIssue.TOO_BRIGHT -> R.string.advice_light_bright
@@ -45,16 +51,16 @@ object ScoreText {
                     LightingIssue.NONE -> R.string.advice_light_ok
                 }
             )
+            score.targetBox != null -> return AdviceText.boxAdvice(context, score)
             // No better nearby view: the model cannot point anywhere, so give general composition advice.
-            ScoreDimension.COMPOSITION, ScoreDimension.FRAMING -> when {
-                score.targetBox == null -> context.getString(R.string.advice_composition_hold)
-                score.moves.isEmpty() -> context.getString(R.string.advice_fill_frame)
-                else -> moves(context, score.moves) + "."
-            }
-            ScoreDimension.SHARPNESS -> context.getString(R.string.advice_sharpness)
+            else -> context.getString(R.string.advice_composition_hold)
         }
         return if (fixHelps(score)) context.getString(R.string.advice_with_fix, text) else text
     }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Start here (or Next time for a photo) followed by any "Also: …" tips, one per line. */
+    fun startHereWithTips(context: Context, score: ShotScore): String = (listOf(startHere(context, score)) + AdviceText.tips(context, score)).joinToString("\n")
 
     /** Mention Fix it only when the fix addresses the Start here dimension (exposure for lighting, zoom otherwise). */
     private fun fixHelps(score: ShotScore): Boolean {
@@ -80,22 +86,10 @@ object ScoreText {
                 MoveHint.TILT_UP -> R.string.move_tilt_up
                 MoveHint.TILT_DOWN -> R.string.move_tilt_down
                 MoveHint.MOVE_CLOSER -> R.string.move_closer
+                MoveHint.STEP_BACK -> R.string.move_step_back
                 MoveHint.HOLD -> R.string.move_hold
             }
         )
-    }
-
-    /** "You move" and "Camera can adjust" lines shown in the expanded details (AC-06). */
-    fun details(context: Context, score: ShotScore): List<String> = buildList {
-        if (score.moves.isNotEmpty()) add(context.getString(R.string.score_you_move, moves(context, score.moves)))
-        score.camera?.takeUnless { it.isEmpty }?.let { add(context.getString(R.string.score_camera_adjusts, fix(context, it))) }
-        if (score.unsupported.isNotEmpty()) {
-            val names = score.unsupported.joinToString(" or ") {
-                context.getString(if (it == UnsupportedControl.ZOOM) R.string.control_zoom else R.string.control_exposure)
-            }
-            add(context.getString(R.string.score_camera_cannot, names))
-        }
-        add(context.getString(R.string.score_disclosure))
     }
 
     fun fix(context: Context, suggestion: CameraSuggestion): String = listOfNotNull(

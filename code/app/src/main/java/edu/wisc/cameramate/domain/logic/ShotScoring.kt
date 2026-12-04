@@ -3,6 +3,7 @@ package edu.wisc.cameramate.domain.logic
 
 import edu.wisc.cameramate.domain.model.CameraLimits
 import edu.wisc.cameramate.domain.model.CameraSuggestion
+import edu.wisc.cameramate.domain.model.IssueKind
 import edu.wisc.cameramate.domain.model.LightingIssue
 import edu.wisc.cameramate.domain.model.MoveHint
 import edu.wisc.cameramate.domain.model.NormalizedBox
@@ -87,6 +88,9 @@ object ShotScoring {
 
     data class Lighting(val score: Double, val issue: LightingIssue, val evDelta: Double)
 
+    /** Luminance of one ARGB pixel (gamma-encoded Rec. 709 weights, 0-1). */
+    fun luma(pixel: Int): Double = (0.2126 * (pixel shr 16 and 0xFF) + 0.7152 * (pixel shr 8 and 0xFF) + 0.0722 * (pixel and 0xFF)) / 255.0
+
     /** Luminance statistics of ARGB pixels (gamma-encoded Rec. 709 weights, 0-1). */
     fun lightStats(pixels: IntArray): LightStats {
         require(pixels.isNotEmpty()) { "No pixels to measure." }
@@ -95,7 +99,7 @@ object ShotScoring {
         var highlights = 0
         var shadows = 0
         for (pixel in pixels) {
-            val luma = (0.2126 * (pixel shr 16 and 0xFF) + 0.7152 * (pixel shr 8 and 0xFF) + 0.0722 * (pixel and 0xFF)) / 255.0
+            val luma = luma(pixel)
             sum += luma
             sumSquares += luma * luma
             if (luma > 0.97) highlights++
@@ -167,6 +171,8 @@ object ShotScoring {
      * @param limits current camera range, or null for an existing photo (guidance is for a future shot).
      * @param calibration constants for the model that produced [raw].
      * @param sharpness 0-10 from [sharpness], or null to leave it out (Live view keeps the original three dimensions).
+     * @param scene faces, frame brightness and phone roll (T-27). Candidate views that cut a face are never suggested,
+     *   and each scene problem caps its dimension so Start here names it.
      */
     fun assemble(
         boxes: List<NormalizedBox>,
@@ -174,15 +180,21 @@ object ShotScoring {
         light: Lighting,
         limits: CameraLimits?,
         calibration: Calibration,
-        sharpness: Double? = null
+        sharpness: Double? = null,
+        scene: SceneFacts = SceneFacts()
     ): ShotScore {
         require(boxes.isNotEmpty() && boxes.size == raw.size && boxes[0] == FULL_FRAME) { "Scores do not match candidates." }
         require(raw.all { it.isFinite() }) { "Model returned an invalid score." }
-        val best = raw.indices.maxBy { raw[it] }
+        val issues = SceneCheck.issues(scene, forPhoto = limits == null)
+        val faceCut = issues.firstOrNull { it.kind == IssueKind.FACE_CUT }
+        // A view that cuts through a face is never "better"; the full frame (index 0) always stays eligible.
+        val allowed = raw.indices.filter { it == 0 || !SceneCheck.cutsFace(boxes[it], scene) }
+        val best = allowed.maxBy { raw[it] }
         val gain = (raw[best] - raw[0]).toDouble()
-        val target = boxes[best].takeIf { gain >= calibration.minGain && best != 0 }
+        // A cut face needs a wider view, which no candidate inside the frame can give: no box, and the moves are the fix.
+        val target = boxes[best].takeIf { gain >= calibration.minGain && best != 0 && faceCut == null }
 
-        val moves = target?.let(::directions).orEmpty().toMutableList()
+        val moves = (faceCut?.moves ?: target?.let(::directions).orEmpty()).toMutableList()
         val unsupported = mutableSetOf<UnsupportedControl>()
         val zoom = target?.takeIf { it.width < 0.95 }?.let { zoomFor(it, limits, moves, unsupported) }
         val exposure = limits?.takeIf { light.evDelta != 0.0 }?.let { exposureFor(light.evDelta, it, unsupported) }
@@ -190,15 +202,29 @@ object ShotScoring {
         if (moves.isEmpty() && (camera == null || camera.isEmpty)) moves += MoveHint.HOLD
 
         val composition = compositionScore(raw[0], calibration)
-        val framing = round1((10 - calibration.framingPenaltyPerPoint * gain.coerceAtLeast(0.0)).coerceIn(FRAMING_FLOOR, 10.0))
-        val scores = listOf(ScoreDimension.LIGHTING to light.score, ScoreDimension.COMPOSITION to composition, ScoreDimension.FRAMING to framing)
+        var framing = round1((10 - calibration.framingPenaltyPerPoint * gain.coerceAtLeast(0.0)).coerceIn(FRAMING_FLOOR, 10.0))
+        var lighting = light.score
+        for (issue in issues) {
+            when (issue.kind) {
+                IssueKind.FACE_CUT -> framing = minOf(framing, SceneCheck.FACE_CUT_CAP)
+                IssueKind.FACE_IN_SHADOW -> lighting = minOf(lighting, SceneCheck.FACE_SHADOW_CAP)
+                // Tips only: a small figure or a tilted horizon can be intended, so they never lower the score.
+                IssueKind.FACE_TOO_SMALL, IssueKind.TILTED -> Unit
+            }
+        }
+        val scores = listOf(ScoreDimension.LIGHTING to lighting, ScoreDimension.COMPOSITION to composition, ScoreDimension.FRAMING to framing)
         val blurry = sharpness != null && sharpness < SHARPNESS_PASS
         return ShotScore(
             overall = if (blurry) sharpness!! else round1(scores.sumOf { it.second } / scores.size),
-            lighting = light.score,
+            lighting = lighting,
             composition = composition,
             framing = framing,
-            priority = if (blurry) ScoreDimension.SHARPNESS else scores.minBy { it.second }.first,
+            // On a tie, a dimension with a named scene problem leads, so its concrete advice is not hidden.
+            priority = if (blurry) {
+                ScoreDimension.SHARPNESS
+            } else {
+                scores.minWith(compareBy({ it.second }, { dim -> if (issues.any { it.dimension == dim.first && !it.kind.tipOnly }) 0 else 1 })).first
+            },
             lightingIssue = light.issue,
             moves = moves,
             camera = camera,
@@ -206,7 +232,8 @@ object ShotScoring {
             targetBox = target,
             forPhoto = limits == null,
             modelVersion = calibration.modelVersion,
-            sharpness = sharpness
+            sharpness = sharpness,
+            issues = issues
         )
     }
 

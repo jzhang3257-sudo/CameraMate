@@ -13,7 +13,31 @@ data class NormalizedBox(val left: Double, val top: Double, val right: Double, v
 enum class ScoreDimension { LIGHTING, COMPOSITION, FRAMING, SHARPNESS }
 
 /** Physical actions only the user can perform ("You move"). */
-enum class MoveHint { AIM_LEFT, AIM_RIGHT, TILT_UP, TILT_DOWN, MOVE_CLOSER, HOLD }
+enum class MoveHint { AIM_LEFT, AIM_RIGHT, TILT_UP, TILT_DOWN, MOVE_CLOSER, STEP_BACK, HOLD }
+
+/* Generated with the assistance of Anthropic Claude */
+/**
+ * A concrete problem found in what the frame shows (T-27), beyond what the composition model can see.
+ * [tipOnly] problems can be intended (a tilted horizon, a small figure in a landscape): they are shown as an
+ * "Also:" tip, never lower a score, never lead Start here and never hold back "take the shot".
+ */
+enum class IssueKind(val tipOnly: Boolean) {
+    FACE_CUT(false),
+    FACE_IN_SHADOW(false),
+    FACE_TOO_SMALL(true),
+    TILTED(true)
+}
+
+/**
+ * One problem and the numbers its advice needs. [dimension] is the score it lowered; [moves] are the user
+ * actions that fix it; [amount] is a size for the advice text (degrees for [IssueKind.TILTED]).
+ */
+data class ShotIssue(
+    val kind: IssueKind,
+    val dimension: ScoreDimension,
+    val moves: List<MoveHint> = emptyList(),
+    val amount: Double = 0.0
+)
 
 /** Dominant lighting problem used to choose plain-language advice. */
 enum class LightingIssue { NONE, TOO_DARK, TOO_BRIGHT, BLOWN_HIGHLIGHTS, FLAT }
@@ -47,6 +71,8 @@ data class CameraLimits(
  * Shared scoring result consumed by the UI and the score history (T-10).
  * Scores are 0-10 with one decimal. [camera] is null for an existing photo, which is never edited.
  * [sharpness] is null when it was not measured (Live view); the overall is then the mean of the other three.
+ * [issues] lists problems found in the scene, most important first; the advice for Start here comes from the
+ * first issue in the [priority] dimension, so the text, the moves and [targetBox] always come from one result.
  */
 data class ShotScore(
     val overall: Double,
@@ -61,7 +87,8 @@ data class ShotScore(
     val targetBox: NormalizedBox?,
     val forPhoto: Boolean,
     val modelVersion: String,
-    val sharpness: Double? = null
+    val sharpness: Double? = null,
+    val issues: List<ShotIssue> = emptyList()
 ) {
     fun scoreOf(dimension: ScoreDimension): Double = when (dimension) {
         ScoreDimension.LIGHTING -> lighting

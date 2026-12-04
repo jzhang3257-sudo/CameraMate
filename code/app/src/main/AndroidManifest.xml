@@ -12,6 +12,9 @@
     <application android:theme="@style/AppTheme" android:label="CameraMate"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="false">
+        <!-- T-33: optional GPU libraries for on-device Gemma (LiteRT-LM); the app falls back to CPU without them. -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <activity android:name=".ui.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
             android:screenOrientation="portrait" tools:ignore="LockedOrientationActivity,DiscouragedApi">
             <intent-filter>
