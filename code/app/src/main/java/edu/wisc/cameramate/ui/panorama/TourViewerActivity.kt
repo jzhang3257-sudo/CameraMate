@@ -74,7 +74,12 @@ class TourViewerActivity : ComponentActivity() {
         setContentView(buildLayout())
         lifecycleScope.launch {
             try {
-                val loaded = TourStorage.load(this@TourViewerActivity, checkNotNull(id))
+                val saved = TourStorage.load(this@TourViewerActivity, checkNotNull(id))
+                // Spots whose 360° photo is still being made (or failed) are left out until it exists.
+                val loaded = withContext(Dispatchers.IO) {
+                    saved.copy(spots = saved.spots.filter { TourStorage.photo(this@TourViewerActivity, it) != null })
+                }
+                check(loaded.spots.isNotEmpty())
                 tour = loaded
                 val bitmap = withContext(Dispatchers.IO) { decode(0, loaded) }
                 photo = bitmap

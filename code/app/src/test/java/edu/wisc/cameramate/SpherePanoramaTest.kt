@@ -210,4 +210,16 @@ class SpherePanoramaTest {
         assertEquals(PhoneOrientation.rollDeg(raw), PhoneOrientation.rollDeg(turned), 1e-3)
         assertEquals(0.0, PhoneOrientation.turnDeg(PhoneOrientation.rotateYaw(turned, -40.0), raw), 0.05)
     }
+
+    @Test
+    fun aSavedManifestReadsBackAsTheSameSession() {
+        val targets = SpherePlanner.plan(FieldOfView(50.0, 64.0))
+        val info = PanoramaCameraInfo(FieldOfView(50.0, 64.0), true, 0.6, false, false, -33.0)
+        val shot = SphereShot(targets[2], PanoramaStorage.shotFileName(targets[2]), ShotPose(10.0, -2.0, 1.0, List(9) { it.toFloat() }), 1000)
+        val timed = SphereShot(targets[3], PanoramaStorage.shotFileName(targets[3]), shot.pose, 2000, shutterDelayMillis = 120, turnBeforeShutterDeg = 1.5)
+        val session = PanoramaStorage.parseSession(PanoramaStorage.manifest(info, targets, listOf(shot, timed)))
+        assertEquals(info, session.camera)
+        assertEquals(targets, session.targets)
+        assertEquals(listOf(shot, timed), session.shots)
+    }
 }
