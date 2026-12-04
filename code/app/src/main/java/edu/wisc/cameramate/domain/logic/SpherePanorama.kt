@@ -71,6 +71,13 @@ object PhoneOrientation {
     /** Direction the back camera looks in, in world coordinates. */
     fun cameraAxis(r: FloatArray): Vec3 = Vec3(-r[2].toDouble(), -r[5].toDouble(), -r[8].toDouble())
 
+    /** Angle of the rotation that takes pose [a] to pose [b], in degrees (turning about any axis counts). */
+    fun turnDeg(a: FloatArray, b: FloatArray): Double {
+        var trace = 0.0
+        for (k in 0 until 9) trace += a[k].toDouble() * b[k]
+        return Math.toDegrees(kotlin.math.acos(((trace - 1) / 2).coerceIn(-1.0, 1.0)))
+    }
+
     /** Yaw of a world direction: clockwise from the reference "north" seen from above, -180..180. */
     fun yawDeg(direction: Vec3): Double = Math.toDegrees(atan2(direction.x, direction.y))
 

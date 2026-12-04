@@ -36,5 +36,16 @@ data class SphereTarget(val index: Int, val yawDeg: Double, val pitchDeg: Double
 /** Phone pose when a shot was taken; stored next to the photo so the stitcher can start from it. */
 data class ShotPose(val yawDeg: Double, val pitchDeg: Double, val rollDeg: Double, val rotationMatrix: List<Float>)
 
-/** A captured shot, saved in the app-private panorama folder. */
-data class SphereShot(val target: SphereTarget, val fileName: String, val pose: ShotPose, val capturedAtMillis: Long)
+/**
+ * A captured shot, saved in the app-private panorama folder. [pose] is read when the camera starts the exposure (T-22);
+ * [shutterDelayMillis] is how long after the shot was triggered that happened and [turnBeforeShutterDeg] how far the
+ * phone turned meanwhile, both null when the camera did not report the start of the exposure.
+ */
+data class SphereShot(
+    val target: SphereTarget,
+    val fileName: String,
+    val pose: ShotPose,
+    val capturedAtMillis: Long,
+    val shutterDelayMillis: Long? = null,
+    val turnBeforeShutterDeg: Double? = null
+)

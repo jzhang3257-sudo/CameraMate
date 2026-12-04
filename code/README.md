@@ -32,7 +32,7 @@ AI Compose requires Internet access and sends a preview frame only after confirm
 ## Build and run
 
 Requires Android 10+ on the phone, JDK 17, Android SDK 36 and Gradle 8.13 (wrapper included).
-The AI Beautify GPU engine is the committed `app/libs/gpupixel-release.aar` (Apache-2.0, arm64/armeabi-v7a). It needs no download. The x86_64 emulator has no matching native libraries and automatically uses the CPU beauty fallback; judge the GPU result on a phone. The 360° blend (T-21) is native code: Gradle installs NDK 27 and CMake 3.22.1 through the SDK manager if they are missing, and the first build downloads the OpenCV 4.14.0 Android SDK (about 320 MB) into `code/.opencv/`, checking its SHA-256. Later builds reuse it.
+The AI Beautify GPU engine is the committed `app/libs/gpupixel-release.aar` (Apache-2.0, arm64/armeabi-v7a). It needs no download. The x86_64 emulator has no matching native libraries and automatically uses the CPU beauty fallback; judge the GPU result on a phone. The 360° blend (T-21) and feature matching (T-22) are native code: Gradle installs NDK 27 and CMake 3.22.1 through the SDK manager if they are missing, and the first build downloads the OpenCV 4.14.0 Android SDK (about 320 MB) into `code/.opencv/`, checking its SHA-256. Later builds reuse it.
 Open this folder in Android Studio, configure the local SDK/JDK, and run the `app` debug configuration.
 
 ```powershell
@@ -82,7 +82,7 @@ No video, RAW capture, manual ISO/shutter controls, continuous AI streaming or p
 
 AI Beautify was exercised on the Pixel_10 API 37 emulator and a CPH2647 phone (Android 15, API 35) on 2026-11-18. The earlier CPU pipeline (`BeautifyFlowTest`, 2 tests) loaded YuNet, produced the no-face fallback, wrote 720/2048 px files, the `_beautified` MediaStore name and the unchanged original; on the phone, Balanced and Strong passed the quality gate, the before/after toggle and rotation restore worked, and saves appeared as `CameraMate_*_beautified.jpg`. A temporary 2048 × 1536 CPU run took 815 ms for the preview and 1527 ms for the full render. The A1 GPU integration (`GpupixelBeautifier`) was then tested on the arm64 emulator with the user's portrait: GPUPixel initialized, the GPU skin pass produced skinDifference 29.5 at Balanced and 33.0 at Strong, and the hybrid preview took 0.6–0.9 s on the emulated GPU. A real-phone GPU run still needs the same before/after/save check; deep/medium skin, glasses/multiple faces, a 12 MP portrait save and TalkBack remain. The x86_64 CPU fallback is untested on an x86_64 emulator.
 
-360° capture and stitching ran on a team phone on 2026-11-16 and 2026-11-17: eye-level seams are clean, but plain ceilings still show brightness patches and stepped seams, and close objects show parallax. The emulator's virtual camera reports the wrong field of view, so 360° quality must be judged on a phone. See [docs/TESTING.md](../docs/TESTING.md).
+360° capture and stitching ran on a team phone from 2026-11-16 to 2026-11-18; T-21 fixed brightness, and T-22 lines shots up from matched features, which removed most misaligned seams when phone sets were re-stitched on the emulator. Seams over plain ceilings can still step. The emulator's virtual camera reports the wrong field of view, so 360° quality must be judged on a phone. See [docs/TESTING.md](../docs/TESTING.md).
 
 ## References
 

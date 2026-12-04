@@ -161,6 +161,31 @@
     <string name="sphere_upright">Keep the phone upright</string>
     <string name="sphere_hold">Hold still…</string>
     <string name="sphere_taking">Taking shot…</string>
+    <!-- T-25 walk-through -->
+    <string name="tour_title">Walk-through</string>
+    <string name="tour_spot">Walk-through · spot %1$d of %2$d</string>
+    <string name="tour_hint">Tap a circle on the floor to walk there. Drag to look around.</string>
+    <string name="tour_no_markers">No other spot is within reach of this one.</string>
+    <string name="tour_marker">Spot %1$d · %2$.1f m</string>
+    <string name="tour_error">This walk-through can\'t be opened.</string>
+    <string name="tour_spot_error">That spot\'s 360° photo can\'t be read.</string>
+    <string name="tour_save_error">The walk-through could not be saved.</string>
+    <string name="tour_description">Walk-through, 360° view of the current spot</string>
+    <string name="tour_add_spot">Walk to a next spot</string>
+    <string name="tour_view">View walk-through (%1$d spots)</string>
+    <string name="tour_open">Walk-throughs</string>
+    <string name="tour_open_description">Open a saved walk-through</string>
+    <string name="tour_aim">Aim the centre ring at the floor where you will stand for the next spot, 1.5 to 2 m away.</string>
+    <string name="tour_aim_distance">About %1$.1f m away. Tap Set spot, or aim nearer or further.</string>
+    <string name="tour_set_spot">Set spot</string>
+    <string name="tour_walk_there">Walk to that spot. Then hold the phone upright, facing ahead, and tap Start.</string>
+    <string name="tour_spot_added">Spot %1$d added to the walk-through.</string>
+    <string name="tour_list_title">Walk-throughs</string>
+    <string name="tour_list_empty">No walk-through yet. Make a 360° photo, then tap Walk to a next spot.</string>
+    <plurals name="tour_list_item">
+        <item quantity="one">%1$s · %2$d spot</item>
+        <item quantity="other">%1$s · %2$d spots</item>
+    </plurals>
     <string name="sphere_shot_failed">That shot didn\'t save. Aim at the dot again.</string>
     <string name="sphere_done_hint">All shots taken. Tap Finish.</string>
     <string name="sphere_save_error">Couldn\'t start a new panorama on this phone.</string>
@@ -170,6 +195,7 @@
         <item quantity="other">%1$d shots are saved on this phone in %2$s. Make 360° photo stitches them on this phone; nothing is uploaded.</item>
     </plurals>
     <string name="sphere_make_photo">Make 360° photo</string>
+    <string name="sphere_show_photo">Show 360° photo</string>
     <string name="sphere_stitch_title">Making your 360° photo</string>
     <string name="sphere_stitch_progress">Stitching on this phone… %1$d%%</string>
     <string name="sphere_stitch_cancel">Cancel</string>
@@ -213,4 +239,6 @@
     <string name="sphere_discard">Discard</string>
     <string name="sphere_keep_leave">Keep and leave</string>
     <string name="focus_confirmed">Focused</string>
+    <string name="sphere_wait_for_metering">Hold still while the camera adjusts to the light.</string>
+    <string name="sphere_check_placement">Keep the lens over your starting spot and turn the phone.</string>
 </resources>

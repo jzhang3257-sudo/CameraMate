@@ -77,8 +77,18 @@ object PanoramaStitching {
             progress(0f)
             val shots = loadShots(dir, manifest, outWidth) { progress(0.2f * it) }
             ensureActive()
-            val stitcher = SphereStitcher(shots, manifest.fieldOfView, outWidth)
-            stitcher.align(tick = { ensureActive() }, progress = { progress(0.2f + 0.3f * it.toFloat()) })
+            // T-22: features of every shot, so neighbouring shots are lined up from their content.
+            var detected = 0
+            val features = NativeShotFeatures.detect(shots.map { it.image }) {
+                ensureActive()
+                progress(0.2f + 0.1f * ++detected / shots.size)
+            }
+            val stitcher = SphereStitcher(shots, manifest.fieldOfView, outWidth, features)
+            try {
+                stitcher.align(tick = { ensureActive() }, progress = { progress(0.3f + 0.2f * it.toFloat()) })
+            } finally {
+                features?.close()
+            }
             val bitmap = createBitmap(stitcher.outWidth, stitcher.outHeight)
             val blender: String
             var exposureGain = 1.0
@@ -108,7 +118,7 @@ object PanoramaStitching {
             }
             output.delete()
             check(pending.renameTo(output)) { "Could not save the 360° photo." }
-            writeReport(dir, stitcher, shots.size, blender, exposureGain, System.currentTimeMillis() - started)
+            writeReport(dir, stitcher, manifest, blender, exposureGain, features != null, System.currentTimeMillis() - started)
             progress(1f)
             output
         } catch (e: Throwable) {
@@ -200,8 +210,20 @@ object PanoramaStitching {
 
     /** Records how the stitch went next to the photo, for testing and support. */
     @Suppress("LongParameterList")
-    private fun writeReport(dir: File, stitcher: SphereStitcher, shots: Int, blender: String, exposureGain: Double, millis: Long) {
+    private fun writeReport(dir: File, stitcher: SphereStitcher, manifest: Manifest, blender: String, exposureGain: Double, features: Boolean, millis: Long) {
+        val shots = manifest.shots.size
         val corrections = (0 until shots).map { Math.toDegrees(stitcher.correction(it).length) }
+        // T-22: how every neighbouring pair was lined up and how far its matched features still are apart.
+        val name = { index: Int -> manifest.shots[index].first }
+        val pairs = org.json.JSONArray(
+            stitcher.pairReports.map { p ->
+                JSONObject().put("a", name(p.first)).put("b", name(p.second)).put("method", p.method)
+                    .put("matches", p.matches).put("inliers", p.inliers)
+                    .putOpt("medianDeg", p.medianDeg.takeUnless { it.isNaN() })
+                    .putOpt("upperQuartileDeg", p.upperQuartileDeg.takeUnless { it.isNaN() })
+            }
+        )
+        val quartiles = stitcher.pairReports.filter { it.method == "features" }.map { it.upperQuartileDeg }.filterNot { it.isNaN() }.sorted()
         val report = JSONObject()
             .put("version", 1)
             .put("width", stitcher.outWidth)
@@ -212,6 +234,12 @@ object PanoramaStitching {
             .put("focalScale", stitcher.focalScale)
             .put("pairsMatched", stitcher.pairsMatched)
             .put("pairsTried", stitcher.pairsTried)
+            .put("features", if (features) "sift" else "none")
+            .put("pairsMatchedByFeatures", stitcher.pairsMatchedByFeatures)
+            .putOpt("medianPairUpperQuartileDeg", quartiles.getOrNull(quartiles.size / 2))
+            .putOpt("worstPairUpperQuartileDeg", quartiles.lastOrNull())
+            .put("pairs", pairs)
+            .put("rotations", org.json.JSONArray((0 until shots).map { org.json.JSONArray(stitcher.rotation(it).toList()) }))
             .put("maxCorrectionDeg", corrections.maxOrNull() ?: 0.0)
             .put("correctionsDeg", org.json.JSONArray(corrections))
             .put("gains", org.json.JSONArray((0 until shots).map { org.json.JSONArray(stitcher.gain(it).toList()) }))

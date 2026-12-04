@@ -86,6 +86,13 @@ class SphereViewState {
         fovDeg = (fovDeg / factor).coerceIn(MIN_FOV, MAX_FOV)
     }
 
+    /** Sets the touch-mode view directly, as a walk-through does while stepping between spots (T-25). */
+    fun look(yawDeg: Double, pitchDeg: Double, fovDeg: Double) {
+        this.yawDeg = SpherePlanner.normalizeYaw(yawDeg)
+        this.pitchDeg = pitchDeg.coerceIn(-MAX_PITCH, MAX_PITCH)
+        this.fovDeg = fovDeg.coerceIn(MIN_FOV, MAX_FOV)
+    }
+
     /** Back to the start direction and default zoom; in motion mode the phone's current heading becomes the start. */
     fun reset() {
         yawDeg = 0.0

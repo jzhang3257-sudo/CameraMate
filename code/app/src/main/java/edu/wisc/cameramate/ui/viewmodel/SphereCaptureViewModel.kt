@@ -8,6 +8,7 @@ import edu.wisc.cameramate.data.local.IncompletePanoramaException
 import edu.wisc.cameramate.data.local.PanoramaCameraInfo
 import edu.wisc.cameramate.data.local.PanoramaStitching
 import edu.wisc.cameramate.domain.logic.SpherePlanner
+import edu.wisc.cameramate.domain.logic.Tour
 import edu.wisc.cameramate.domain.model.SphereShot
 import edu.wisc.cameramate.domain.model.SphereTarget
 import java.io.File
@@ -57,6 +58,15 @@ class SphereCaptureViewModel : ViewModel() {
     /** Set after the user finished, so leaving the screen does not ask again. */
     var finished = false
 
+    /** T-25: the walk-through being made on this screen, or null. It outlives each spot's capture. */
+    var tour: Tour? = null
+
+    /** True while the user aims at the floor where the next spot of [tour] will be. */
+    var settingSpot = false
+
+    /** Floor position of the next spot of [tour] (metres, sensor axes), set by Set spot and used when its photo is made. */
+    var pendingSpot: Pair<Double, Double>? = null
+
     fun start(dir: File, camera: PanoramaCameraInfo) {
         sessionDir = dir
         cameraInfo = camera
@@ -64,6 +74,7 @@ class SphereCaptureViewModel : ViewModel() {
         targets = SpherePlanner.plan(camera.fieldOfView)
         shotsByTarget.clear()
         finished = false
+        made = null
     }
 
     fun add(shot: SphereShot) {
@@ -81,6 +92,7 @@ class SphereCaptureViewModel : ViewModel() {
         shotsByTarget.clear()
         capturing = false
         finished = false
+        made = null
     }
 
     private val stitchState = MutableStateFlow<StitchState>(StitchState.Idle)
@@ -126,5 +138,20 @@ class SphereCaptureViewModel : ViewModel() {
 
     fun markSaved() {
         (stitchState.value as? StitchState.Done)?.let { stitchState.value = it.copy(saved = true) }
+    }
+
+    /** The photo made from this set while its result page is closed, so Back can return to the Finish dialog. */
+    var made: StitchState.Done? = null
+        private set
+
+    /** Back on the result page: keep the made photo and go back to the shots. */
+    fun closeResult() {
+        made = stitchState.value as? StitchState.Done ?: return
+        stitchState.value = StitchState.Idle
+    }
+
+    /** Shows the result page again without stitching a second time. */
+    fun reopenResult() {
+        made?.let { stitchState.value = it }
     }
 }

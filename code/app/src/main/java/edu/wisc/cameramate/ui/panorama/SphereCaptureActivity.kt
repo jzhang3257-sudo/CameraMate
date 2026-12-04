@@ -15,6 +15,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -42,14 +43,19 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.camera.PanoramaCamera
+import edu.wisc.cameramate.camera.ParallaxTracker
 import edu.wisc.cameramate.data.local.NotPanoramaException
 import edu.wisc.cameramate.data.local.PanoramaCameraInfo
 import edu.wisc.cameramate.data.local.PanoramaStitching
 import edu.wisc.cameramate.data.local.PanoramaStorage
+import edu.wisc.cameramate.data.local.TourStorage
 import edu.wisc.cameramate.domain.logic.AimState
 import edu.wisc.cameramate.domain.logic.CaptureGate
 import edu.wisc.cameramate.domain.logic.PhoneOrientation
 import edu.wisc.cameramate.domain.logic.SpherePlanner
+import edu.wisc.cameramate.domain.logic.Tour
+import edu.wisc.cameramate.domain.logic.TourSpot
+import edu.wisc.cameramate.domain.logic.WalkThrough
 import edu.wisc.cameramate.domain.logic.nearestPending
 import edu.wisc.cameramate.domain.model.ShotPose
 import edu.wisc.cameramate.domain.model.SphereShot
@@ -66,6 +72,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_START_PITCH_DEG = 25.0
+private const val MAX_METERING_WAIT_MS = 700L
+private const val MAX_PLACEMENT_WAIT_MS = 1400L
+private const val PLACEMENT_RESIDUAL_DEG = 1.25
 
 /**
  * Guided capture of a spherical panorama (T-18): the phone's rotation sensor places one dot per planned shot
@@ -81,6 +90,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private lateinit var hint: TextView
     private lateinit var startButton: Button
     private lateinit var openButton: Button
+    private lateinit var toursButton: Button
 
     /** T-20: the system photo picker shares only the photo the user chooses. */
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -96,11 +106,17 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private var sensor: Sensor? = null
 
     private val gate = CaptureGate()
+    private val placement = ParallaxTracker()
+    private var placementWaitStarted: Long? = null
+    private var meteringWaitStarted: Long? = null
     private val matrix = FloatArray(9)
     private var hasPose = false
     private var ready = false
     private var binding: Job? = null
     private var hintRes = R.string.sphere_starting
+
+    /** Shown instead of [hintRes] when set (a hint with a number in it). */
+    private var hintText: String? = null
     private var sensorRegistered = false
 
     private lateinit var stitchPanel: FrameLayout
@@ -150,7 +166,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         if (binding?.isActive == true || ready) return
         binding = lifecycleScope.launch {
             try {
-                camera.bind(this@SphereCaptureActivity, preview)
+                camera.bind(this@SphereCaptureActivity, preview, placement)
                 ready = true
                 hintRes = R.string.sphere_intro
             } catch (e: CancellationException) {
@@ -191,6 +207,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     }
 
     override fun onDestroy() {
+        placement.close()
         stitchPreview?.recycle()
         stitchPreview = null
         super.onDestroy()
@@ -199,6 +216,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private fun stopCamera() {
         binding?.cancel()
         ready = false
+        placement.enabled = false
         camera.close()
     }
 
@@ -211,22 +229,29 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         sensorManager.unregisterListener(this)
         sensorRegistered = false
         gate.reset()
+        placementWaitStarted = null
+        meteringWaitStarted = null
     }
 
     override fun onSensorChanged(event: SensorEvent) {
         SensorManager.getRotationMatrixFromVector(matrix, event.values)
+        placement.enabled = model.started && !model.complete && ready
+        if (placement.enabled) placement.onPose(event.timestamp, matrix)
         hasPose = true
         val axis = PhoneOrientation.cameraAxis(matrix)
         overlay.poseMatrix = matrix
         if (!model.started) {
             overlay.aim = AimState.MOVE_TO_TARGET
             overlay.invalidate()
+            if (model.settingSpot) aimAtFloor(axis)
             return
         }
         val next = nearestPending(model.targets, model.capturedTargets, axis, model.startYawDeg)
         overlay.next = next
         overlay.captured = model.capturedTargets
         if (next == null) {
+            placementWaitStarted = null
+            meteringWaitStarted = null
             overlay.aim = AimState.MOVE_TO_TARGET
             overlay.invalidate()
             setHint(R.string.sphere_done_hint)
@@ -242,12 +267,125 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         if (model.capturing) {
             setHint(R.string.sphere_taking)
         } else {
-            setHint(hintFor(aim, next))
-            if (aim == AimState.CAPTURE && ready) capture(next, matrix.copyOf())
+            if (aim != AimState.CAPTURE || !ready) {
+                placementWaitStarted = null
+                meteringWaitStarted = null
+                setHint(hintFor(aim, next))
+                return
+            }
+            val now = SystemClock.elapsedRealtime()
+            val placementStarted = placementWaitStarted ?: now.also { placementWaitStarted = it }
+            val check = placement.status
+            if (now - placementStarted < MAX_PLACEMENT_WAIT_MS && check != null &&
+                SystemClock.elapsedRealtimeNanos() - check.checkedAtNanos in 0..450_000_000L &&
+                check.axis.angleTo(axis) < 3.0 && (check.worst?.misalignmentDeg ?: 0.0) > PLACEMENT_RESIDUAL_DEG
+            ) {
+                meteringWaitStarted = null
+                setHint(R.string.sphere_check_placement)
+                return
+            }
+            val meteringStarted = meteringWaitStarted ?: now.also { meteringWaitStarted = it }
+            if (camera.isMetering(now) && now - meteringStarted < MAX_METERING_WAIT_MS) {
+                setHint(R.string.sphere_wait_for_metering)
+                return
+            }
+            placementWaitStarted = null
+            meteringWaitStarted = null
+            setHint(R.string.sphere_taking)
+            capture(next, matrix.copyOf())
         }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    /** T-25: while the next spot is being set, says how far away the floor under the centre ring is. */
+    private fun aimAtFloor(axis: edu.wisc.cameramate.domain.model.Vec3) {
+        val distance = WalkThrough.floorDistance(PhoneOrientation.pitchDeg(axis))
+        val text = distance?.let { getString(R.string.tour_aim_distance, it) }
+        if (text != hintText) {
+            hintText = text
+            hint.text = text ?: getString(R.string.tour_aim)
+        }
+        val enabled = distance != null && ready
+        if (startButton.isEnabled != enabled) {
+            startButton.isEnabled = enabled
+            startButton.alpha = if (enabled) 1f else 0.4f
+        }
+    }
+
+    /** T-25: records the floor spot under the centre ring as where the next spot of the walk-through will be. */
+    private fun setSpot() {
+        val tour = model.tour ?: return
+        val axis = PhoneOrientation.cameraAxis(matrix)
+        val distance = WalkThrough.floorDistance(PhoneOrientation.pitchDeg(axis)) ?: return
+        val last = tour.spots.last()
+        model.pendingSpot = WalkThrough.step(last.x, last.y, PhoneOrientation.yawDeg(axis), distance)
+        model.settingSpot = false
+        hintText = null
+        hintRes = R.string.tour_walk_there
+        render()
+    }
+
+    /** T-25: starts a walk-through with the spot just made, or keeps the current one, and sets up the next spot. */
+    private fun addNextSpot() {
+        val dir = model.sessionDir ?: return
+        val tour = model.tour ?: Tour(TourStorage.newId(), System.currentTimeMillis(), listOf(TourSpot(dir.name, model.startYawDeg, 0.0, 0.0)))
+        model.tour = tour
+        lifecycleScope.launch {
+            runCatching { TourStorage.save(this@SphereCaptureActivity, tour) }
+            model.reset()
+            model.settingSpot = true
+            hintText = null
+            hintRes = R.string.tour_aim
+            render()
+        }
+    }
+
+    /** T-25: adds the spot whose photo was just made to the walk-through, once. */
+    private fun addMadeSpot() {
+        val tour = model.tour ?: return
+        val dir = model.sessionDir ?: return
+        val at = model.pendingSpot ?: return
+        if (tour.spots.any { it.folder == dir.name }) return
+        val updated = tour.copy(spots = tour.spots + TourSpot(dir.name, model.startYawDeg, at.first, at.second))
+        model.tour = updated
+        model.pendingSpot = null
+        lifecycleScope.launch {
+            try {
+                TourStorage.save(this@SphereCaptureActivity, updated)
+                Toast.makeText(this@SphereCaptureActivity, getString(R.string.tour_spot_added, updated.spots.size), Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Toast.makeText(this@SphereCaptureActivity, R.string.tour_save_error, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** T-25: lists the saved walk-throughs and opens the one picked. */
+    private fun openTours() {
+        lifecycleScope.launch {
+            val tours = runCatching { TourStorage.list(this@SphereCaptureActivity) }.getOrDefault(emptyList())
+            if (tours.isEmpty()) {
+                Toast.makeText(this@SphereCaptureActivity, R.string.tour_list_empty, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+            val labels = tours.map {
+                resources.getQuantityString(R.plurals.tour_list_item, it.spots.size, format.format(java.util.Date(it.createdAtMillis)), it.spots.size)
+            }
+            val context = this@SphereCaptureActivity
+            AlertDialog.Builder(context)
+                .setTitle(R.string.tour_list_title)
+                .setItems(labels.toTypedArray()) { _, which -> startActivity(TourViewerActivity.intent(context, tours[which].id)) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private fun vibrateShot() {
+        overlay.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
+    }
 
     private fun hintFor(aim: AimState, target: SphereTarget): Int = when (aim) {
         AimState.MOVE_TO_TARGET -> when {
@@ -261,7 +399,9 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun start() {
+        if (model.settingSpot) return setSpot()
         if (!ready || !hasPose || model.started) return
+        placement.clear()
         val axis = PhoneOrientation.cameraAxis(matrix)
         if (abs(PhoneOrientation.pitchDeg(axis)) > MAX_START_PITCH_DEG) {
             setHint(R.string.sphere_start_level)
@@ -303,26 +443,46 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         val dir = model.sessionDir ?: return
         val info = model.cameraInfo ?: return
         model.capturing = true
-        overlay.performHapticFeedback(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY)
-        val axis = PhoneOrientation.cameraAxis(r)
-        val pose = ShotPose(
-            yawDeg = SpherePlanner.normalizeYaw(PhoneOrientation.yawDeg(axis) - model.startYawDeg),
-            pitchDeg = PhoneOrientation.pitchDeg(axis),
-            rollDeg = PhoneOrientation.rollDeg(r),
-            rotationMatrix = r.toList()
-        )
         val file = File(dir, PanoramaStorage.shotFileName(target))
+        val triggeredAt = SystemClock.elapsedRealtime()
+        // T-22: the exposure starts a moment after the shot is triggered. The pose is read then, and the vibration that
+        // tells the user to move on comes then too, so the phone is still where the photo was actually taken.
+        var exposed: FloatArray? = null
+        var exposedAt = 0L
         render()
         lifecycleScope.launch {
             try {
-                camera.takePhoto(file, preview)
-                model.add(SphereShot(target, file.name, pose, System.currentTimeMillis()))
+                camera.takePhoto(file, preview) {
+                    exposed = matrix.copyOf()
+                    exposedAt = SystemClock.elapsedRealtime()
+                    placement.keep(target.index)
+                    vibrateShot()
+                }
+                val used = exposed ?: r.also { vibrateShot() }
+                val axis = PhoneOrientation.cameraAxis(used)
+                val pose = ShotPose(
+                    yawDeg = SpherePlanner.normalizeYaw(PhoneOrientation.yawDeg(axis) - model.startYawDeg),
+                    pitchDeg = PhoneOrientation.pitchDeg(axis),
+                    rollDeg = PhoneOrientation.rollDeg(used),
+                    rotationMatrix = used.toList()
+                )
+                val shot = SphereShot(
+                    target,
+                    file.name,
+                    pose,
+                    System.currentTimeMillis(),
+                    shutterDelayMillis = exposed?.let { exposedAt - triggeredAt },
+                    turnBeforeShutterDeg = exposed?.let { PhoneOrientation.turnDeg(r, it) }
+                )
+                model.add(shot)
                 PanoramaStorage.writeManifest(dir, info, model.targets, model.shots)
                 if (model.complete) overlay.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             } catch (e: CancellationException) {
+                placement.remove(target.index)
                 file.delete()
                 throw e
             } catch (_: Exception) {
+                placement.remove(target.index)
                 file.delete()
                 Toast.makeText(this@SphereCaptureActivity, R.string.sphere_shot_failed, Toast.LENGTH_SHORT).show()
             } finally {
@@ -338,6 +498,7 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         val dir = model.sessionDir ?: return
         val info = model.cameraInfo ?: return
         val shot = model.undo() ?: return
+        placement.remove(shot.target.index)
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { File(dir, shot.fileName).delete() }
             runCatching { PanoramaStorage.writeManifest(dir, info, model.targets, model.shots) }
@@ -348,10 +509,14 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private fun showFinished() {
         val dir = model.sessionDir ?: return
         model.finished = true
+        // After Back from the result page the photo already exists: show it again instead of stitching twice.
+        val made = model.made != null
         AlertDialog.Builder(this)
             .setTitle(R.string.sphere_done_title)
             .setMessage(resources.getQuantityString(R.plurals.sphere_done_message, model.shots.size, model.shots.size, dir.name))
-            .setPositiveButton(R.string.sphere_make_photo) { _, _ -> beginStitch() }
+            .setPositiveButton(if (made) R.string.sphere_show_photo else R.string.sphere_make_photo) { _, _ ->
+                if (made) showResult() else beginStitch()
+            }
             .setNeutralButton(R.string.sphere_share) { _, _ -> share(dir) }
             .setNegativeButton(R.string.sphere_done) { _, _ -> finish() }
             .setOnCancelListener { finish() }
@@ -361,9 +526,15 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     /** Stitches on the phone (AC-16). The camera and sensor are switched off meanwhile to leave memory for stitching. */
     private fun beginStitch() {
         if (!model.complete) return
-        unregisterSensor()
+        // The rotation sensor stays on (T-25): a walk-through relies on its heading carrying over from one spot to the next.
         stopCamera()
         model.startStitch()
+    }
+
+    /** Back to the result page of the photo already made from this set; the camera is off there, as while stitching. */
+    private fun showResult() {
+        stopCamera()
+        model.reopenResult()
     }
 
     private fun renderStitch(state: StitchState) {
@@ -384,18 +555,27 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 addStitchAction(getString(R.string.sphere_stitch_cancel), false) { cancelStitch() }
             }
             is StitchState.Done -> {
+                addMadeSpot()
                 stitchTitle.setText(R.string.sphere_stitch_done_title)
                 stitchStatus.setText(R.string.sphere_stitch_done)
                 stitchProgress.visibility = View.GONE
                 stitchImage.visibility = View.VISIBLE
                 showStitchPreview(state.photo)
+                // T-25: a walk-through of several spots.
+                val tour = model.tour
+                if (tour != null && tour.spots.size >= 2) {
+                    addStitchAction(getString(R.string.tour_view, tour.spots.size), true) { startActivity(TourViewerActivity.intent(this, tour.id)) }
+                }
+                addStitchAction(getString(R.string.tour_add_spot), tour == null || tour.spots.size < 2) { addNextSpot() }
                 // T-20: look around the result inside the app.
-                addStitchAction(getString(R.string.sphere_view_360), true) {
+                addStitchAction(getString(R.string.sphere_view_360), false) {
                     startActivity(PanoramaViewerActivity.intent(this, state.photo))
                 }
                 addStitchAction(getString(if (state.saved) R.string.sphere_saved else R.string.sphere_save_photos), false) { savePhoto(state.photo) }
                     .apply { isEnabled = !state.saved; alpha = if (state.saved) 0.5f else 1f }
                 addStitchAction(getString(R.string.sphere_share_photo), false) { sharePhoto(state.photo) }
+                // The Finish dialog is gone once the photo is made, so the shot set can still be shared from here.
+                model.sessionDir?.let { dir -> addStitchAction(getString(R.string.sphere_share), false) { share(dir, leave = false) } }
                 addStitchAction(getString(R.string.sphere_done), false) { finish() }
             }
             is StitchState.Failed -> {
@@ -472,8 +652,11 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    /** Hands the ZIP to the system share sheet only when the user asks; nothing is uploaded automatically. */
-    private fun share(dir: File) {
+    /**
+     * Hands the ZIP to the system share sheet only when the user asks; nothing is uploaded automatically.
+     * From the Finish dialog the screen closes afterwards; from the stitched result ([leave] false) it stays open.
+     */
+    private fun share(dir: File, leave: Boolean = true) {
         lifecycleScope.launch {
             try {
                 val zip = PanoramaStorage.zip(dir)
@@ -481,12 +664,12 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 val send = Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 startActivity(Intent.createChooser(send, getString(R.string.sphere_share_chooser)))
-                finish()
+                if (leave) finish()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 Toast.makeText(this@SphereCaptureActivity, R.string.sphere_share_error, Toast.LENGTH_LONG).show()
-                showFinished()
+                if (leave) showFinished()
             }
         }
     }
@@ -494,7 +677,11 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     private fun leave() {
         when (model.stitch.value) {
             is StitchState.Running, is StitchState.Failed -> return cancelStitch()
-            is StitchState.Done -> return finish()
+            // Back goes one step: from the result to the dialog with the shots (Share ZIP, Done).
+            is StitchState.Done -> {
+                model.closeResult()
+                return showFinished()
+            }
             StitchState.Idle -> Unit
         }
         when {
@@ -524,8 +711,9 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun setHint(res: Int) {
-        if (hintRes == res) return
+        if (hintRes == res && hintText == null) return
         hintRes = res
+        hintText = null
         hint.setText(res)
     }
 
@@ -538,16 +726,20 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
         overlay.invalidate()
         count.text = if (started) getString(R.string.sphere_count, model.shots.size, model.targets.size) else ""
         if (sensor == null) hintRes = R.string.sphere_no_sensor else if (model.complete) hintRes = R.string.sphere_done_hint
-        hint.setText(hintRes)
+        val text = hintText
+        if (text != null) hint.text = text else hint.setText(hintRes)
         startButton.visibility = if (started) android.view.View.GONE else android.view.View.VISIBLE
-        startButton.isEnabled = ready && sensor != null
-        openButton.visibility = startButton.visibility
+        startButton.setText(if (model.settingSpot) R.string.tour_set_spot else R.string.sphere_start)
+        startButton.isEnabled = ready && sensor != null && (!model.settingSpot || hintText != null)
+        // While a walk-through is being made, the next spot comes first; opening photos waits.
+        openButton.visibility = if (started || model.tour != null) android.view.View.GONE else android.view.View.VISIBLE
+        toursButton.visibility = openButton.visibility
         undoButton.visibility = if (started) android.view.View.VISIBLE else android.view.View.GONE
         undoButton.isEnabled = model.shots.isNotEmpty() && !model.capturing
         finishButton.visibility = if (started) android.view.View.VISIBLE else android.view.View.GONE
         finishButton.isEnabled = model.complete && !model.capturing
         // The custom backgrounds have no disabled state, so dim disabled buttons explicitly.
-        listOf(startButton, openButton, undoButton, finishButton).forEach { it.alpha = if (it.isEnabled) 1f else 0.4f }
+        listOf(startButton, openButton, toursButton, undoButton, finishButton).forEach { it.alpha = if (it.isEnabled) 1f else 0.4f }
     }
 
     private fun buildLayout(): FrameLayout {
@@ -590,7 +782,8 @@ class SphereCaptureActivity : ComponentActivity(), SensorEventListener {
                 pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
         }.apply { contentDescription = getString(R.string.sphere_open_photo_description) }
-        listOf(openButton, undoButton, startButton, finishButton).forEach {
+        toursButton = button(getString(R.string.tour_open), false) { openTours() }.apply { contentDescription = getString(R.string.tour_open_description) }
+        listOf(openButton, toursButton, undoButton, startButton, finishButton).forEach {
             actions.addView(it, LinearLayout.LayoutParams(0, dp(50), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
         bottom.addView(actions, LinearLayout.LayoutParams(-1, -2))

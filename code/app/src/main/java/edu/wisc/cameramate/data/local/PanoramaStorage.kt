@@ -132,6 +132,8 @@ object PanoramaStorage {
                         .put("rollDeg", it.pose.rollDeg)
                         .put("rotationMatrix", JSONArray(it.pose.rotationMatrix.map(Float::toDouble)))
                         .put("capturedAtMillis", it.capturedAtMillis)
+                        .putOpt("shutterDelayMillis", it.shutterDelayMillis)
+                        .putOpt("turnBeforeShutterDeg", it.turnBeforeShutterDeg)
                 }
             )
         )

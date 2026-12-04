@@ -44,6 +44,11 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | AC-16 | UI | `SphereBlendDeviceTest` (T-21, 3 tests on a synthetic room with a plain ceiling: ±25 % exposure per shot against the Kotlin blend; automatic exposure per shot beside a bright window; a set a fifth too dark is brightened) | Pass (emulator) | 2026-11-18 |
 | AC-15, AC-16 | Manual | Phone: a set shot with exposure locked facing a window came out 2–3 stops dark and orange; T-21 removes the lock. Re-stitched on the emulator with `PanoramaRestitchTest`: brightened (gain 8), well aligned, still orange and noisy | Fail (before T-21's capture change) | 2026-11-18 |
 | AC-15, AC-16 | Manual | Phone (iQOO Z1): capture and stitch a new set with automatic exposure per shot (T-21) | Partial: brightness and colour normal; seams around close objects still misaligned (parallax, see Known Issues) | 2026-11-18 |
+| AC-16 | Unit | `SphereStitcherTest` (T-22, 3 more tests: robust rotation fit ignores stray matches; features line up a set whose sensor poses are up to 8° off and whose overlaps are too plain for pattern matching, to under 0.1°; a pair matched consistently but wrongly is rejected and the rest still line up) | Pass | 2026-11-19 |
+| AC-15 | Unit | `SpherePanoramaTest` (T-22: turn angle between two poses; `shutterDelayMillis` and `turnBeforeShutterDeg` written only when the camera reported the start of the exposure) | Pass | 2026-11-19 |
+| AC-16 | Manual | Emulator, `PanoramaRestitchTest` on the 2026-11-18 iQOO Z1 set, without features (as before T-22) and with them | Pass: with features the window frame, concrete pillar, washer and dryer and the desk line up where they were doubled or stepped; 16 pairs lined up from features with 0.30°–1.45° left (75th percentile, median 0.55°) | 2026-11-19 |
+| AC-16 | Manual | Emulator, `PanoramaRestitchTest` on a set from a Samsung Galaxy S24 Ultra (older app), before and after T-22 | Partial: 15 pairs lined up from features with 0.10°–1.61° left; eye level is cleaner, but the window's top edge steps where the 45° ring above has no features (plain ceiling) | 2026-11-19 |
+| AC-15, AC-16 | Manual | Phone (iQOO Z1): new set with T-22; check `shutterDelayMillis` and `turnBeforeShutterDeg` in `capture.json`, the pair report in `stitch.json` and the seams | Not run | — |
 | AC-17 | Unit | `SphereViewTest` (5 tests: mesh layout, start view, drag direction and limits, motion mode, 2:1 check) | Pass | 2026-11-17 |
 | AC-17 | Manual | Emulator: open a phone panorama, drag, look up, double tap, Move phone / Use touch, Back; Open 360° photo with a 360° photo and with a normal photo | Pass (emulator) | 2026-11-17 |
 | AC-17 | Manual | Pinch zoom, motion mode on a phone, and View in 360° after a fresh stitch | Not run | — |
@@ -54,6 +59,9 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 | AC-18 | Manual | Real-phone live AI before/after/save (CPH2647) | Pass | 2026-11-19 |
 | AC-18 | Manual | Backend `/v1/beautify-advice` | Not run | — |
 | AC-18 | Manual | GPU path on the CPH2647 phone, x86_64 CPU fallback, deep/medium/light skin, backlight/warm/low light, glasses/multiple faces, 12 MP portrait save, TalkBack | Not run | — |
+| AC-19 | Unit | `WalkThroughTest` (T-25, 6 tests: floor distance from the aim angle, steps and bearings, markers in each spot's photo, keeping the heading, tour JSON round trip, a spot outside the panorama folder refused) | Pass | 2026-11-19 |
+| AC-19 | Manual | Emulator: a three-spot walk-through written from stitched sets; **Walk-throughs** lists it, the viewer shows an oval "Spot 2 · 2.0 m" on the floor, tapping it turns, zooms and fades into spot 2 | Pass (emulator; spots are from different rooms, so only the mechanics are checked) | 2026-11-19 |
+| AC-19 | Manual | Phone (iQOO Z1): make a walk-through of three spots in one flat with **Walk to a next spot** and **Set spot**; check marker directions and distances and the steps | Not run | — |
 
 *Method:* Unit · UI (automated) · Manual. Name the test framework in each test entry or in [design.md](../design.md#5-tech-stack).
 
@@ -72,11 +80,12 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 - Pixel_10 emulator, Android 17 / API 37, arm64; Java 17 builds (T-15).
 - CS407_Pixel10 emulator, API 37, x86_64, virtual-scene back camera; JDK 21 builds (T-18 to T-21). Its camera reports an 88° × 104° field of view, but its pictures span about 52° × 66°, so 360° stitch quality cannot be judged on it.
 - vivo iQOO Z1 (V1986A, from the shots' EXIF) for 360° capture, stitching and saving (T-18, T-19, T-21), 2026-11-16 to 2026-11-18.
+- Samsung Galaxy S24 Ultra (SM-S928U1, from the shots' EXIF): one 360° set taken with an app build from before T-22, re-stitched on the emulator (T-22), 2026-11-19.
 - OnePlus 13R for historical prototype testing before the import (see [code/README.md](../code/README.md#validation-and-limits)).
 
 ## Known Issues
 
-- AC-16: before T-21, plain white ceilings on the phone showed blocky brightness patches and stepped seams, and the straight-up shot could meet the 45° ring along a hard line; see the T-19 log. T-21 addresses these with the OpenCV blend and automatic exposure; on the phone, brightness and colour are now normal. Seams around close objects are still misaligned: the phone moves while the user turns, so near objects show parallax that a rotation-only alignment cannot remove. No GitLab issue yet.
+- AC-16: before T-21, plain white ceilings on the phone showed blocky brightness patches and stepped seams, and the straight-up shot could meet the 45° ring along a hard line; see the T-19 log. T-21 addresses these with the OpenCV blend and automatic exposure; on the phone, brightness and colour are now normal. Seams were still misaligned after T-21. T-22 found the cause was mostly the recorded directions (2–6° off), not the phone moving, and lines shots up from matched features; where an overlap has no features (a plain ceiling) a seam can still step by a few degrees. Not yet tried on the phone.
 - AC-16, AC-17: the CS407_Pixel10 emulator's camera reports the wrong field of view, so its 360° sets leave gaps and misalign; use a phone to judge quality.
 - AC-07: `CameraControlTest.nonNeutralControlsReachTheLiveCamera` fails on the Pixel_10 emulator (2× zoom not reached).
 - `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` fails in local runs ("Can't reach photo enhancement"); it needs network access.
@@ -102,6 +111,26 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 
 Newest first. These are the detailed records behind the tables above.
+
+### T-25 walk-through of several 360° spots — 2026-11-19
+
+Assisted by Anthropic Claude. Branch `feature/T-25-walk-through` from `feature/T-22-feature-alignment`.
+
+- **Emulator.** A `tour.json` with three spots pointing at sets already stitched on the emulator (the 2026-11-19 S24 set, the 2026-11-18 iQOO set and a T-21 test set, placed 2 m and 1.9 m apart) was copied into `files/tours/`. **Walk-throughs** on the 360° screen listed it as "Nov 19, 2026 6:00 PM · 3 spots". The viewer opened spot 1 with an oval on the floor labelled "Spot 2 · 2.0 m" in the direction set; tapping it turned, zoomed and cross-faded into spot 2, and the title changed to "spot 2 of 3". No crash in logcat.
+- **Not tested:** making a walk-through with the capture screen (Walk to a next spot, Set spot), which needs complete sets and so a phone; whether the rotation sensor keeps its heading between spots on the iQOO Z1.
+- **Checks.** `testDebugUnitTest`: 100 of 101 pass; the failure is the existing `DirectAiRequestTest`. `ktlintCheck`: no new findings.
+
+### T-22 feature alignment of 360° shots — 2026-11-19
+
+Assisted by Anthropic Claude. Branch `feature/T-22-feature-alignment` from `docs/plan-t21-done` (the contents of !24).
+
+- **Cause.** SIFT matching on a desktop (no use of the sensor directions) of the 2026-11-18 iQOO Z1 set and a 2026-11-19 Galaxy S24 Ultra set: fitting each neighbouring pair with a rotation alone leaves 0.05°–0.5° (median), so the phone barely moved between shots. The recorded directions between the same pairs were 1.5°–6.6° off (up to 10.6° on the iQOO set). A first T-22 attempt, a parallax check before each shot, matched features only within 5° of where those directions put them and so measured mismatches (about 3° on every pair); it was dropped before review.
+- **What changed.** SIFT features in each shot on the phone; matching among features in the overlap with a wide margin; a robust rotation per pair; a bundle adjustment of all shots' rotations with a narrowing soft-L1 loss; pairs still more than 2° apart afterwards rejected. Pattern matching stays for pairs without features. The pose of each new shot is read when the exposure starts, and the vibration comes then.
+- **Tried and dropped.** Averaging per-pair rotations (pair residuals stayed around 1° and a few wrong pairs pulled shots up to 18° off); a strong pull towards the sensor's tilt (many correct pairs then disagreed by 5°–9°, so the recorded tilt is off too).
+- **iQOO Z1 set (2026-11-18), on the emulator.** Without features (as before): 46 of 90 pairs pattern-matched, focal scale 1.08. With features: 16 pairs from features with 0.30°–1.45° left (75th percentile; median of the pairs 0.55°), 19 pattern pairs, 10 rejected (floor and moving people), focal scale 1.027, 28 s. The window frame, pillar, washer and dryer and desk are single where they were doubled or stepped.
+- **Galaxy S24 Ultra set (2026-11-19, older app), on the emulator.** 15 pairs from features with 0.10°–1.61° left, 14 pattern pairs, 6 rejected (wood floor and the user's legs at the bottom), 29 s. Eye level is cleaner; the 45° ring above has no features (a plain ceiling, 0–6 SIFT matches even at full resolution), so the window's top edge still steps where those shots meet.
+- **Checks.** `testDebugUnitTest`: 94 of 95 pass; the failure is the existing `DirectAiRequestTest`. `ktlintCheck`: no new findings.
+- **Not yet tested:** a set taken on the phone with T-22 (how long the shutter takes after the trigger and how far the phone turns meanwhile, which `capture.json` now records), and whether reading the pose at the exposure brings the plain-ceiling seams closer.
 
 ### T-21 OpenCV exposure, seams and blending — 2026-11-18
 

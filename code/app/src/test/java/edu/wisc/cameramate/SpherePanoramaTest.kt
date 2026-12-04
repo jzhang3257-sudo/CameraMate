@@ -169,11 +169,19 @@ class SpherePanoramaTest {
     }
 
     @Test
+    fun turnBetweenPosesCountsAnyAxis() {
+        assertEquals(0.0, PhoneOrientation.turnDeg(pose(30.0, 10.0), pose(30.0, 10.0)), 0.05)
+        assertEquals(4.0, PhoneOrientation.turnDeg(pose(30.0, 0.0), pose(34.0, 0.0)), 1e-3)
+        assertEquals(3.0, PhoneOrientation.turnDeg(pose(30.0, 0.0), pose(30.0, 3.0)), 1e-3)
+    }
+
+    @Test
     fun manifestDescribesCameraTargetsAndShots() {
         val targets = SpherePlanner.plan(FieldOfView(50.0, 64.0))
         val info = PanoramaCameraInfo(FieldOfView(50.0, 64.0), true, 0.6, true, false, 12.5)
         val shot = SphereShot(targets[0], PanoramaStorage.shotFileName(targets[0]), ShotPose(0.5, -1.0, 2.0, List(9) { it.toFloat() }), 1000)
-        val json = PanoramaStorage.manifest(info, targets, listOf(shot))
+        val timed = SphereShot(targets[1], PanoramaStorage.shotFileName(targets[1]), shot.pose, 2000, shutterDelayMillis = 180, turnBeforeShutterDeg = 3.5)
+        val json = PanoramaStorage.manifest(info, targets, listOf(shot, timed))
         assertEquals(PanoramaStorage.FORMAT_VERSION, json.getInt("version"))
         assertFalse(json.getBoolean("complete"))
         assertEquals(12.5, json.getDouble("startYawDeg"), 1e-9)
@@ -183,6 +191,11 @@ class SpherePanoramaTest {
         val saved = json.getJSONArray("shots").getJSONObject(0)
         assertEquals("shot_00.jpg", saved.getString("file"))
         assertEquals(9, saved.getJSONArray("rotationMatrix").length())
+        // T-22: shutter timing is recorded only when the camera reported the start of the exposure.
+        assertFalse(saved.has("shutterDelayMillis"))
+        val savedTimed = json.getJSONArray("shots").getJSONObject(1)
+        assertEquals(180, savedTimed.getLong("shutterDelayMillis"))
+        assertEquals(3.5, savedTimed.getDouble("turnBeforeShutterDeg"), 1e-9)
         assertTrue(PanoramaStorage.manifest(info, targets.take(1), listOf(shot)).getBoolean("complete"))
     }
 }
