@@ -88,7 +88,9 @@ data class ShotScore(
     val forPhoto: Boolean,
     val modelVersion: String,
     val sharpness: Double? = null,
-    val issues: List<ShotIssue> = emptyList()
+    val issues: List<ShotIssue> = emptyList(),
+    /** Scene-specific tips that came with a cloud score (T-34); empty for on-device scores. */
+    val tips: List<String> = emptyList()
 ) {
     fun scoreOf(dimension: ScoreDimension): Double = when (dimension) {
         ScoreDimension.LIGHTING -> lighting
