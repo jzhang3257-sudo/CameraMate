@@ -18,7 +18,7 @@ import okhttp3.Request
 import okhttp3.Response
 
 /**
- * Cloud explanation of a score (T-30) with Gemini through OpenRouter, the same route and key as AI Compose.
+ * Cloud explanation of a score (T-33) with Gemini through OpenRouter, the same route and key as AI Compose.
  * Used only after the user chose "Cloud" for AI tips; one photo (768 px JPEG) is uploaded per request.
  */
 class CloudTipsClient(

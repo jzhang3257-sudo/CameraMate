@@ -18,8 +18,11 @@ import javax.microedition.khronos.opengles.GL10
 /**
  * Draws a 360° photo on the inside of a sphere (T-20) with OpenGL ES 2.0. The photo is kept by the caller so it can
  * be uploaded again when the GL context is recreated; the view comes from [state], read under its lock.
+ *
+ * A walk-through (T-32) also sets [next], seen through [nextState] and faded in by [nextAlpha] over the photo, and calls
+ * [promoteNext] when the step is done, which makes it the photo without uploading it again.
  */
-class SphereRenderer(private val state: SphereViewState) : GLSurfaceView.Renderer {
+class SphereRenderer(private val state: SphereViewState, private val nextState: SphereViewState = SphereViewState()) : GLSurfaceView.Renderer {
     private val mesh = SphereMesh.build()
     private val positions: FloatBuffer = floats(mesh.positions)
     private val uvs: FloatBuffer = floats(mesh.uvs)
@@ -39,14 +42,39 @@ class SphereRenderer(private val state: SphereViewState) : GLSurfaceView.Rendere
     private var texture = 0
     private var aspect = 1f
 
+    @Volatile
+    var next: Bitmap? = null
+        set(value) {
+            field = value
+            nextUploaded = false
+        }
+
+    /** Opacity of [next], 0 to 1. */
+    @Volatile
+    var nextAlpha = 0f
+
+    @Volatile
+    private var nextUploaded = false
+    private var nextTexture = 0
+
+    @Volatile
+    private var promote = false
+
+    /** Makes [next] the photo on the next frame, without uploading it again. */
+    fun promoteNext() {
+        promote = true
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         program = link(VERTEX_SHADER, FRAGMENT_SHADER)
-        val ids = IntArray(1)
-        GLES20.glGenTextures(1, ids, 0)
+        val ids = IntArray(2)
+        GLES20.glGenTextures(2, ids, 0)
         texture = ids[0]
-        // A new context has no textures, so the photo must be uploaded again.
+        nextTexture = ids[1]
+        // A new context has no textures, so the photos must be uploaded again.
         uploaded = false
+        nextUploaded = false
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -56,9 +84,33 @@ class SphereRenderer(private val state: SphereViewState) : GLSurfaceView.Rendere
 
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        if (!uploaded) upload()
+        if (promote) {
+            if (!nextUploaded) nextUploaded = upload(next, nextTexture)
+            val t = texture
+            texture = nextTexture
+            nextTexture = t
+            photo = next
+            uploaded = nextUploaded
+            next = null
+            nextAlpha = 0f
+            promote = false
+        }
+        if (!uploaded) uploaded = upload(photo, texture)
         if (!uploaded) return
-        val mvp = synchronized(state) { state.mvp(aspect) }
+        draw(texture, synchronized(state) { state.mvp(aspect) }, 1f)
+        val alpha = nextAlpha
+        if (next != null && alpha > 0f) {
+            if (!nextUploaded) nextUploaded = upload(next, nextTexture)
+            if (nextUploaded) {
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                draw(nextTexture, synchronized(nextState) { nextState.mvp(aspect) }, alpha)
+                GLES20.glDisable(GLES20.GL_BLEND)
+            }
+        }
+    }
+
+    private fun draw(textureId: Int, mvp: FloatArray, alpha: Float) {
         GLES20.glUseProgram(program)
         val position = GLES20.glGetAttribLocation(program, "aPosition")
         val uv = GLES20.glGetAttribLocation(program, "aUv")
@@ -68,16 +120,17 @@ class SphereRenderer(private val state: SphereViewState) : GLSurfaceView.Rendere
         GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 0, uvs)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "uMvp"), 1, false, mvp, 0)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uPhoto"), 0)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(program, "uAlpha"), alpha)
         GLES20.glDrawElements(GLES20.GL_TRIANGLES, mesh.indices.size, GLES20.GL_UNSIGNED_SHORT, indices)
         GLES20.glDisableVertexAttribArray(position)
         GLES20.glDisableVertexAttribArray(uv)
     }
 
-    private fun upload() {
-        val bitmap = photo ?: return
-        if (bitmap.isRecycled) return
+    /** Uploads [bitmap] into texture [textureId]; false when there is nothing to upload yet. */
+    private fun upload(bitmap: Bitmap?, textureId: Int): Boolean {
+        if (bitmap == null || bitmap.isRecycled) return false
         val max = IntArray(1).also { GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, it, 0) }[0].coerceAtLeast(1024)
         // Keep within the GPU's texture limit; the photo's sides are powers of two, so halving keeps mipmaps possible.
         var w = bitmap.width
@@ -87,7 +140,7 @@ class SphereRenderer(private val state: SphereViewState) : GLSurfaceView.Rendere
             h /= 2
         }
         val source = if (w != bitmap.width) bitmap.scale(w, h) else bitmap
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
@@ -99,7 +152,7 @@ class SphereRenderer(private val state: SphereViewState) : GLSurfaceView.Rendere
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, source, 0)
         if (powerOfTwo) GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D)
         if (source !== bitmap) source.recycle()
-        uploaded = true
+        return true
     }
 
     private fun link(vertex: String, fragment: String): Int {
@@ -137,9 +190,10 @@ class SphereRenderer(private val state: SphereViewState) : GLSurfaceView.Rendere
         const val FRAGMENT_SHADER = """
             precision mediump float;
             uniform sampler2D uPhoto;
+            uniform float uAlpha;
             varying vec2 vUv;
             void main() {
-                gl_FragColor = texture2D(uPhoto, vUv);
+                gl_FragColor = vec4(texture2D(uPhoto, vUv).rgb, uAlpha);
             }
         """
 

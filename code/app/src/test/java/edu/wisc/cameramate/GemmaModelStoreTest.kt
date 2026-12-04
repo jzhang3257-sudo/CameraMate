@@ -19,7 +19,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 
-/** T-30: the model is used only after a complete download whose SHA-256 matches; downloads resume. */
+/** T-33: the model is used only after a complete download whose SHA-256 matches; downloads resume. */
 class GemmaModelStoreTest {
     private val server = MockWebServer()
     private lateinit var dir: File

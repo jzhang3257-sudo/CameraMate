@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 /**
- * Runs Gemma 4 E2B on the phone with LiteRT-LM (T-30) to explain a score in words. The image never leaves the
+ * Runs Gemma 4 E2B on the phone with LiteRT-LM (T-33) to explain a score in words. The image never leaves the
  * device. The engine is loaded on first use (several seconds) and kept until [close]; GPU is tried first, then CPU.
  */
 class GemmaExplainer(private val store: GemmaModelStore, private val cacheDir: String) {

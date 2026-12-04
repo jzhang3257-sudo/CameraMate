@@ -82,17 +82,19 @@ object Rotations {
  * Stitches a complete sphere shot set into one equirectangular image (T-18, AC-16), entirely on the phone.
  *
  * 1. Each shot starts at its recorded sensor pose with a pinhole camera of the recorded field of view.
- * 2. [align] matches the overlap of every neighbouring pair on a shared tangent plane (normalised
- *    cross-correlation over shift and in-plane rotation), solves one small rotation correction per shot with a weak
- *    pull towards the sensor pose, estimates a common focal-length correction, and then per-shot colour gains.
- *    Overlaps with too little detail are skipped, so plain walls and sky keep the sensor pose.
+ * 2. [align] lines up every neighbouring pair: from matched [features] when there are enough (T-22; the rotation that
+ *    brings most matches together, found robustly so stray matches do not count), otherwise by matching the overlap as a
+ *    whole on a shared tangent plane (normalised cross-correlation over shift and in-plane rotation). It then solves one
+ *    rotation correction per shot with a weak pull towards the sensor pose, estimates a common focal-length correction,
+ *    and per-shot colour gains. Overlaps with too little detail are skipped, so plain walls and sky keep the sensor pose.
  * 3. [renderRows] draws any band of output rows: low frequencies are feather-blended across overlaps, detail comes
  *    from the single best shot, so seams are soft without ghosting. Rows can be rendered on several threads.
  */
 class SphereStitcher(
     shots: List<StitchShot>,
     private val fov: FieldOfView,
-    val outWidth: Int = DEFAULT_WIDTH
+    val outWidth: Int = DEFAULT_WIDTH,
+    private val features: ShotFeatures? = null
 ) {
     val outHeight = outWidth / 2
 
@@ -121,6 +123,14 @@ class SphereStitcher(
 
     /** Neighbouring pairs considered in the last alignment pass. */
     var pairsTried = 0
+        private set
+
+    /** Neighbouring pairs lined up from matched features in the last alignment pass (T-22). */
+    var pairsMatchedByFeatures = 0
+        private set
+
+    /** How each neighbouring pair was lined up and how well it agrees after [align]. */
+    var pairReports: List<PairReport> = emptyList()
         private set
 
     init {
@@ -153,6 +163,7 @@ class SphereStitcher(
         refinePoses(tick)
         progress(0.9)
         estimateGains(tick)
+        pairReports = measurePairs()
         progress(1.0)
     }
 
@@ -188,21 +199,267 @@ class SphereStitcher(
 
     private fun refinePoses(tick: () -> Unit) {
         val pairs = candidatePairs()
-        val matches = pairs.mapNotNull { (i, j) -> tick(); matchPair(i, j) }
         pairsTried = pairs.size
-        pairsMatched = matches.size
-        matchedPairs = matches.map { it.i to it.j }
-        if (matches.isEmpty()) return
-        // T-19: an overlap too plain to match (a white ceiling, say) still links its two shots weakly, so a shot with no
-        // usable overlap follows its matched neighbours (sensor drift is shared) instead of keeping its raw pose.
-        val matched = matchedPairs.toSet()
-        val links = pairs.filter { it !in matched }.map { (i, j) -> Match(i, j, corrections[i] - corrections[j], NEIGHBOUR_LINK) }
-        val step = solve(matches + links)
+        // Pairs with matched features are lined up from them; the rest by matching the overlap as a whole, once.
+        val featured = pairs.filter { (i, j) ->
+            tick()
+            featureMatch(i, j) != null
+        }
+        val featuredSet = featured.toSet()
+        var byPattern = pairs.filter { it !in featuredSet }.mapNotNull { (i, j) ->
+            tick()
+            matchPair(i, j)
+        }
+        pairsMatchedByFeatures = featured.size
+        pairsMatched = featured.size + byPattern.size
+        matchedPairs = featured + byPattern.map { it.i to it.j }
+        patternPairs = byPattern.map { it.i to it.j }.toSet()
+        if (pairsMatched == 0) return
+        if (featured.isEmpty()) {
+            applyStep(solve(byPattern + links(pairs, matchedPairs.toSet())))
+            return
+        }
+        // T-22: every matched feature is a direction that two shots must agree on. All shots are adjusted together so
+        // that they do, for all pairs at once (bundle adjustment of the rotations). Each round relinearises; a match far
+        // from what the rest agree on (a moving leg, a repeated floor pattern, a near object) counts less and less, with a
+        // scale that starts wide so shots far off at first are brought in instead of being written off. A pair whose
+        // matches as a whole still disagree afterwards was matched wrongly; it is dropped and the rest solved again.
+        var active = featured
+        rejectedPairs = emptySet()
+        for (pass in 0 until REJECT_PASSES) {
+            matchedPairs = active + byPattern.map { it.i to it.j }
+            for (round in 0 until BUNDLE_ROUNDS) {
+                tick()
+                val scale = Math.toRadians(max(ROBUST_SCALE_DEG, ROBUST_START_DEG / (1 shl round)))
+                val step = bundleStep(active, byPattern, links(pairs, matchedPairs.toSet()), scale)
+                applyStep(step)
+                // The overlap matches are not redone; what this step already applied is taken off them.
+                byPattern = byPattern.map { Match(it.i, it.j, it.delta - (step[it.j] - step[it.i]), it.weight) }
+            }
+            val wrong = active.filter { (i, j) -> pairResidualsDeg(i, j).let { it.isNotEmpty() && it[it.size / 2] > REJECT_DEG } }
+            if (wrong.isEmpty()) break
+            rejectedPairs = rejectedPairs + wrong
+            active = active - wrong.toSet()
+        }
+        pairsMatchedByFeatures = active.size
+        pairsMatched = active.size + byPattern.size
+        matchedPairs = active + byPattern.map { it.i to it.j }
+    }
+
+    /** Pairs whose features were matched but disagreed with the rest after alignment; reported, not used. */
+    private var rejectedPairs: Set<Pair<Int, Int>> = emptySet()
+
+    /** Sorted angles between the agreeing matched features of a pair at the current poses. */
+    private fun pairResidualsDeg(i: Int, j: Int): List<Double> {
+        val pair = featurePairs[i to j] ?: return emptyList()
+        val agree = pair.agree ?: return emptyList()
+        val px = pair.pixels
+        return (0 until px.size / 4).filter { agree[it] }.map {
+            RotationFit.angleDeg(
+                worldRay(i, px[4 * it].toDouble(), px[4 * it + 1].toDouble()),
+                worldRay(j, px[4 * it + 2].toDouble(), px[4 * it + 3].toDouble())
+            )
+        }.sorted()
+    }
+
+    /**
+     * T-19: an overlap too plain to match (a white ceiling, say) still links its two shots weakly, so a shot with no
+     * usable overlap follows its matched neighbours (sensor drift is shared) instead of keeping its raw pose.
+     */
+    private fun links(pairs: List<Pair<Int, Int>>, matched: Set<Pair<Int, Int>>): List<Match> =
+        pairs.filter { it !in matched }.map { (i, j) -> Match(i, j, corrections[i] - corrections[j], NEIGHBOUR_LINK) }
+
+    private fun applyStep(step: Array<Vec3>) {
         for (i in 0 until count) {
             rotations[i] = Rotations.multiply(Rotations.exp(step[i]), rotations[i])
             corrections[i] = corrections[i] + step[i]
         }
     }
+
+    /**
+     * One Gauss–Newton step over all shots' rotation corrections. A feature match's residual is the difference of its
+     * two world directions, d = Ri·a − Rj·b; turning shot i by a small ω changes Ri·a by ω × Ri·a. Overlap matches,
+     * links and the pull towards the sensor pose enter as in [solve], scaled to count like [PATTERN_EQUIVALENT] matches.
+     */
+    private fun bundleStep(featured: List<Pair<Int, Int>>, byPattern: List<Match>, links: List<Match>, scale: Double): Array<Vec3> {
+        val n = 3 * count
+        val h = Array(n) { DoubleArray(n) }
+        val g = DoubleArray(n)
+        fun addBlock(r: Int, c: Int, m: DoubleArray) {
+            for (p in 0..2) for (q in 0..2) h[3 * r + p][3 * c + q] += m[p * 3 + q]
+        }
+        for ((i, j) in featured) {
+            val pair = featurePairs[i to j] ?: continue
+            val agree = pair.agree ?: continue
+            val px = pair.pixels
+            for (k in agree.indices) {
+                if (!agree[k]) continue
+                val a = worldRay(i, px[4 * k].toDouble(), px[4 * k + 1].toDouble())
+                val b = worldRay(j, px[4 * k + 2].toDouble(), px[4 * k + 3].toDouble())
+                val d = a - b
+                // Soft-L1: full weight for small residuals, falling off as 1/|d| for large ones.
+                val w = 1 / sqrt(1 + (d dot d) / (scale * scale))
+                // d(ω) ≈ d − [a]× ωi + [b]× ωj
+                val ja = skew(a, -1.0)
+                val jb = skew(b, 1.0)
+                addBlock(i, i, normal(ja, ja, w))
+                addBlock(j, j, normal(jb, jb, w))
+                addBlock(i, j, normal(ja, jb, w))
+                addBlock(j, i, normal(jb, ja, w))
+                val dv = doubleArrayOf(d.x, d.y, d.z)
+                for (p in 0..2) {
+                    var si = 0.0
+                    var sj = 0.0
+                    for (q in 0..2) {
+                        si += ja[q * 3 + p] * dv[q]
+                        sj += jb[q * 3 + p] * dv[q]
+                    }
+                    g[3 * i + p] -= w * si
+                    g[3 * j + p] -= w * sj
+                }
+            }
+        }
+        // Pattern matches and links: weight·|ωj − ωi − Δ|²; prior: weight·|correction + ω|². Pattern matches that
+        // disagree with the rest also lose weight.
+        val pattern = byPattern.map {
+            val misfit = it.delta.length / scale
+            Match(it.i, it.j, it.delta, it.weight / sqrt(1 + misfit * misfit))
+        }
+        for (m in pattern + links) {
+            val w = m.weight * PATTERN_EQUIVALENT
+            for (p in 0..2) {
+                h[3 * m.i + p][3 * m.i + p] += w
+                h[3 * m.j + p][3 * m.j + p] += w
+                h[3 * m.i + p][3 * m.j + p] -= w
+                h[3 * m.j + p][3 * m.i + p] -= w
+            }
+            val dv = doubleArrayOf(m.delta.x, m.delta.y, m.delta.z)
+            for (p in 0..2) {
+                g[3 * m.j + p] += w * dv[p]
+                g[3 * m.i + p] -= w * dv[p]
+            }
+        }
+        for (i in 0 until count) {
+            val c = doubleArrayOf(corrections[i].x, corrections[i].y, corrections[i].z)
+            for (p in 0..2) {
+                val prior = POSE_PRIOR * PATTERN_EQUIVALENT
+                h[3 * i + p][3 * i + p] += prior
+                g[3 * i + p] -= prior * c[p]
+            }
+        }
+        val x = LinearSolver.solve(h, arrayOf(g))[0]
+        return Array(count) { Vec3(x[3 * it], x[3 * it + 1], x[3 * it + 2]) }
+    }
+
+    /** [sign]·[v]×, row-major: the matrix with ([v]×)·ω = v × ω. */
+    private fun skew(v: Vec3, sign: Double): DoubleArray =
+        doubleArrayOf(0.0, -v.z, v.y, v.z, 0.0, -v.x, -v.y, v.x, 0.0).also { m -> for (k in m.indices) m[k] *= sign }
+
+    /** w·Aᵀ·B for 3 × 3 row-major A and B. */
+    private fun normal(a: DoubleArray, b: DoubleArray, w: Double): DoubleArray = DoubleArray(9) { k ->
+        val r = k / 3
+        val c = k % 3
+        w * (a[r] * b[c] + a[3 + r] * b[3 + c] + a[6 + r] * b[6 + c])
+    }
+
+    // ---------------------------------------------------------------- feature matching (T-22)
+
+    /** Matched feature positions of a pair (xa, ya, xb, yb per match) and which matches agreed with the last fit. */
+    private class FeaturePair(val pixels: FloatArray) {
+        var agree: BooleanArray? = null
+    }
+
+    private val featurePoints = HashMap<Int, FloatArray>()
+    private val featurePairs = HashMap<Pair<Int, Int>, FeaturePair?>()
+    private var patternPairs: Set<Pair<Int, Int>> = emptySet()
+
+    /** Direction in device axes of pixel ([x], [y]) of shot [s], with the current focal-length correction. */
+    private fun deviceRay(s: Int, x: Double, y: Double): Vec3 {
+        val image = images[s]
+        val nx = 2 * (x + 0.5) / image.width - 1
+        val ny = 2 * (y + 0.5) / image.height - 1
+        return Vec3(nx * halfTanH, -ny * halfTanV, -1.0).normalized()
+    }
+
+    private fun worldRay(s: Int, x: Double, y: Double): Vec3 = RotationFit.apply(rotations[s], deviceRay(s, x, y))
+
+    /** Features of shot [from] that the current poses put inside shot [to], with a wide margin for sensor error. */
+    private fun overlapCandidates(from: Int, to: Int, points: FloatArray): IntArray {
+        val r = rotations[to]
+        val out = ArrayList<Int>()
+        for (k in 0 until points.size / 2) {
+            val w = worldRay(from, points[2 * k].toDouble(), points[2 * k + 1].toDouble())
+            val dz = r[2] * w.x + r[5] * w.y + r[8] * w.z
+            if (dz >= -1e-6) continue
+            val nx = (r[0] * w.x + r[3] * w.y + r[6] * w.z) / -dz / halfTanH
+            val ny = (r[1] * w.x + r[4] * w.y + r[7] * w.z) / -dz / halfTanV
+            if (abs(nx) < OVERLAP_MARGIN && abs(ny) < OVERLAP_MARGIN) out += k
+        }
+        return out.toIntArray()
+    }
+
+    /** Matched features of pair ([i], [j]), found once and kept; null when there are too few. */
+    private fun featurePair(i: Int, j: Int): FeaturePair? {
+        val source = features ?: return null
+        val key = i to j
+        if (key in featurePairs) return featurePairs[key]
+        val a = featurePoints.getOrPut(i) { source.points(i) }
+        val b = featurePoints.getOrPut(j) { source.points(j) }
+        val m = source.match(i, j, overlapCandidates(i, j, a), overlapCandidates(j, i, b))
+        val pair = if (m.size / 2 < MIN_FEATURE_INLIERS) {
+            null
+        } else {
+            FeaturePair(
+                FloatArray(m.size * 2) { k ->
+                    val n = k / 4
+                    when (k % 4) {
+                        0 -> a[2 * m[2 * n]]
+                        1 -> a[2 * m[2 * n] + 1]
+                        2 -> b[2 * m[2 * n + 1]]
+                        else -> b[2 * m[2 * n + 1] + 1]
+                    }
+                }
+            )
+        }
+        featurePairs[key] = pair
+        return pair
+    }
+
+    /** Rotation Δ that, applied to shot j, brings its matched features onto shot i's; null when too few agree. */
+    private fun featureMatch(i: Int, j: Int): Match? {
+        val pair = featurePair(i, j) ?: return null
+        val px = pair.pixels
+        val n = px.size / 4
+        val a = List(n) { worldRay(i, px[4 * it].toDouble(), px[4 * it + 1].toDouble()) }
+        val b = List(n) { worldRay(j, px[4 * it + 2].toDouble(), px[4 * it + 3].toDouble()) }
+        val (q, agree) = RotationFit.robust(b, a, FEATURE_TOLERANCE_DEG, RANSAC_ROUNDS, i * 1000L + j) ?: return null
+        val inliers = agree.count { it }
+        if (inliers < MIN_FEATURE_INLIERS || inliers < n * MIN_INLIER_SHARE) {
+            pair.agree = null
+            return null
+        }
+        val delta = Rotations.log(q)
+        if (Math.toDegrees(delta.length) > MAX_FEATURE_CORRECTION_DEG) return null
+        pair.agree = agree
+        return Match(i, j, delta, FEATURE_WEIGHT * min(1.0, inliers / FULL_WEIGHT_INLIERS))
+    }
+
+    /** Reports every neighbouring pair: how it was lined up and, with features, how far apart they still are. */
+    private fun measurePairs(): List<PairReport> = candidatePairs().map { (i, j) ->
+        val pair = featurePairs[i to j]
+        val agree = pair?.agree
+        when {
+            pair != null && agree != null -> {
+                val angles = pairResidualsDeg(i, j)
+                val method = if ((i to j) in rejectedPairs) "rejected" else "features"
+                PairReport(i, j, method, pair.pixels.size / 4, angles.size, percentile(angles, 0.5), percentile(angles, 0.75))
+            }
+            (i to j) in patternPairs -> PairReport(i, j, "pattern", pair?.pixels?.size?.div(4) ?: 0)
+            else -> PairReport(i, j, "none", pair?.pixels?.size?.div(4) ?: 0)
+        }
+    }
+
+    private fun percentile(sorted: List<Double>, p: Double): Double = if (sorted.isEmpty()) Double.NaN else sorted[((sorted.size - 1) * p).roundToInt()]
 
     /** Least-squares rotation step per shot: δj − δi = Δij for each match, plus a weak pull towards the sensor pose. */
     private fun solve(matches: List<Match>): Array<Vec3> {
@@ -912,6 +1169,24 @@ class SphereStitcher(
         private const val SEAM_SLOTS = 6
         private const val MASK_RADIUS = 3
         private const val LOW_RADIUS = 2
+
+        // Feature alignment (T-22). Candidates reach 1.5× past the frame edge, about 10° beyond it, for sensor error.
+        private const val OVERLAP_MARGIN = 1.5
+        private const val FEATURE_TOLERANCE_DEG = 1.5
+        private const val RANSAC_ROUNDS = 200
+        private const val MIN_FEATURE_INLIERS = 12
+        private const val MIN_INLIER_SHARE = 0.3
+        private const val MAX_FEATURE_CORRECTION_DEG = 20.0
+        private const val FEATURE_WEIGHT = 2.0
+        private const val FULL_WEIGHT_INLIERS = 40.0
+        private const val BUNDLE_ROUNDS = 10
+        private const val ROBUST_START_DEG = 8.0
+        private const val ROBUST_SCALE_DEG = 0.5
+        private const val REJECT_DEG = 2.0
+        private const val REJECT_PASSES = 3
+
+        // An overlap matched as a whole, a link or the pose prior counts like this many feature matches.
+        private const val PATTERN_EQUIVALENT = 10.0
     }
 }
 

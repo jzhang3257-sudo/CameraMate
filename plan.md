@@ -23,20 +23,23 @@ Keep this list short. Each team member should have no more than one or two activ
 
 | ID | Task | Implements | Owner | Issue / Branch |
 |----|------|------|-------|----------------|
+| T-22 | Align overlapping 360° shots using image features. During capture, prompt the user to return the lens to the starting position when overlapping previews disagree and wait briefly for automatic metering to settle. Validate these behaviors on team phones. | AC-15, AC-16 | Junkai Zhang | #27, `feature/T-22-feature-alignment` |
 | T-23 | AI Beautify (plan19's T-22): after confirmation, ask OpenRouter/Gemini for a strict region plan (smoothing/protect polygons, blemishes, strengths), render the plan locally with a detail-preserving guided filter and lip/eye/shaping, show a before/after preview with three strengths, save a separate 2048 px `_beautified` copy, and keep an On-device only fallback | AC-18, US-11 | Team | `feature/T-23-ai-beautify` |
 | T-24 | Lock the phone camera layout to portrait, animate compact controls to the grip, frame and save 4:3 photos with modes and shutter below the viewfinder, add a switchable horizon level next to the grid control, and start the entire area outside the shot black and gradually reveal the live scene when the phone is steady in light | Camera capture and composition guidance | Team | `features/T-24-camera-orientation-and-horizon-level` |
-| T-22 | Check parallax before each 360° auto-capture | AC-15, AC-16: before a shot is taken, the live preview is matched against the overlapping shots already taken, with tilt taken from the sensor; the shot is taken only when the leftover misalignment from the phone having moved is under about 1°, and otherwise the screen says which way to move back. Runs on the phone without ARCore. The 2026-11-18 phone set showed about 3–13 cm of movement between neighbouring shots (2.8° median misalignment) | Junkai Zhang | — |
+| T-30 | Unify app screens with the black camera theme and improve spacing and navigation in AI Enhance and AI Beautify | Camera and photo editing UI | Team | `feature/T-30-camera-theme-and-ai-layout` |
+| T-31 | Match captured selfies to the mirrored front-camera preview at all device rotations | Camera capture | Team | `feature/T-31-selfie-preview-mirroring` |
 | T-26 | Test the full 360° walk-in flow on the team's phones and fix stitching and viewer problems found | AC-15 to AC-17, QR-01 | Junkai Zhang | — |
 | T-27 | Make AI scoring give real, scene-specific advice and a Score → adjust → Score again loop: face checks (cut, in shadow, small) and phone tilt, advice built from the same result as the Better frame box, score change and a "take the shot" verdict, the box follows the phone and is drawn on scored photos; Live guidance is hidden | AC-05, AC-06, AC-11 | Chunyu Song | `feature/T-27-score-advice` |
 | T-28 | Improve camera usability and reliability: walk every screen with TalkBack, force failure cases, check that retry/return always work, and fix the bugs found | AC-12, AC-13, QR-03, QR-04 | Bowen Zheng | — |
 | T-29 | Finish AI Beautify (skin matrix, multiple faces, 12 MP save), update TESTING.md, and prepare the final demo flow | AC-18, QR-01, QR-02 | Jingqi Xu | — |
+| T-32 | Build walk-throughs that connect several 360° spots and validate the capture and navigation flow on phones. | AC-19 | Junkai Zhang | `feature/T-25-walk-through` |
 | T-33 | AI tips that explain a score: the user chooses Gemini in the cloud (OpenRouter, uploads the photo) or Gemma 4 E2B on the phone (LiteRT-LM, one-time 2.6 GB download verified by SHA-256); the model gets the score and Better frame box and only explains, tips that contradict the box are dropped, and the rule-based advice stays when AI is unavailable | AC-05, AC-06, AC-11 | Chunyu Song | `feature/T-33-ai-tips` |
 
 ## Next
 
 | ID | Task | Implements | Owner | Issue |
 |----|------|------------|-------|-------|
-| [T-xx] | [task] | [AC] | [owner] | — |
+| — | No queued task. | | | |
 
 T-23 is code-complete on its branch and its JVM tests pass. The AI region-plan contract, client, region rasterizer and local guided-filter renderer are implemented and a **live OpenRouter plan** has run on an arm64 emulator: Balanced `skinDifference 11.5`/variance 0.83, Strong 16.25/0.80, background ~0.7, preview 0.4–0.7 s, 2048 save 2.5 s. The first schema was too complex for Gemini and the hair protect region caused a forehead line; both are fixed (simplified provider schema, strict local validation; hair protect ignored). The prior GPUPixel path remains only as the On-device only fallback. A real phone (CPH2647) then ran the live flow and saved a 1268 × 2048 result (Balanced 11.7/variance 0.82; Strong 16.46/0.77; save 6.7 s). Before **Done**, the team still needs the skin matrix (deep/medium/light under warm/cool/low light), glasses/multiple faces, a 12 MP portrait save, a backend `/v1/beautify-advice` endpoint, and a TalkBack walk-through.
 

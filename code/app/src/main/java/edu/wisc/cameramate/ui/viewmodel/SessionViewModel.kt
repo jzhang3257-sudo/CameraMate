@@ -513,7 +513,7 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     var previousViewScoreAt: Long? = null
 
     /* Generated with the assistance of Anthropic Claude */
-    /** On-device Gemma explanation of [shotScore] (T-30); transient, it is redone after the activity is recreated. */
+    /** On-device Gemma explanation of [shotScore] (T-33); transient, it is redone after the activity is recreated. */
     var aiState: AiExplainState = AiExplainState.Idle
 
     /** True when AI tips can be offered at all: on this phone, in the cloud, or both. */

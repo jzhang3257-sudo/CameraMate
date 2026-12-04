@@ -1,10 +1,10 @@
 /* Generated with the assistance of Anthropic Claude */
 package edu.wisc.cameramate.ui.viewmodel
 
-/** Which model explains a score (T-30): Gemma on the phone, or Gemini in the cloud after the user chose it. */
+/** Which model explains a score (T-33): Gemma on the phone, or Gemini in the cloud after the user chose it. */
 enum class AiEngine { DEVICE, CLOUD }
 
-/** Where the AI explanation of the current score is (T-30). */
+/** Where the AI explanation of the current score is (T-33). */
 sealed interface AiExplainState {
     data object Idle : AiExplainState
 

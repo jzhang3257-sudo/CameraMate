@@ -1,4 +1,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="shots" path="shots/" />
     <files-path name="panoramas" path="panoramas/" />
+    <!-- Shot and walk-through ZIPs for the share sheet; removed by PanoramaExport.clean after a few hours. -->
+    <cache-path name="exports" path="exports/" />
 </paths>

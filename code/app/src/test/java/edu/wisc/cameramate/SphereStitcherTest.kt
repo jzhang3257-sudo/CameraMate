@@ -4,7 +4,9 @@ package edu.wisc.cameramate
 import edu.wisc.cameramate.data.local.PanoramaXmp
 import edu.wisc.cameramate.domain.logic.PhoneOrientation
 import edu.wisc.cameramate.domain.logic.RgbImage
+import edu.wisc.cameramate.domain.logic.RotationFit
 import edu.wisc.cameramate.domain.logic.Rotations
+import edu.wisc.cameramate.domain.logic.ShotFeatures
 import edu.wisc.cameramate.domain.logic.SpherePlanner
 import edu.wisc.cameramate.domain.logic.SphereStitcher
 import edu.wisc.cameramate.domain.logic.StitchShot
@@ -219,6 +221,116 @@ class SphereStitcherTest {
         assertEquals(0, stitcher.pairsMatched)
         assertEquals(1.0, stitcher.focalScale, 1e-9)
         truth.indices.forEach { assertEquals(0.0, stitcher.correction(it).length, 1e-9) }
+    }
+
+    /**
+     * Features as a phone would find them: fixed points on the sphere seen through each shot's true pose, with every
+     * [strayEvery]-th match paired with a wrong point. Shots are 300 × 400 pixels, as in [shots].
+     */
+    private class SceneFeatures(
+        private val truth: List<DoubleArray>,
+        tanH: Double,
+        tanV: Double,
+        strayEvery: Int,
+        /** A pair whose matches all agree with a wrong turn of 10°, like a repeated floor pattern. */
+        private val wrongPair: Pair<Int, Int>? = null
+    ) : ShotFeatures {
+        private val points: List<FloatArray>
+        private val ids: List<IntArray>
+        private val stray = strayEvery
+
+        init {
+            val random = java.util.Random(21)
+            val world = List(6000) { Vec3(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()).normalized() }
+            val turn = Rotations.exp(Vec3(0.0, 0.0, Math.toRadians(10.0)))
+            fun project(r: DoubleArray, w: Vec3): Pair<Float, Float>? {
+                val dx = r[0] * w.x + r[3] * w.y + r[6] * w.z
+                val dy = r[1] * w.x + r[4] * w.y + r[7] * w.z
+                val dz = r[2] * w.x + r[5] * w.y + r[8] * w.z
+                if (dz >= 0) return null
+                val nx = dx / -dz / tanH
+                val ny = -dy / -dz / tanV
+                return if (abs(nx) >= 1 || abs(ny) >= 1) null else ((nx + 1) * 150 - 0.5).toFloat() to ((ny + 1) * 200 - 0.5).toFloat()
+            }
+            val seen = truth.mapIndexed { s, r ->
+                val real = world.indices.mapNotNull { id -> project(r, world[id])?.let { Triple(id, it.first, it.second) } }
+                // The second shot of the wrong pair also "sees" every world point turned by 10°, under id −1 − id.
+                val fake = if (s == wrongPair?.second) {
+                    world.indices.mapNotNull { id -> project(r, RotationFit.apply(turn, world[id]))?.let { Triple(-1 - id, it.first, it.second) } }
+                } else {
+                    emptyList()
+                }
+                real + fake
+            }
+            points = seen.map { list -> FloatArray(list.size * 2) { if (it % 2 == 0) list[it / 2].second else list[it / 2].third } }
+            ids = seen.map { list -> IntArray(list.size) { list[it].first } }
+        }
+
+        override fun points(index: Int) = points[index]
+
+        override fun match(a: Int, b: Int, candidatesA: IntArray, candidatesB: IntArray): IntArray {
+            val wrong = (a to b) == wrongPair
+            val inB = candidatesB.filter { (ids[b][it] < 0) == wrong }.associateBy { if (wrong) -1 - ids[b][it] else ids[b][it] }
+            val out = ArrayList<Int>()
+            candidatesA.forEachIndexed { n, k ->
+                val l = inB[ids[a][k]] ?: return@forEachIndexed
+                out += k
+                // A stray match: right feature in a, some other feature of b.
+                out += if (n % stray == 0) candidatesB[(n * 7919) % candidatesB.size] else l
+            }
+            return out.toIntArray()
+        }
+    }
+
+    @Test
+    fun rotationFitTurnsDirectionsOntoTheirMatchesAndIgnoresStrayOnes() {
+        val r = Rotations.exp(Vec3(0.1, -0.05, 0.2))
+        val random = java.util.Random(3)
+        val from = List(40) { Vec3(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()).normalized() }
+        val to = from.mapIndexed { k, v ->
+            if (k % 4 == 0) Vec3(random.nextGaussian(), random.nextGaussian(), random.nextGaussian()).normalized() else RotationFit.apply(r, v)
+        }
+        val (fitted, agree) = checkNotNull(RotationFit.robust(from, to, 0.5, 200, 1))
+        assertEquals(30, agree.count { it })
+        assertTrue(Math.toDegrees(Rotations.log(Rotations.multiply(fitted, Rotations.transpose(r))).length) < 1e-6)
+    }
+
+    @Test
+    fun featuresLineUpShotsWhoseOverlapsAreTooPlainForPatternMatching() {
+        val truth = truePoses()
+        // Several degrees off, as the 2026-11-18 and 2026-11-19 phone sets were, and beyond what the overlap search covers.
+        val noise = perturbations(truth.size, 8.0, 13)
+        val given = truth.indices.map { Rotations.multiply(Rotations.exp(noise[it]), truth[it]) }
+        val tanH = tan(Math.toRadians(fov.horizontalDeg / 2))
+        val tanV = tan(Math.toRadians(fov.verticalDeg / 2))
+        val features = SceneFeatures(truth, tanH, tanV, strayEvery = 5)
+        val stitcher = SphereStitcher(shots(Scene(5, flat = true), truth, given), fov, outWidth = 512, features = features)
+        assertTrue("perturbation should be visible before alignment", spreadDeg(given, truth) > 4.0)
+        stitcher.align()
+        assertTrue("most pairs should be lined up by features", stitcher.pairsMatchedByFeatures >= stitcher.pairsTried * 0.7)
+        val spread = spreadDeg(truth.indices.map { stitcher.rotation(it) }, truth)
+        assertTrue("pose error after alignment was $spread°", spread < 0.1)
+        val reports = stitcher.pairReports.filter { it.method == "features" }
+        assertTrue(reports.isNotEmpty())
+        reports.forEach { assertTrue("pair ${it.first}-${it.second} still ${it.upperQuartileDeg}° apart", it.upperQuartileDeg < 0.1) }
+    }
+
+    @Test
+    fun aPairMatchedConsistentlyButWronglyIsDroppedAndTheRestStillLineUp() {
+        val truth = truePoses()
+        val noise = perturbations(truth.size, 3.0, 17)
+        val given = truth.indices.map { Rotations.multiply(Rotations.exp(noise[it]), truth[it]) }
+        val tanH = tan(Math.toRadians(fov.horizontalDeg / 2))
+        val tanV = tan(Math.toRadians(fov.verticalDeg / 2))
+        val probe = SphereStitcher(shots(Scene(5, flat = true), truth, given), fov, outWidth = 512, features = SceneFeatures(truth, tanH, tanV, 5))
+        probe.align()
+        val wrong = probe.pairReports.first { it.method == "features" }.let { it.first to it.second }
+        val features = SceneFeatures(truth, tanH, tanV, strayEvery = 5, wrongPair = wrong)
+        val stitcher = SphereStitcher(shots(Scene(5, flat = true), truth, given), fov, outWidth = 512, features = features)
+        stitcher.align()
+        assertEquals("rejected", stitcher.pairReports.first { (it.first to it.second) == wrong }.method)
+        val spread = spreadDeg(truth.indices.map { stitcher.rotation(it) }, truth)
+        assertTrue("pose error after alignment was $spread°", spread < 0.1)
     }
 
     @Test

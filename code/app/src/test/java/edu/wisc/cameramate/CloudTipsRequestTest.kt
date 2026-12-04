@@ -9,7 +9,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** T-30: the cloud tips request sends one JPEG and the prompt to the pinned model over HTTPS. */
+/** T-33: the cloud tips request sends one JPEG and the prompt to the pinned model over HTTPS. */
 class CloudTipsRequestTest {
     @Test
     fun requestCarriesModelPromptAndImage() {

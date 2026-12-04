@@ -13,6 +13,7 @@ import edu.wisc.cameramate.domain.logic.AimState
 import edu.wisc.cameramate.domain.logic.PhoneOrientation
 import edu.wisc.cameramate.domain.model.FieldOfView
 import edu.wisc.cameramate.domain.model.SphereTarget
+import edu.wisc.cameramate.ui.CameraPalette
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.min
@@ -68,12 +69,12 @@ class SphereGuideOverlay(context: Context) : View(context) {
                 if (x < -50 || y < -50 || x > viewWidth + 50 || y > viewHeight + 50) return@forEach
                 when {
                     target.index in captured -> {
-                        fill.color = Color.argb(200, 8, 127, 117)
+                        fill.color = Color.argb(200, 255, 255, 255)
                         canvas.drawCircle(x, y, 9 * dotScale, fill)
                     }
                     target.index == next?.index -> {
-                        fill.color = Color.rgb(255, 202, 40)
-                        stroke.color = Color.rgb(255, 202, 40)
+                        fill.color = CameraPalette.accent
+                        stroke.color = CameraPalette.accent
                         canvas.drawCircle(x, y, 7 * dotScale, fill)
                         canvas.drawCircle(x, y, 17 * dotScale, stroke)
                     }
@@ -92,7 +93,7 @@ class SphereGuideOverlay(context: Context) : View(context) {
         }
         stroke.color = when (aim) {
             AimState.CAPTURE -> Color.rgb(76, 217, 100)
-            AimState.HOLD_STILL -> Color.rgb(255, 202, 40)
+            AimState.HOLD_STILL -> CameraPalette.accent
             else -> Color.WHITE
         }
         canvas.drawCircle(cx.toFloat(), cy.toFloat(), 24 * density, stroke)
@@ -112,7 +113,7 @@ class SphereGuideOverlay(context: Context) : View(context) {
             lineTo(x + (cos(angle - 2.5) * size).toFloat(), y + (sin(angle - 2.5) * size).toFloat())
             close()
         }
-        fill.color = Color.rgb(255, 202, 40)
+        fill.color = CameraPalette.accent
         canvas.drawPath(path, fill)
     }
 }

@@ -2,12 +2,17 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Background 360° stitching runs as a foreground service with a progress notification. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
     <application android:theme="@style/AppTheme" android:label="CameraMate"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false" android:supportsRtl="true" android:usesCleartextTraffic="false">
-        <!-- T-30: optional GPU libraries for on-device Gemma (LiteRT-LM); the app falls back to CPU without them. -->
+        <!-- T-33: optional GPU libraries for on-device Gemma (LiteRT-LM); the app falls back to CPU without them. -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <activity android:name=".ui.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
@@ -25,6 +30,20 @@
         <activity android:name=".ui.panorama.PanoramaViewerActivity" android:exported="false"
             android:screenOrientation="portrait" android:label="@string/viewer_title"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+        <!-- T-32: walk-through viewer; floor markers assume portrait like the 360° viewer. -->
+        <activity android:name=".ui.panorama.TourViewerActivity" android:exported="false"
+            android:screenOrientation="portrait" android:label="@string/tour_title"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+        <!-- The 360° album: every shot set and walk-through on the phone, with the background stitching queue. -->
+        <activity android:name=".ui.panorama.PanoramaLibraryActivity" android:exported="false"
+            android:screenOrientation="portrait" android:label="@string/album_title"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+        <activity android:name=".ui.panorama.SphereSetActivity" android:exported="false"
+            android:screenOrientation="portrait" android:label="@string/album_title"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+        <!-- WorkManager's foreground service for the stitching queue (mediaProcessing on Android 15+, dataSync before). -->
+        <service android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync|mediaProcessing" tools:node="merge" />
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files"
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />

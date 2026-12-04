@@ -38,12 +38,15 @@ class SpherePanoramaTest {
         )
     }
 
-    /** True when every direction on a 3° grid falls inside at least one planned frame shrunk to [shrink] of its FOV. */
-    private fun coversSphere(fov: FieldOfView, shrink: Double): Boolean {
+    /**
+     * True when every direction on a 3° grid up to [maxPitch] above and below the horizon falls inside at least one
+     * planned frame shrunk to [shrink] of its FOV.
+     */
+    private fun coversSphere(fov: FieldOfView, shrink: Double, maxPitch: Int = 90): Boolean {
         val frames = SpherePlanner.plan(fov).map { pose(it.yawDeg, it.pitchDeg) }
         val halfH = tan(Math.toRadians(fov.horizontalDeg * shrink / 2))
         val halfV = tan(Math.toRadians(fov.verticalDeg * shrink / 2))
-        for (pitch in -90..90 step 3) {
+        for (pitch in -maxPitch..maxPitch step 3) {
             for (yaw in 0 until 360 step 3) {
                 val d = PhoneOrientation.direction(yaw.toDouble(), pitch.toDouble())
                 val seen = frames.any { r ->
@@ -57,22 +60,25 @@ class SpherePanoramaTest {
     }
 
     @Test
-    fun planCoversTheWholeSphereWithOverlapForCommonLenses() {
+    fun planCoversAllButThePolesWithOverlapForCommonLenses() {
         listOf(FieldOfView(40.0, 52.0), FieldOfView(50.0, 64.0), FieldOfView(56.0, 72.0), FieldOfView(85.0, 105.0)).forEach {
-            // Shrinking each frame to 85 % still covers everything, so neighbouring shots overlap.
-            assertTrue("coverage for $it", coversSphere(it, 0.85))
+            // Shrinking each frame to 85 % still covers everything up to 66° up and down, so neighbouring shots overlap;
+            // the caps around the poles are filled after stitching.
+            assertTrue("coverage for $it", coversSphere(it, 0.85, maxPitch = 66))
         }
+        // An ultra-wide lens reaches the poles anyway.
+        assertTrue(coversSphere(FieldOfView(85.0, 105.0), 1.0))
     }
 
     @Test
-    fun planHasRingsPlusStraightUpAndDown() {
+    fun planHasRingsAndNoShotStraightUpOrDown() {
         val main = SpherePlanner.plan(FieldOfView(50.0, 64.0))
-        assertEquals(29, main.size)
+        assertEquals(27, main.size)
         assertEquals(11, main.count { it.pitchDeg == 0.0 })
-        assertEquals(1, main.count { it.pitchDeg == 90.0 })
-        assertEquals(1, main.count { it.pitchDeg == -90.0 })
+        // Straight down would show the photographer's legs and feet.
+        assertTrue(main.none { it.isPole })
         assertEquals(main.indices.toList(), main.map { it.index })
-        assertEquals(19, SpherePlanner.plan(FieldOfView(85.0, 105.0)).size)
+        assertEquals(17, SpherePlanner.plan(FieldOfView(85.0, 105.0)).size)
         assertTrue(main.all { it.yawDeg >= -180.0 && it.yawDeg < 180.0 })
     }
 
@@ -169,11 +175,19 @@ class SpherePanoramaTest {
     }
 
     @Test
+    fun turnBetweenPosesCountsAnyAxis() {
+        assertEquals(0.0, PhoneOrientation.turnDeg(pose(30.0, 10.0), pose(30.0, 10.0)), 0.05)
+        assertEquals(4.0, PhoneOrientation.turnDeg(pose(30.0, 0.0), pose(34.0, 0.0)), 1e-3)
+        assertEquals(3.0, PhoneOrientation.turnDeg(pose(30.0, 0.0), pose(30.0, 3.0)), 1e-3)
+    }
+
+    @Test
     fun manifestDescribesCameraTargetsAndShots() {
         val targets = SpherePlanner.plan(FieldOfView(50.0, 64.0))
         val info = PanoramaCameraInfo(FieldOfView(50.0, 64.0), true, 0.6, true, false, 12.5)
         val shot = SphereShot(targets[0], PanoramaStorage.shotFileName(targets[0]), ShotPose(0.5, -1.0, 2.0, List(9) { it.toFloat() }), 1000)
-        val json = PanoramaStorage.manifest(info, targets, listOf(shot))
+        val timed = SphereShot(targets[1], PanoramaStorage.shotFileName(targets[1]), shot.pose, 2000, shutterDelayMillis = 180, turnBeforeShutterDeg = 3.5)
+        val json = PanoramaStorage.manifest(info, targets, listOf(shot, timed))
         assertEquals(PanoramaStorage.FORMAT_VERSION, json.getInt("version"))
         assertFalse(json.getBoolean("complete"))
         assertEquals(12.5, json.getDouble("startYawDeg"), 1e-9)
@@ -183,6 +197,35 @@ class SpherePanoramaTest {
         val saved = json.getJSONArray("shots").getJSONObject(0)
         assertEquals("shot_00.jpg", saved.getString("file"))
         assertEquals(9, saved.getJSONArray("rotationMatrix").length())
+        // T-22: shutter timing is recorded only when the camera reported the start of the exposure.
+        assertFalse(saved.has("shutterDelayMillis"))
+        val savedTimed = json.getJSONArray("shots").getJSONObject(1)
+        assertEquals(180, savedTimed.getLong("shutterDelayMillis"))
+        assertEquals(3.5, savedTimed.getDouble("turnBeforeShutterDeg"), 1e-9)
         assertTrue(PanoramaStorage.manifest(info, targets.take(1), listOf(shot)).getBoolean("complete"))
+    }
+
+    @Test
+    fun rotatingTheYawKeepsPitchAndRoll() {
+        // A set continued after lining up again: a sensor offset of 40° is taken out of every new shot's pose.
+        val raw = pose(70.0, 20.0)
+        val turned = PhoneOrientation.rotateYaw(raw, 40.0)
+        val axis = PhoneOrientation.cameraAxis(turned)
+        assertEquals(30.0, PhoneOrientation.yawDeg(axis), 1e-3)
+        assertEquals(20.0, PhoneOrientation.pitchDeg(axis), 1e-3)
+        assertEquals(PhoneOrientation.rollDeg(raw), PhoneOrientation.rollDeg(turned), 1e-3)
+        assertEquals(0.0, PhoneOrientation.turnDeg(PhoneOrientation.rotateYaw(turned, -40.0), raw), 0.05)
+    }
+
+    @Test
+    fun aSavedManifestReadsBackAsTheSameSession() {
+        val targets = SpherePlanner.plan(FieldOfView(50.0, 64.0))
+        val info = PanoramaCameraInfo(FieldOfView(50.0, 64.0), true, 0.6, false, false, -33.0)
+        val shot = SphereShot(targets[2], PanoramaStorage.shotFileName(targets[2]), ShotPose(10.0, -2.0, 1.0, List(9) { it.toFloat() }), 1000)
+        val timed = SphereShot(targets[3], PanoramaStorage.shotFileName(targets[3]), shot.pose, 2000, shutterDelayMillis = 120, turnBeforeShutterDeg = 1.5)
+        val session = PanoramaStorage.parseSession(PanoramaStorage.manifest(info, targets, listOf(shot, timed)))
+        assertEquals(info, session.camera)
+        assertEquals(targets, session.targets)
+        assertEquals(listOf(shot, timed), session.shots)
     }
 }

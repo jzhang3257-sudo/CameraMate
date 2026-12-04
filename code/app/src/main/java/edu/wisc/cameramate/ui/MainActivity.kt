@@ -51,6 +51,7 @@ import edu.wisc.cameramate.domain.logic.ScoreLoop
 import edu.wisc.cameramate.domain.logic.LensGeometry
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
+import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.ShotScore
 import edu.wisc.cameramate.image.GpupixelBeautifier
 import edu.wisc.cameramate.image.ImagePipeline
@@ -149,6 +150,7 @@ class MainActivity : ComponentActivity() {
     private var ready = false
     private var busy = false
     private var work: Job? = null
+    private var tapFocusJob: Job? = null
     private var binding: Job? = null
 
     private lateinit var photoComparison: edu.wisc.cameramate.ui.photo.PhotoComparison
@@ -179,7 +181,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         camera = CameraSession(this)
-        // T-30: offer the on-device AI only on phones with enough memory; the model check reads two small file facts.
+        // T-33: offer the on-device AI only on phones with enough memory; the model check reads two small file facts.
         session.aiDeviceSupported = GemmaExplainer.deviceCanRun(this)
         session.aiSupported = session.aiDeviceSupported || cloudTips.available
         session.aiModelReady = GemmaExplainers.store(this).isReady()
@@ -321,6 +323,7 @@ class MainActivity : ComponentActivity() {
         val cameraWasReady = ready
         ready = false
         if (busy) session.message = "Paused. Your photo and previous edit are safe. Try again when ready."
+        stopTapFocus()
         work?.cancel()
         strengthJob?.cancel()
         cancelScoring()
@@ -397,12 +400,7 @@ class MainActivity : ComponentActivity() {
                         session.fixBefore = null
                     }
                 },
-                focus = { point ->
-                    cameraAction("Focusing...") {
-                        session.focusStatus = "Tap focus: ${camera.focus(screen.preview, screen.toPreviewPoint(point)).replace('_', ' ')}"
-                        screen.overlay.showFocus(point, session.focusStatus)
-                    }
-                },
+                focus = ::tapFocus,
                 flip = ::flipCamera,
                 flash = {
                     if (ready && !busy) {
@@ -594,7 +592,7 @@ class MainActivity : ComponentActivity() {
         val generation = camera.generation
         val settings = camera.effective
         if (photo != null || !session.liveGuidance) session.message = getString(R.string.score_running)
-        // T-30: the scorer recycles the frame, so keep a small copy for the on-device AI explanation.
+        // T-33: the scorer recycles the frame, so keep a small copy for the on-device AI explanation.
         val explainCopy = frame?.let { scaledCopy(it) }
         scoringModel.score(
             scorer = ShotScorers.get(this),
@@ -648,7 +646,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * T-30: the AI tips button. Cancels what is running; otherwise asks which engine to use (first time), downloads
+     * T-33: the AI tips button. Cancels what is running; otherwise asks which engine to use (first time), downloads
      * the on-device model after a yes, or explains the score.
      */
     private fun onAiAction() {
@@ -788,7 +786,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showScore(result: ShotScore, settings: CameraAdjustments, photo: File?, recordHistory: Boolean) {
-        // T-30: tips belong to one score; a running download keeps going.
+        // T-33: tips belong to one score; a running download keeps going.
         aiExplain?.cancel()
         if (!session.aiState.downloading) session.aiState = AiExplainState.Idle
         if (photo == null) {
@@ -1012,6 +1010,27 @@ class MainActivity : ComponentActivity() {
         session.canFlip = camera.hasCamera(if (session.lensFacing == CameraSelector.LENS_FACING_BACK) 0 else 1)
     }
 
+    private fun tapFocus(point: FocusPoint) {
+        if (!ready || busy || session.saving) return
+        tapFocusJob?.cancel()
+        val generation = camera.generation
+        val previewPoint = screen.toPreviewPoint(point)
+        screen.overlay.showFocus(point, "")
+        tapFocusJob = lifecycleScope.launch {
+            val status = camera.focus(screen.preview, previewPoint, fromTap = true)
+            if (!ready || camera.generation != generation) return@launch
+            session.focusStatus = "Tap focus: ${status.replace('_', ' ')}"
+            screen.overlay.showFocus(point, if (status == "focused") getString(R.string.focus_confirmed) else "", 850)
+        }
+    }
+
+    private fun stopTapFocus() {
+        if (tapFocusJob == null) return
+        tapFocusJob?.cancel()
+        tapFocusJob = null
+        screen.overlay.showFocus(null, "")
+    }
+
     private fun cameraAction(message: String, action: suspend () -> Unit) {
         if (!ready) return
         runWork(message) {
@@ -1030,6 +1049,7 @@ class MainActivity : ComponentActivity() {
         if (!ready || busy || session.saving) return
         val target = if (session.lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
         if (!camera.hasCamera(target)) return
+        stopTapFocus()
         camera.close()
         ready = false
         session.lensFacing = target
@@ -1242,6 +1262,7 @@ class MainActivity : ComponentActivity() {
 
     private fun runWork(message: String, operation: suspend () -> Unit) {
         if (busy || session.saving || work?.isCompleted == false) return
+        stopTapFocus()
         busy = true
         session.message = message
         render()
@@ -1288,7 +1309,7 @@ class MainActivity : ComponentActivity() {
         const val TAG = "CameraMate"
         const val RESULT_KIND = "ON_DEVICE_FRAMESENSE"
 
-        /** Longest edge of the image given to the on-device AI (T-30). */
+        /** Longest edge of the image given to the on-device AI (T-33). */
         const val AI_IMAGE_EDGE = 768
         const val AI_ENGINE_KEY = "aiEngine"
     }

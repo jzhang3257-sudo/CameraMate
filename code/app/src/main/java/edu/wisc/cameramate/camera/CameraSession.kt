@@ -46,6 +46,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val FOCUS_TIMEOUT_MILLIS = 5000L
+private const val TAP_FOCUS_FEEDBACK_MILLIS = 1200L
 private const val FOCUS_AUTO_CANCEL_SECONDS = 15L
 private const val FOCUS_RELEASE_TIMEOUT_MILLIS = 1500L
 
@@ -190,6 +191,7 @@ class CameraSession(private val context: Context) {
 
     suspend fun takePhoto(file: File, view: PreviewView, frame: Rect, captureRotation: Int?) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
+        val mirrorSelfie = lensFacing == CameraSelector.LENS_FACING_FRONT
         useCase.targetRotation = captureRotation ?: view.display?.rotation ?: Surface.ROTATION_0
         val viewToSensor = Matrix()
         check(view.sensorToViewTransform?.invert(viewToSensor) == true && !frame.isEmpty) { "Preview is not ready." }
@@ -236,12 +238,7 @@ class CameraSession(private val context: Context) {
                     ExifInterface.TAG_FLASH, ExifInterface.TAG_WHITE_BALANCE)) {
                     source.getAttribute(tag)?.let { exif.setAttribute(tag, it) }
                 }
-                val orientation = when (shot.rotation) {
-                    90 -> ExifInterface.ORIENTATION_ROTATE_90
-                    180 -> ExifInterface.ORIENTATION_ROTATE_180
-                    270 -> ExifInterface.ORIENTATION_ROTATE_270
-                    else -> ExifInterface.ORIENTATION_NORMAL
-                }
+                val orientation = captureExifOrientation(shot.rotation, mirrorSelfie)
                 exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
                 exif.saveAttributes()
             } finally { bitmap.recycle() }
@@ -249,9 +246,10 @@ class CameraSession(private val context: Context) {
     }
     /**
      * Focuses at normalized view coordinates. Letterbox points return `unsupported`;
-     * an unavailable preview or timeout returns `unconfirmed`. Metering expires after 15 seconds.
+     * an unavailable preview or timeout returns `unconfirmed`. A tap stops waiting for feedback sooner;
+     * CameraX can still finish the request or replace it with the next tap.
      */
-    suspend fun focus(view: PreviewView, point: FocusPoint): String {
+    suspend fun focus(view: PreviewView, point: FocusPoint, fromTap: Boolean = false): String {
         val active = camera ?: return "unconfirmed"
         if (!listOf(point.x, point.y).all { it.isFinite() && it in 0.0..1.0 }) return "unsupported"
         if (!canMeter(view)) return "unconfirmed"
@@ -268,17 +266,17 @@ class CameraSession(private val context: Context) {
         ).setAutoCancelDuration(FOCUS_AUTO_CANCEL_SECONDS, TimeUnit.SECONDS).build()
         if (!active.cameraInfo.isFocusMeteringSupported(action)) return "unsupported"
         return try {
-            val outcome = withTimeout(FOCUS_TIMEOUT_MILLIS) {
+            val outcome = withTimeout(if (fromTap) TAP_FOCUS_FEEDBACK_MILLIS else FOCUS_TIMEOUT_MILLIS) {
                 active.cameraControl.startFocusAndMetering(action).await()
             }
             if (outcome.isFocusSuccessful) "focused" else "not_focused"
         } catch (_: TimeoutCancellationException) {
-            // Drop the still-running request so a late result cannot lock focus unexpectedly.
-            releaseMetering(active)
+            // Compose must release a timed-out lock. A short tap-feedback deadline leaves AF running.
+            if (!fromTap) releaseMetering(active)
             "unconfirmed"
         } catch (e: CancellationException) {
-            // Release the focus lock before propagating, otherwise the next capture inherits it.
-            releaseMetering(active)
+            // Canceling a tap's observer must not clear a newer tap's metering request.
+            if (!fromTap) releaseMetering(active)
             throw e
         } catch (_: Exception) {
             "not_focused"
@@ -509,4 +507,12 @@ class CameraSession(private val context: Context) {
             ImageCapture.FLASH_MODE_AUTO
         )
     }
+}
+
+// Match the preview by reflecting the upright image, after applying the sensor rotation.
+internal fun captureExifOrientation(rotation: Int, mirror: Boolean): Int = when (rotation) {
+    90 -> if (mirror) ExifInterface.ORIENTATION_TRANSPOSE else ExifInterface.ORIENTATION_ROTATE_90
+    180 -> if (mirror) ExifInterface.ORIENTATION_FLIP_VERTICAL else ExifInterface.ORIENTATION_ROTATE_180
+    270 -> if (mirror) ExifInterface.ORIENTATION_TRANSVERSE else ExifInterface.ORIENTATION_ROTATE_270
+    else -> if (mirror) ExifInterface.ORIENTATION_FLIP_HORIZONTAL else ExifInterface.ORIENTATION_NORMAL
 }

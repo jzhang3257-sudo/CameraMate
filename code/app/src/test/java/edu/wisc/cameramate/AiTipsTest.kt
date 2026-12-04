@@ -13,7 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** T-30: the Gemma prompt carries the app's own direction, and tips that disagree with the box are dropped. */
+/** T-33: the Gemma prompt carries the app's own direction, and tips that disagree with the box are dropped. */
 class AiTipsTest {
     private fun score(moves: List<MoveHint>, box: NormalizedBox?, forPhoto: Boolean = false) = ShotScore(
         overall = 6.0,

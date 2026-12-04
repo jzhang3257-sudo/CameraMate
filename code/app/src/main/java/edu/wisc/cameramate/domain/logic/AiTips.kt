@@ -7,7 +7,7 @@ import edu.wisc.cameramate.domain.model.ShotScore
 import java.util.Locale
 
 /**
- * The on-device Gemma explanation of a score (T-30). The score and the Better frame box stay the single source of
+ * The on-device Gemma explanation of a score (T-33). The score and the Better frame box stay the single source of
  * direction: the prompt hands them to the model and asks only for reasons and scene-specific tips, and [filter]
  * drops any tip that still points another way, so the explanation can never disagree with the box.
  */

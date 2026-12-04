@@ -102,7 +102,7 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
-        // T-30: LiteRT-LM is compiled with Kotlin 2.4 metadata; Google's AI Edge Gallery builds it with
+        // T-33: LiteRT-LM is compiled with Kotlin 2.4 metadata; Google's AI Edge Gallery builds it with
         // Kotlin 2.2 the same way, skipping only the metadata version check.
         freeCompilerArgs += "-Xskip-metadata-version-check"
     }
@@ -149,12 +149,14 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.5.3")
     implementation("androidx.camera:camera-lifecycle:1.5.3")
     implementation("androidx.camera:camera-view:1.5.3")
+    // Background 360° stitching queue that survives a closed screen and a restarted process.
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.30.0")
-    // T-30: on-device Gemma explanation (Apache-2.0). 0.18.1 is the version Google's AI Edge Gallery ships.
+    // T-33: on-device Gemma explanation (Apache-2.0). 0.18.1 is the version Google's AI Edge Gallery ships.
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
     // GPUPixel beauty engine (Apache-2.0, arm64/armeabi-v7a). The emulator x86_64 build falls back to the CPU path.
     implementation(files("libs/gpupixel-release.aar"))

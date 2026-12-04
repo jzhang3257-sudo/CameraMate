@@ -56,11 +56,11 @@ object DirectAiRequest {
     }
 
     /* Generated with the assistance of Anthropic Claude */
-    /** Model for the cloud explanation of a score (T-30); checked on OpenRouter on 2026-12-04. */
+    /** Model for the cloud explanation of a score (T-33); checked on OpenRouter on 2026-12-04. */
     const val TIPS_MODEL = "google/gemini-3.1-flash-lite"
 
     /**
-     * Cloud explanation of an on-device score (T-30): one bounded photo plus the [prompt] built by
+     * Cloud explanation of an on-device score (T-33): one bounded photo plus the [prompt] built by
      * [edu.wisc.cameramate.domain.logic.AiTips.prompt]; the answer is plain text tips, filtered on the phone.
      */
     fun createTips(jpeg: ByteArray, prompt: String, key: String): Request {

@@ -1,5 +1,6 @@
 package edu.wisc.cameramate.ui.camera
 
+import edu.wisc.cameramate.ui.CameraPalette
 import edu.wisc.cameramate.R
 import android.content.Context
 import android.graphics.Canvas
@@ -44,7 +45,7 @@ internal class CameraModeStrip(context: Context) : LinearLayout(context) {
             val item = getChildAt(i) as TextView
             item.isEnabled = enabled
             item.isSelected = (i == 1) == live
-            item.setTextColor(if (item.isSelected) Color.rgb(255, 204, 64) else Color.LTGRAY)
+            item.setTextColor(if (item.isSelected) CameraPalette.accent else Color.LTGRAY)
             item.animate().translationX(if (live) -step / 2f else step / 2f).setDuration(150).start()
         }
     }
@@ -182,7 +183,7 @@ internal class CameraZoomControl(context: Context) : View(context) {
             canvas.drawLine(tx, y - 2 * density, tx, y + 2 * density, paint)
         }
         val marker = left + span * (ln(ratio / low) / ln(high / low)).toFloat()
-        paint.color = Color.rgb(255, 195, 55)
+        paint.color = CameraPalette.accent
         canvas.drawRect(marker - density, y - 9 * density, marker + density, y + 9 * density, paint)
         paint.color = Color.WHITE
         drawLabel(canvas, left, y + 17 * density, 10f, low)

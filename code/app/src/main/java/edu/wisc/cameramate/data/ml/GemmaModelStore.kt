@@ -18,7 +18,7 @@ sealed interface ModelProgress {
 }
 
 /**
- * Keeps the on-device Gemma model (T-30) in app-private storage. The file is only downloaded after the user agrees,
+ * Keeps the on-device Gemma model (T-33) in app-private storage. The file is only downloaded after the user agrees,
  * from the model's official Hugging Face page, pinned to the same commit Google's AI Edge Gallery app uses, and it is
  * used only after its SHA-256 matches the published one. Nothing about the user is sent: it is a plain file download.
  * An interrupted download continues from where it stopped.
