@@ -1,7 +1,6 @@
 /* Generated with the assistance of Anthropic Claude */
 package edu.wisc.cameramate.domain.logic
 
-import edu.wisc.cameramate.domain.model.IssueKind
 import edu.wisc.cameramate.domain.model.LightingIssue
 import edu.wisc.cameramate.domain.model.NormalizedBox
 import edu.wisc.cameramate.domain.model.ScoreDimension
@@ -32,12 +31,21 @@ object ScoreLoop {
     const val MIN_GAIN = 0.3
     const val PLATEAU_ROUNDS = 2
 
-    /** True when the score still has a concrete action: a better view, a scene problem, a light or camera change. */
+    /** A score more than this long after the previous one starts a new round (the user has probably moved on). */
+    const val ROUND_TIMEOUT_MS = 60_000L
+
+    /**
+     * True when the score still has a concrete action: a better view, a scene problem, a camera change, or a
+     * lighting problem that actually costs points. Tips (tilt, small subject) never hold back "take the shot".
+     */
     fun hasFix(score: ShotScore): Boolean = score.targetBox != null ||
-        score.issues.any { it.kind != IssueKind.TILTED } ||
+        score.issues.any { !it.kind.tipOnly } ||
         score.camera?.isEmpty == false ||
-        score.lightingIssue != LightingIssue.NONE ||
+        (score.lightingIssue != LightingIssue.NONE && score.lighting < GOOD) ||
         score.priority == ScoreDimension.SHARPNESS
+
+    /** True when a camera score should start a new round instead of comparing with [lastScoredAtMillis]. */
+    fun newRound(lastScoredAtMillis: Long?, nowMillis: Long): Boolean = lastScoredAtMillis == null || nowMillis - lastScoredAtMillis > ROUND_TIMEOUT_MS
 
     /** Consecutive rounds that rose by less than [MIN_GAIN]; the first score of a round starts at 0. */
     fun stalled(previous: Double?, current: Double, stalledBefore: Int): Int = if (previous != null && current - previous < MIN_GAIN) stalledBefore + 1 else 0

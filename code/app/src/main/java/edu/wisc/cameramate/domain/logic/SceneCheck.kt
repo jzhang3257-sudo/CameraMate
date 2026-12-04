@@ -24,12 +24,16 @@ data class SceneFacts(
 
 /**
  * Finds concrete problems the composition model cannot name: a face cut by the frame edge, a face in shadow,
- * a subject too small to read, and a tilted phone. Each problem caps the score it belongs to, so the lowest
- * dimension (Start here) points at it and the score rises once it is fixed.
+ * a subject too small to read, and a tilted phone. A cut face or a face in shadow caps the score it belongs to,
+ * so the lowest dimension (Start here) points at it and the score rises once it is fixed. A small subject and a
+ * tilt are tips only ([IssueKind.tipOnly]), because they can be intended.
  */
 object SceneCheck {
     /** Faces smaller than this (fraction of frame height) are background people and are ignored. */
     private const val MAIN_FACE = 0.04
+
+    /** Faces less than this fraction of the largest face's height are bystanders, not the subject. */
+    private const val SUBJECT_RATIO = 0.5
     private const val EDGE = 0.01
     private const val LARGE_FACE = 0.35
     private const val SMALL_FACE = 0.06
@@ -40,9 +44,12 @@ object SceneCheck {
 
     const val FACE_CUT_CAP = 4.0
     const val FACE_SHADOW_CAP = 5.0
-    const val FACE_SMALL_CAP = 6.0
 
-    fun mainFaces(scene: SceneFacts): List<FaceFact> = scene.faces.filter { it.box.height >= MAIN_FACE }
+    /** The subject's faces: big enough to matter and at least half the size of the largest face. */
+    fun mainFaces(scene: SceneFacts): List<FaceFact> {
+        val largest = scene.faces.maxOfOrNull { it.box.height } ?: return emptyList()
+        return scene.faces.filter { it.box.height >= MAIN_FACE && it.box.height >= largest * SUBJECT_RATIO }
+    }
 
     /** Problems in importance order. [forPhoto] skips the tilt check: a saved photo's roll is unknown. */
     fun issues(scene: SceneFacts, forPhoto: Boolean): List<ShotIssue> = buildList {
@@ -55,9 +62,9 @@ object SceneCheck {
         if (largest != null && largest.box.height < SMALL_FACE && none { it.kind == IssueKind.FACE_CUT }) {
             add(ShotIssue(IssueKind.FACE_TOO_SMALL, ScoreDimension.FRAMING, listOf(MoveHint.MOVE_CLOSER)))
         }
-        val roll = scene.rollDegrees
-        if (!forPhoto && roll != null && abs(roll) >= MIN_TILT && abs(roll) <= MAX_TILT) {
-            add(ShotIssue(IssueKind.TILTED, ScoreDimension.COMPOSITION, amount = abs(roll)))
+        val tilt = scene.rollDegrees?.takeUnless { forPhoto }?.let(::abs)
+        if (tilt != null && tilt in MIN_TILT..MAX_TILT) {
+            add(ShotIssue(IssueKind.TILTED, ScoreDimension.COMPOSITION, amount = tilt))
         }
     }
 

@@ -24,8 +24,7 @@ class SceneCheckTest {
     private val phone = CameraLimits(1.0, 1.0, 8.0, 0.0, -2.0, 2.0, 1.0 / 3)
     private val calibration = ShotScoring.Calibration("test", rawLow = 1.5, rawHigh = 4.0, minGain = 0.15, framingPenaltyPerPoint = 8.0)
 
-    private fun face(left: Double, top: Double, right: Double, bottom: Double, luma: Double = 0.5) =
-        FaceFact(NormalizedBox(left, top, right, bottom), luma)
+    private fun face(left: Double, top: Double, right: Double, bottom: Double, luma: Double = 0.5) = FaceFact(NormalizedBox(left, top, right, bottom), luma)
 
     private fun assemble(raw: FloatArray, scene: SceneFacts, limits: CameraLimits? = phone) =
         ShotScoring.assemble(boxes, raw, goodLight, limits, calibration, scene = scene)
@@ -97,16 +96,36 @@ class SceneCheckTest {
     }
 
     @Test
-    fun tinyFaceAsksToMoveCloserWhenNoBox() {
+    fun tinyFaceIsOnlyATip() {
+        // A small figure can be intended (a landscape with a hiker): it is named but costs nothing.
         val scene = SceneFacts(listOf(face(0.48, 0.4, 0.52, 0.45)))
         val score = assemble(flat, scene)
-        assertEquals(IssueKind.FACE_TOO_SMALL, score.issues.first().kind)
-        assertNull(score.targetBox)
-        assertTrue(MoveHint.MOVE_CLOSER in score.moves)
-        assertEquals(SceneCheck.FACE_SMALL_CAP, score.framing, 0.0)
-        // Composition is also 6.0 here; on a tie the dimension with a named problem leads, so "move closer" is shown.
-        assertEquals(6.0, score.composition, 0.0)
+        val plain = assemble(flat, SceneFacts())
+        assertEquals(IssueKind.FACE_TOO_SMALL, score.issues.single().kind)
+        assertTrue(score.issues.single().kind.tipOnly)
+        assertEquals(plain.overall, score.overall, 0.0)
+        assertEquals(plain.priority, score.priority)
+        assertEquals(plain.moves, score.moves)
+    }
+
+    @Test
+    fun onTieTheDimensionWithANamedProblemLeads() {
+        // Raw 2.5 gives composition 4.0, the same as the cut-face framing cap; framing must lead.
+        val raw = FloatArray(boxes.size) { 2.5f }
+        val score = assemble(raw, SceneFacts(listOf(face(0.0, 0.3, 0.15, 0.5))))
+        assertEquals(4.0, score.composition, 1e-9)
+        assertEquals(4.0, score.framing, 0.0)
         assertEquals(ScoreDimension.FRAMING, score.priority)
+    }
+
+    @Test
+    fun bystanderAtTheEdgeIsNotTheSubject() {
+        // The subject is centred; a much smaller face at the edge belongs to someone walking past.
+        val subject = face(0.4, 0.2, 0.6, 0.5)
+        val bystander = face(0.0, 0.4, 0.06, 0.48)
+        val scene = SceneFacts(listOf(subject, bystander))
+        assertEquals(listOf(subject), SceneCheck.mainFaces(scene))
+        assertTrue(SceneCheck.issues(scene, forPhoto = false).none { it.kind == IssueKind.FACE_CUT })
     }
 
     @Test

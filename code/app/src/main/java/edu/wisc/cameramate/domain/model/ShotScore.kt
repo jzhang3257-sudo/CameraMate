@@ -16,8 +16,17 @@ enum class ScoreDimension { LIGHTING, COMPOSITION, FRAMING, SHARPNESS }
 enum class MoveHint { AIM_LEFT, AIM_RIGHT, TILT_UP, TILT_DOWN, MOVE_CLOSER, STEP_BACK, HOLD }
 
 /* Generated with the assistance of Anthropic Claude */
-/** A concrete problem found in what the frame shows (T-27), beyond what the composition model can see. */
-enum class IssueKind { FACE_CUT, FACE_IN_SHADOW, FACE_TOO_SMALL, TILTED }
+/**
+ * A concrete problem found in what the frame shows (T-27), beyond what the composition model can see.
+ * [tipOnly] problems can be intended (a tilted horizon, a small figure in a landscape): they are shown as an
+ * "Also:" tip, never lower a score, never lead Start here and never hold back "take the shot".
+ */
+enum class IssueKind(val tipOnly: Boolean) {
+    FACE_CUT(false),
+    FACE_IN_SHADOW(false),
+    FACE_TOO_SMALL(true),
+    TILTED(true)
+}
 
 /**
  * One problem and the numbers its advice needs. [dimension] is the score it lowered; [moves] are the user

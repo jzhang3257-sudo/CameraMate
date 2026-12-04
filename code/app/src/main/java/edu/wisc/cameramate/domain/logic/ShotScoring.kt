@@ -199,7 +199,6 @@ object ShotScoring {
         val zoom = target?.takeIf { it.width < 0.95 }?.let { zoomFor(it, limits, moves, unsupported) }
         val exposure = limits?.takeIf { light.evDelta != 0.0 }?.let { exposureFor(light.evDelta, it, unsupported) }
         val camera = limits?.let { CameraSuggestion(zoom, exposure) }
-        if (target == null && faceCut == null) issues.firstOrNull { it.kind == IssueKind.FACE_TOO_SMALL }?.let { moves += it.moves }
         if (moves.isEmpty() && (camera == null || camera.isEmpty)) moves += MoveHint.HOLD
 
         val composition = compositionScore(raw[0], calibration)
@@ -208,9 +207,9 @@ object ShotScoring {
         for (issue in issues) {
             when (issue.kind) {
                 IssueKind.FACE_CUT -> framing = minOf(framing, SceneCheck.FACE_CUT_CAP)
-                IssueKind.FACE_TOO_SMALL -> framing = minOf(framing, SceneCheck.FACE_SMALL_CAP)
                 IssueKind.FACE_IN_SHADOW -> lighting = minOf(lighting, SceneCheck.FACE_SHADOW_CAP)
-                IssueKind.TILTED -> Unit // A tip only: a tilt can be intended, so it does not lower the score.
+                // Tips only: a small figure or a tilted horizon can be intended, so they never lower the score.
+                IssueKind.FACE_TOO_SMALL, IssueKind.TILTED -> Unit
             }
         }
         val scores = listOf(ScoreDimension.LIGHTING to lighting, ScoreDimension.COMPOSITION to composition, ScoreDimension.FRAMING to framing)
@@ -224,7 +223,7 @@ object ShotScoring {
             priority = if (blurry) {
                 ScoreDimension.SHARPNESS
             } else {
-                scores.minWith(compareBy({ it.second }, { dim -> if (issues.any { it.dimension == dim.first && it.kind != IssueKind.TILTED }) 0 else 1 })).first
+                scores.minWith(compareBy({ it.second }, { dim -> if (issues.any { it.dimension == dim.first && !it.kind.tipOnly }) 0 else 1 })).first
             },
             lightingIssue = light.issue,
             moves = moves,

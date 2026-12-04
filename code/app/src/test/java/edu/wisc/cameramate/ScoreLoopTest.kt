@@ -56,16 +56,32 @@ class ScoreLoopTest {
     @Test
     fun anyRemainingAdviceKeepsGoing() {
         assertEquals(LoopVerdict.KEEP_GOING, ScoreLoop.verdict(score(box = box), 0))
-        assertEquals(LoopVerdict.KEEP_GOING, ScoreLoop.verdict(score(light = LightingIssue.TOO_DARK), 0))
+        assertEquals(LoopVerdict.KEEP_GOING, ScoreLoop.verdict(score(overall = 5.0, light = LightingIssue.TOO_DARK), 0))
         assertEquals(LoopVerdict.KEEP_GOING, ScoreLoop.verdict(score(camera = CameraSuggestion(null, 1.0)), 0))
         val cut = ShotIssue(IssueKind.FACE_CUT, ScoreDimension.FRAMING, listOf(MoveHint.AIM_LEFT))
         assertEquals(LoopVerdict.KEEP_GOING, ScoreLoop.verdict(score(issues = listOf(cut)), 0))
     }
 
     @Test
-    fun tiltAloneDoesNotBlockReady() {
+    fun tipsAloneDoNotBlockReady() {
         val tilt = ShotIssue(IssueKind.TILTED, ScoreDimension.COMPOSITION, amount = 5.0)
-        assertEquals(LoopVerdict.READY, ScoreLoop.verdict(score(issues = listOf(tilt)), 0))
+        val small = ShotIssue(IssueKind.FACE_TOO_SMALL, ScoreDimension.FRAMING, listOf(MoveHint.MOVE_CLOSER))
+        assertEquals(LoopVerdict.READY, ScoreLoop.verdict(score(issues = listOf(tilt, small)), 0))
+    }
+
+    @Test
+    fun minorLightingIssueDoesNotBlockReady() {
+        // Slightly flat light with a lighting score of 8: nothing worth fixing, so the shot is ready.
+        assertEquals(LoopVerdict.READY, ScoreLoop.verdict(score(overall = 8.0, light = LightingIssue.FLAT), 0))
+        // The same issue with a low lighting score is still something to fix.
+        assertEquals(LoopVerdict.KEEP_GOING, ScoreLoop.verdict(score(overall = 5.0, light = LightingIssue.FLAT), 0))
+    }
+
+    @Test
+    fun longPauseStartsANewRound() {
+        assertTrue(ScoreLoop.newRound(null, 1_000))
+        assertFalse(ScoreLoop.newRound(1_000, 1_000 + ScoreLoop.ROUND_TIMEOUT_MS))
+        assertTrue(ScoreLoop.newRound(1_000, 1_001 + ScoreLoop.ROUND_TIMEOUT_MS))
     }
 
     @Test
