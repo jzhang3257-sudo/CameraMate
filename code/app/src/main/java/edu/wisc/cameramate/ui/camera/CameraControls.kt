@@ -9,6 +9,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
+import edu.wisc.cameramate.R
 import edu.wisc.cameramate.ui.CameraPalette
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 
@@ -16,7 +17,9 @@ import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 class CameraControls(context: Context) : LinearLayout(context) {
     init { gravity = Gravity.CENTER_VERTICAL }
 
-    fun render(model: SessionViewModel, enabled: Boolean, events: CameraScreen.Events, onMore: () -> Unit) {
+    private val filmIcon = FilmIconDrawable(resources.displayMetrics.density)
+
+    fun render(model: SessionViewModel, enabled: Boolean, events: CameraScreen.Events, filmOpen: Boolean, onFilm: () -> Unit, onMore: () -> Unit) {
         removeAllViews()
         val flash = when (model.flashMode) {
             ImageCapture.FLASH_MODE_AUTO -> "Auto"
@@ -28,7 +31,18 @@ class CameraControls(context: Context) : LinearLayout(context) {
         tool("⊕", if (model.levelEnabled) "Horizon level on" else "Horizon level off", enabled && events.levelAvailable, events.level)
             .setTextColor(if (model.levelEnabled) CameraPalette.accent else Color.WHITE)
         tool("⇄", if (model.lensFacing == CameraSelector.LENS_FACING_BACK) "Switch to front camera" else "Switch to back camera", enabled && model.canFlip, events.flip)
+        filmTool(model, enabled, filmOpen, onFilm)
         tool("☷", "Camera controls", enabled, onMore)
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-34: opens the film roll column; accent while a film is loaded or the column is open. */
+    private fun filmTool(model: SessionViewModel, enabled: Boolean, filmOpen: Boolean, onFilm: () -> Unit) {
+        filmIcon.iconColor = if (model.film != null || filmOpen) CameraPalette.accent else Color.WHITE
+        val film = model.film?.let { filmName(context, it) }
+        val description = if (film != null) context.getString(R.string.film_open_loaded, film) else context.getString(R.string.film_open)
+        tool("", description, enabled, onFilm).foreground =
+            android.graphics.drawable.InsetDrawable(filmIcon, (10 * resources.displayMetrics.density).toInt())
     }
 
     private fun tool(symbol: String, description: String, enabled: Boolean, action: () -> Unit): Button =
@@ -42,6 +56,7 @@ class CameraControls(context: Context) : LinearLayout(context) {
             button.isEnabled = enabled
             button.alpha = if (enabled) 1f else 0.4f
             button.setOnClickListener { action() }
-            addView(button, LayoutParams((42 * resources.displayMetrics.density).toInt(), (42 * resources.displayMetrics.density).toInt()))
+            // Six tools since T-34: 40 dp each keeps the CameraMate title readable on 360 dp phones.
+            addView(button, LayoutParams((40 * resources.displayMetrics.density).toInt(), (42 * resources.displayMetrics.density).toInt()))
         }
 }
