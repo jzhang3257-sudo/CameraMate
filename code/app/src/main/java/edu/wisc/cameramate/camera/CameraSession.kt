@@ -4,6 +4,7 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Matrix
 import android.graphics.Rect
@@ -31,10 +32,14 @@ import edu.wisc.cameramate.domain.logic.CompositionGeometry
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.ComposePlan
 import edu.wisc.cameramate.domain.model.FocusPoint
+import edu.wisc.cameramate.image.FilmLuts
+import edu.wisc.cameramate.image.FilmProcessor
+import edu.wisc.cameramate.image.FilmStock
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToInt
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
@@ -189,7 +194,8 @@ class CameraSession(private val context: Context) {
     /* Generated with the assistance of OpenAI Codex */
     private data class FramedJpeg(val bytes: ByteArray, val region: Rect, val rotation: Int)
 
-    suspend fun takePhoto(file: File, view: PreviewView, frame: Rect, captureRotation: Int?) {
+    /** Saves the framed shot to [file]; a [film] look (T-34) is baked into the pixels before the JPEG is written. */
+    suspend fun takePhoto(file: File, view: PreviewView, frame: Rect, captureRotation: Int?, film: FilmStock? = null) {
         val useCase = checkNotNull(capture) { "Camera is not ready." }
         val mirrorSelfie = lensFacing == CameraSelector.LENS_FACING_FRONT
         useCase.targetRotation = captureRotation ?: view.display?.rotation ?: Surface.ROTATION_0
@@ -227,8 +233,10 @@ class CameraSession(private val context: Context) {
         }
         withContext(Dispatchers.IO) {
             val decoder = checkNotNull(BitmapRegionDecoder.newInstance(shot.bytes, 0, shot.bytes.size, false))
-            val bitmap = try { checkNotNull(decoder.decodeRegion(shot.region, null)) } finally { decoder.recycle() }
+            val options = BitmapFactory.Options().apply { inMutable = film != null }
+            val bitmap = try { checkNotNull(decoder.decodeRegion(shot.region, options)) } finally { decoder.recycle() }
             try {
+                if (film != null) FilmProcessor.apply(bitmap, FilmLuts.get(context, film), film.look, Random.nextInt())
                 file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
                 val exif = ExifInterface(file)
                 val source = ExifInterface(shot.bytes.inputStream())

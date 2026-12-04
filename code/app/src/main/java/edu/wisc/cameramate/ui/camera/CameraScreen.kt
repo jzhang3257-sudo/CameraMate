@@ -15,6 +15,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.GestureDetector
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -29,9 +30,11 @@ import androidx.core.view.WindowInsetsCompat
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.data.local.AnalysisHistoryEntity
 import edu.wisc.cameramate.domain.model.CameraSuggestion
+import edu.wisc.cameramate.domain.logic.FilmColumnEdge
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.NormalizedBox
 import edu.wisc.cameramate.domain.model.ShotScore
+import edu.wisc.cameramate.image.FilmStock
 import edu.wisc.cameramate.ui.CameraPalette
 import edu.wisc.cameramate.ui.PhotoHandlingText
 import edu.wisc.cameramate.ui.viewmodel.AiEngine
@@ -50,7 +53,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     val comparison = FrameLayout(context)
     val beautifyHost = FrameLayout(context)
     val photo = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-    private val heading = label("CameraMate", 18).apply { setTypeface(typeface, Typeface.BOLD) }
+    private val heading = label("CameraMate", 18).apply {
+        setTypeface(typeface, Typeface.BOLD)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
     private val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val badge = label("", 12)
     private val scoreTitle = label("", 11).apply { setTypeface(typeface, Typeface.BOLD) }
@@ -360,6 +367,43 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         visibility = GONE
     }
     private val zoomRow = CameraZoomControl(context)
+
+    /* Generated with the assistance of Anthropic Claude */
+    // T-34: film rolls. The column opens from the toolbar; a roll dropped on the viewfinder loads its look.
+    private val filmPreview = FilmPreviewEffect(preview)
+    private val filmOverlay = FilmOverlayView(context).apply { visibility = GONE }
+    private val filmPicker = FilmRollPicker(context).apply {
+        visibility = GONE
+        onPick = { pickFilm(it, closeColumn = false) }
+    }
+    private val filmChip = label("", 12).apply {
+        visibility = GONE
+        setPadding(dp(12), 0, dp(10), 0)
+        background = GradientDrawable().apply {
+            setColor(Color.argb(170, 12, 12, 12))
+            setStroke(dp(1), CameraPalette.accent)
+            cornerRadius = dp(16).toFloat()
+        }
+        setOnClickListener { pickFilm(null, closeColumn = false) }
+    }
+
+    // The label turns with the icons; the dashed outline marks the whole viewfinder as the drop target.
+    private val dropLabel = label("", 15).apply {
+        gravity = Gravity.CENTER
+        setTypeface(typeface, Typeface.BOLD)
+        setShadowLayer(dp(2).toFloat(), 0f, dp(1).toFloat(), Color.BLACK)
+    }
+    private val dropHint = FrameLayout(context).apply {
+        visibility = GONE
+        background = GradientDrawable().apply {
+            setColor(Color.argb(70, 0, 0, 0))
+            setStroke(dp(3), CameraPalette.accent, dp(12).toFloat(), dp(8).toFloat())
+            cornerRadius = dp(16).toFloat()
+        }
+        addView(dropLabel, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+    }
+    private var filmOpen = false
+    private var filmEdge: FilmColumnEdge? = null
     private var controlRotation = 0f
     private var targetRotation = 0f
     private var turnAnimator: ValueAnimator? = null
@@ -367,6 +411,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     fun setControlRotation(degrees: Float) {
         if (targetRotation == degrees) return
         targetRotation = degrees
+        placeFilmColumn()
         turnAnimator?.cancel()
         val delta = ((degrees - controlRotation + 540f) % 360f) - 180f
         turnAnimator = ValueAnimator.ofFloat(controlRotation, controlRotation + delta).apply {
@@ -382,6 +427,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private fun applyControlRotation() {
         for (i in 0 until cameraControls.childCount) cameraControls.getChildAt(i).rotation = controlRotation
         zoomRow.angle = controlRotation
+        filmPicker.angle = controlRotation
+        filmChip.rotation = controlRotation
+        dropLabel.rotation = controlRotation
     }
     private var currentEvents: Events? = null
     private var gesturesEnabled = false
@@ -444,6 +492,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         preview.foreground = bands
         frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bands.invalidateSelf() }
         frame.addView(photo, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(filmOverlay, FrameLayout.LayoutParams(-1, -1))
         frame.addView(overlay, FrameLayout.LayoutParams(-1, -1))
         frame.addView(sheetScrim, FrameLayout.LayoutParams(-1, -1))
         frame.addView(
@@ -463,6 +512,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             }
         )
         frame.addView(zoomRow, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(dropHint, FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
+        frame.addView(filmChip, FrameLayout.LayoutParams(-2, dp(32), Gravity.TOP or Gravity.START))
+        filmChip.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeFilmChip(animate = false) }
+        frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeFilmChip(animate = false) }
+        frame.addView(filmPicker)
+        placeFilmColumn()
+        frame.setOnDragListener { _, event -> onFilmDrag(event) }
         overlay.setOnTouchListener { _, event ->
             if (gesturesEnabled) {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) multiTouchGesture = false
@@ -519,6 +575,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     /* Generated with the assistance of Anthropic Claude */
     /** Closes the camera controls panel or the expanded score sheet; false when neither is open (#19). */
     fun closeOverlay(): Boolean = when {
+        filmOpen -> {
+            filmOpen = false
+            filmPicker.visibility = GONE
+            true
+        }
         controlsOpen -> {
             controlsOpen = false
             controlsPanel.visibility = GONE
@@ -1045,6 +1106,17 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             },
             LayoutParams(-1, dp(54))
         )
+        // T-34: the film LUTs are CC BY-SA 4.0 and need visible credit.
+        rows.addView(
+            settingsRow(context.getString(R.string.film_credits_title), context.getString(R.string.film_credits_subtitle), "›", false) {
+                AlertDialog.Builder(context)
+                    .setTitle(R.string.film_credits_title)
+                    .setMessage(R.string.film_credits_message)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+            },
+            LayoutParams(-1, dp(54))
+        )
         rows.addView(settingsRow("Restore default camera", "1x zoom, 0 EV, auto focus", "↶", false, onReset), LayoutParams(-1, dp(58)))
         rows.addView(
             divider(),
@@ -1353,10 +1425,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         gesturesEnabled = live && ready && !busy
         zoomAtGesture = model.desiredCamera.zoomRatio
         cameraControls.visibility = if (live) VISIBLE else GONE
-        cameraControls.render(model, gesturesEnabled, events) {
-            controlsOpen = !controlsOpen
-            renderControlsPanel(model, events)
-        }
+        renderToolbar(model, events, live)
         renderControlsPanel(model, events)
         zoomRow.visibility = if (live) VISIBLE else GONE
         zoomRow.commitZoom = events.zoom
@@ -1366,6 +1435,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         overlay.visibility = if (live) VISIBLE else GONE
         overlay.grid = model.grid
         overlay.levelEnabled = live && model.levelEnabled && events.levelAvailable
+        renderFilm(model, live)
         renderPresentation(model, busy, ready, hasEdit, live)
         renderProgress(busy, scoringState == ScoringState.Loading && (model.original != null && !model.liveResult || !model.liveGuidance))
         renderScore(model, busy, ready, live, scoringState)
@@ -1697,6 +1767,134 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         controlsPanel.bringToFront()
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    private fun renderToolbar(model: SessionViewModel, events: Events, live: Boolean) {
+        cameraControls.render(
+            model,
+            gesturesEnabled,
+            events,
+            filmOpen,
+            onFilm = {
+                filmOpen = !filmOpen
+                if (filmOpen) {
+                    controlsOpen = false
+                    controlsPanel.visibility = GONE
+                }
+                renderFilm(model, live)
+                renderToolbar(model, events, live)
+            },
+            onMore = {
+                controlsOpen = !controlsOpen
+                if (controlsOpen) filmOpen = false
+                renderFilm(model, live)
+                renderControlsPanel(model, events)
+                renderToolbar(model, events, live)
+            }
+        )
+        applyControlRotation()
+    }
+
+    /** T-34: the film look on the preview, its vignette and grain, the active-film chip and the roll column. */
+    private fun renderFilm(model: SessionViewModel, live: Boolean) {
+        val film = model.film
+        if (!live) filmOpen = false
+        filmPreview.film = film
+        filmOverlay.film = film
+        filmOverlay.visibility = if (live && film != null) VISIBLE else GONE
+        filmPicker.bind(film)
+        filmPicker.visibility = if (filmOpen) VISIBLE else GONE
+        if (filmOpen) filmPicker.bringToFront()
+        filmChip.visibility = if (live && film != null) VISIBLE else GONE
+        if (film != null) {
+            val name = filmName(context, film)
+            filmChip.text = context.getString(R.string.film_chip, name)
+            filmChip.contentDescription = context.getString(R.string.film_chip_description, name)
+        }
+    }
+
+    private fun pickFilm(film: FilmStock?, closeColumn: Boolean) {
+        if (closeColumn) filmOpen = false
+        currentEvents?.film?.invoke(film)
+    }
+
+    /**
+     * T-34: portrait puts the column on the left edge; held sideways it moves to the user's right edge and becomes a
+     * strip, so the film is always pulled from the side the user expects. The chip takes a corner the column leaves free.
+     */
+    private fun placeFilmColumn() {
+        val edge = FilmColumnEdge.forControlRotation(targetRotation)
+        val bottomGap = dp(60)
+        filmPicker.setAlong(edge.runsVertically)
+        filmPicker.layoutParams = when (edge) {
+            FilmColumnEdge.LEFT, FilmColumnEdge.RIGHT -> FrameLayout.LayoutParams(
+                dp(FILM_COLUMN_DP),
+                -1,
+                if (edge == FilmColumnEdge.LEFT) Gravity.START else Gravity.END
+            )
+            FilmColumnEdge.TOP, FilmColumnEdge.BOTTOM -> FrameLayout.LayoutParams(
+                -1,
+                dp(FILM_COLUMN_DP),
+                if (edge == FilmColumnEdge.TOP) Gravity.TOP else Gravity.BOTTOM
+            )
+        }.apply { setMargins(dp(8), dp(8), dp(8), if (edge == FilmColumnEdge.TOP) dp(8) else bottomGap) }
+        // Like a stock camera, an open column fades in at its new edge instead of jumping there.
+        if (filmEdge != null && filmEdge != edge && filmPicker.visibility == VISIBLE) {
+            filmPicker.alpha = 0f
+            filmPicker.animate().alpha(1f).setDuration(FILM_FADE_MS).start()
+        }
+        filmEdge = edge
+        placeFilmChip(animate = true)
+    }
+
+    /** Moves the chip to the free corner for the current edge; it turns in place with the icons. */
+    private fun placeFilmChip(animate: Boolean) {
+        if (frame.width == 0 || filmChip.width == 0) return
+        val (x, y) = FilmColumnEdge.forControlRotation(targetRotation).chipCentre(
+            frame.width.toFloat(),
+            frame.height.toFloat(),
+            filmChip.width.toFloat(),
+            filmChip.height.toFloat(),
+            dp(8).toFloat()
+        )
+        val dx = x - filmChip.width / 2f
+        val dy = y - filmChip.height / 2f
+        if (animate && filmChip.visibility == VISIBLE) {
+            filmChip.animate().translationX(dx).translationY(dy).setDuration(FILM_FADE_MS).start()
+        } else {
+            filmChip.animate().cancel()
+            filmChip.translationX = dx
+            filmChip.translationY = dy
+        }
+    }
+
+    /** The whole viewfinder window is the drop target, except the roll column itself. */
+    private fun onFilmDrag(event: DragEvent): Boolean {
+        val drag = event.localState as? FilmDrag ?: return false
+        val column = android.graphics.Rect()
+        filmPicker.getHitRect(column)
+        column.inset(-dp(4), -dp(4))
+        val overColumn = filmPicker.visibility == VISIBLE && column.contains(event.x.toInt(), event.y.toInt())
+        return when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED -> shownSource == "camera" && !isPageOpen
+            DragEvent.ACTION_DRAG_LOCATION -> {
+                dropLabel.text = context.getString(R.string.film_drop_hint, filmName(context, drag.film))
+                dropLabel.maxWidth = minOf(frame.width, frame.height) - dp(32)
+                dropHint.visibility = if (overColumn) GONE else VISIBLE
+                true
+            }
+            DragEvent.ACTION_DROP -> {
+                dropHint.visibility = GONE
+                if (!overColumn) pickFilm(drag.film, closeColumn = true)
+                !overColumn
+            }
+            DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                dropHint.visibility = GONE
+                true
+            }
+            else -> true
+        }
+    }
+
     private fun renderGuidanceModes(model: SessionViewModel, busy: Boolean, events: Events, live: Boolean) {
         // Live guidance is hidden for M4 (T-27); Manual is the only mode, so the strip is not shown.
         guidanceModes.visibility = GONE
@@ -1881,6 +2079,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    private companion object {
+        const val FILM_COLUMN_DP = 84
+        const val FILM_FADE_MS = 220L
+    }
+
     data class Events(
         val capture: () -> Unit,
         val compose: () -> Unit,
@@ -1912,7 +2115,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val guideZoom: () -> Unit = {},
         val explain: () -> Unit,
         val settings: () -> Unit,
-        val sphere: () -> Unit
+        val sphere: () -> Unit,
+        val film: (FilmStock?) -> Unit
     )
 }
 

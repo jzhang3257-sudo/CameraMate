@@ -434,7 +434,11 @@ class MainActivity : ComponentActivity() {
                 guideZoom = ::guideZoom,
                 explain = ::onAiAction,
                 settings = ::openSettings,
-                sphere = ::openSphereCapture
+                sphere = ::openSphereCapture,
+                film = { film ->
+                    session.film = film
+                    render()
+                }
             )
         )
         val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
@@ -900,7 +904,7 @@ class MainActivity : ComponentActivity() {
         // AC-04: taking a photo cancels a pending score.
         cancelScoring()
         val directory = File(filesDir, "shots/${UUID.randomUUID()}").apply { check(mkdirs()) }
-        camera.takePhoto(directory.resolve("original.jpg"), screen.preview, screen.shotBounds(), captureRotation)
+        camera.takePhoto(directory.resolve("original.jpg"), screen.preview, screen.shotBounds(), captureRotation, session.film)
         selectPhoto(directory, false)
     }
 

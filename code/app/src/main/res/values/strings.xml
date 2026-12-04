@@ -360,4 +360,23 @@
     <string name="stitch_notification_done">360° photo ready</string>
     <string name="stitch_notification_failed">Couldn\'t make a 360° photo</string>
     <string name="stitch_notification_open">Tap to open the 360° album</string>
+    <!-- T-34: film rolls -->
+    <string name="film_open">Film rolls</string>
+    <string name="film_open_loaded">Film rolls, %1$s loaded</string>
+    <string name="film_picker_description">Film rolls. Scroll for more, then drag a roll onto the viewfinder.</string>
+    <string name="film_roll_description">%1$s. Drag onto the viewfinder, or double-tap to load.</string>
+    <string name="film_drop_hint">Drop to load %1$s</string>
+    <string name="film_chip">%1$s  ✕</string>
+    <string name="film_chip_description">Film: %1$s. Tap to remove the film.</string>
+    <string name="film_none">No film</string>
+    <string name="film_warm_400">Warm 400</string>
+    <string name="film_vivid_slide_50">Vivid Slide 50</string>
+    <string name="film_cool_chrome_100">Cool Chrome 100</string>
+    <string name="film_faded_instant">Faded Instant</string>
+    <string name="film_cinema_500t">Cinema 500T</string>
+    <string name="film_classic_bw_400">Classic B&amp;W 400</string>
+    <string name="film_hard_bw_3200">Hard B&amp;W 3200</string>
+    <string name="film_credits_title">Film looks</string>
+    <string name="film_credits_subtitle">Credits for the film rolls</string>
+    <string name="film_credits_message">Each roll approximates a real film stock:\n• Warm 400: Kodak Portra 400\n• Vivid Slide 50: Fuji Velvia 50\n• Cool Chrome 100: Fuji Provia 100F\n• Faded Instant: Polaroid 669\n• Classic B&amp;W 400: Kodak Tri-X 400\n• Hard B&amp;W 3200: Ilford Delta 3200\n• Cinema 500T: CameraMate\'s own tungsten look\n\nColour tables adapted from the RawTherapee Film Simulation Collection (2015-09-20) by Pat David, Pavlov Dmitry and Michael Ezra, rawtherapee.com, licensed under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0). They were resampled to 33×33×33; the adapted tables are shared under the same license.\n\nFilm names only say which stock a look approximates. CameraMate is not affiliated with or endorsed by the trademark owners.</string>
 </resources>
