@@ -212,4 +212,5 @@
     <string name="sphere_keep_shooting">Keep shooting</string>
     <string name="sphere_discard">Discard</string>
     <string name="sphere_keep_leave">Keep and leave</string>
+    <string name="focus_confirmed">Focused</string>
 </resources>

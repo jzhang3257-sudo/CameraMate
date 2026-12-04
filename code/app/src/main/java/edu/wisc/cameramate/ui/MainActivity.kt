@@ -41,6 +41,7 @@ import edu.wisc.cameramate.domain.logic.CameraFeedback
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
+import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.ShotScore
 import edu.wisc.cameramate.image.GpupixelBeautifier
 import edu.wisc.cameramate.ui.camera.CameraScreen
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity() {
     private var ready = false
     private var busy = false
     private var work: Job? = null
+    private var tapFocusJob: Job? = null
     private var binding: Job? = null
 
     private lateinit var photoComparison: edu.wisc.cameramate.ui.photo.PhotoComparison
@@ -274,6 +276,7 @@ class MainActivity : ComponentActivity() {
         val cameraWasReady = ready
         ready = false
         if (busy) session.message = "Paused. Your photo and previous edit are safe. Try again when ready."
+        stopTapFocus()
         work?.cancel()
         strengthJob?.cancel()
         cancelScoring()
@@ -350,12 +353,7 @@ class MainActivity : ComponentActivity() {
                         session.fixBefore = null
                     }
                 },
-                focus = { point ->
-                    cameraAction("Focusing...") {
-                        session.focusStatus = "Tap focus: ${camera.focus(screen.preview, screen.toPreviewPoint(point)).replace('_', ' ')}"
-                        screen.overlay.showFocus(point, session.focusStatus)
-                    }
-                },
+                focus = ::tapFocus,
                 flip = ::flipCamera,
                 flash = {
                     if (ready && !busy) {
@@ -773,6 +771,27 @@ class MainActivity : ComponentActivity() {
         session.canFlip = camera.hasCamera(if (session.lensFacing == CameraSelector.LENS_FACING_BACK) 0 else 1)
     }
 
+    private fun tapFocus(point: FocusPoint) {
+        if (!ready || busy || session.saving) return
+        tapFocusJob?.cancel()
+        val generation = camera.generation
+        val previewPoint = screen.toPreviewPoint(point)
+        screen.overlay.showFocus(point, "")
+        tapFocusJob = lifecycleScope.launch {
+            val status = camera.focus(screen.preview, previewPoint, fromTap = true)
+            if (!ready || camera.generation != generation) return@launch
+            session.focusStatus = "Tap focus: ${status.replace('_', ' ')}"
+            screen.overlay.showFocus(point, if (status == "focused") getString(R.string.focus_confirmed) else "", 850)
+        }
+    }
+
+    private fun stopTapFocus() {
+        if (tapFocusJob == null) return
+        tapFocusJob?.cancel()
+        tapFocusJob = null
+        screen.overlay.showFocus(null, "")
+    }
+
     private fun cameraAction(message: String, action: suspend () -> Unit) {
         if (!ready) return
         runWork(message) {
@@ -791,6 +810,7 @@ class MainActivity : ComponentActivity() {
         if (!ready || busy || session.saving) return
         val target = if (session.lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
         if (!camera.hasCamera(target)) return
+        stopTapFocus()
         camera.close()
         ready = false
         session.lensFacing = target
@@ -1003,6 +1023,7 @@ class MainActivity : ComponentActivity() {
 
     private fun runWork(message: String, operation: suspend () -> Unit) {
         if (busy || session.saving || work?.isCompleted == false) return
+        stopTapFocus()
         busy = true
         session.message = message
         render()
