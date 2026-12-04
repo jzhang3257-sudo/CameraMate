@@ -15,9 +15,10 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 /**
- * Plans the shots that cover the whole sphere: rings of shots around the horizon, above and below it,
- * plus one straight up and one straight down. Neighbouring frames overlap by at least [OVERLAP] so the
- * stitcher can match features. Coverage is checked in `SpherePanoramaTest` for narrow, main and ultra-wide lenses.
+ * Plans the shots of a 360° set: rings of shots around the horizon, above and below it. There is no shot straight up
+ * or straight down; the caps around the poles are filled after stitching. Neighbouring frames overlap by at least
+ * [OVERLAP] so the stitcher can match features. Coverage is checked in `SpherePanoramaTest` for narrow, main and
+ * ultra-wide lenses.
  */
 object SpherePlanner {
     const val OVERLAP = 0.30
@@ -36,8 +37,8 @@ object SpherePlanner {
             val offset = if (ring % 2 == 1) 180.0 / count else 0.0
             repeat(count) { targets += SphereTarget(targets.size, normalizeYaw(it * 360.0 / count + offset), pitch) }
         }
-        targets += SphereTarget(targets.size, 0.0, 90.0)
-        targets += SphereTarget(targets.size, 0.0, -90.0)
+        // No shots straight up or down: the one down always showed the photographer's legs and feet. The small caps the
+        // rings leave open are filled after stitching (SphereGapFill).
         return targets
     }
 
@@ -70,6 +71,31 @@ object LensGeometry {
 object PhoneOrientation {
     /** Direction the back camera looks in, in world coordinates. */
     fun cameraAxis(r: FloatArray): Vec3 = Vec3(-r[2].toDouble(), -r[5].toDouble(), -r[8].toDouble())
+
+    /**
+     * The pose [r] seen in a world frame turned [deg] clockwise about the vertical: its yaw is [deg] smaller, its pitch and
+     * roll are unchanged. Used to bring shots taken after the rotation sensor restarted back into the frame of the first
+     * shots, once the user has lined the camera up again (Rz(deg) · R, with Rz turning world x towards y).
+     */
+    fun rotateYaw(r: FloatArray, deg: Double): FloatArray {
+        val c = kotlin.math.cos(Math.toRadians(deg)).toFloat()
+        val s = kotlin.math.sin(Math.toRadians(deg)).toFloat()
+        return FloatArray(9) { k ->
+            val col = k % 3
+            when (k / 3) {
+                0 -> c * r[col] - s * r[3 + col]
+                1 -> s * r[col] + c * r[3 + col]
+                else -> r[6 + col]
+            }
+        }
+    }
+
+    /** Angle of the rotation that takes pose [a] to pose [b], in degrees (turning about any axis counts). */
+    fun turnDeg(a: FloatArray, b: FloatArray): Double {
+        var trace = 0.0
+        for (k in 0 until 9) trace += a[k].toDouble() * b[k]
+        return Math.toDegrees(kotlin.math.acos(((trace - 1) / 2).coerceIn(-1.0, 1.0)))
+    }
 
     /** Yaw of a world direction: clockwise from the reference "north" seen from above, -180..180. */
     fun yawDeg(direction: Vec3): Double = Math.toDegrees(atan2(direction.x, direction.y))

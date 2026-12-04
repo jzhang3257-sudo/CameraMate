@@ -68,12 +68,12 @@ class ViewfinderOverlay(context: Context) : View(context) {
         invalidate()
     }
 
-    fun showFocus(value: FocusPoint?, label: String) {
+    fun showFocus(value: FocusPoint?, label: String, durationMillis: Long = 3000) {
         removeCallbacks(clearMarker)
         point = value
         title = label
         invalidate()
-        if (value != null) postDelayed(clearMarker, 3000)
+        if (value != null) postDelayed(clearMarker, durationMillis)
     }
 
     /* Generated with the assistance of Anthropic Claude */

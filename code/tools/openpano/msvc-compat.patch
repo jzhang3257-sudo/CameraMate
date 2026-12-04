@@ -1,0 +1,93 @@
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index f23c38c..37f4b66 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -23,8 +23,14 @@ include_directories(${EIGEN3_INCLUDE_DIRS})
+ file(GLOB SOURCES feature/*.cc stitch/*.cc lib/*.cc)
+ 
+ 
++if(MSVC)
++  add_compile_definitions(_HAS_AUTO_PTR_ETC=1)
++endif()
+ add_library(openpano ${SOURCES})	# TODO shared?
+-target_link_libraries(openpano ${JPEG_LIBRARY} lodepng)
++target_link_libraries(openpano lodepng)
++if(JPEG_FOUND)
++  target_link_libraries(openpano ${JPEG_LIBRARY})
++endif()
+ 
+ add_executable(image-stitching main.cc)
+ target_link_libraries(image-stitching openpano)
+diff --git a/src/lib/debugutils.cc b/src/lib/debugutils.cc
+index 4d573c8..e722d27 100644
+--- a/src/lib/debugutils.cc
++++ b/src/lib/debugutils.cc
+@@ -11,7 +11,7 @@
+ #include <map>
+ #ifdef _MSC_VER
+ #include <filesystem>
+-using namespace std::tr2::sys;
++
+ #else
+ #include <libgen.h>
+ #endif
+@@ -38,14 +38,17 @@ void __print_debug__(const char *file, const char *func, int line, const char *f
+ 	}
+ 
+ #ifdef _MSC_VER
+-  std::tr2::sys::path _fbase(file);
+-  auto fbase = _fbase.stem().c_str();
++  std::filesystem::path _fbase(file);
++  auto filename = _fbase.stem().string();
++  const char* fbase = filename.c_str();
+ #else
+   char *fdup = strdup(file);
+   char *fbase = basename(fdup);
+ #endif
+   c_fprintf(colormap[line].c_str(), stderr, "[%s@%s:%d] ", func, fbase, line);
++#ifndef _MSC_VER
+   free(fdup);
++#endif
+ 
+ 	va_list ap;
+ 	va_start(ap, fmt);
+diff --git a/src/stitch/incremental_bundle_adjuster.cc b/src/stitch/incremental_bundle_adjuster.cc
+index 15816ed..a502ebf 100644
+--- a/src/stitch/incremental_bundle_adjuster.cc
++++ b/src/stitch/incremental_bundle_adjuster.cc
+@@ -143,7 +143,7 @@ void IncrementalBundleAdjuster::optimize() {
+     new_state.params = state.get_params();
+     REP(i, new_state.params.size()) {
+       // 3~6 of parameters is R
+-      if (i < idt * 6 + 3 or i >= idt * 6 + 6)  // do not update R of identity image
++      if (i < idt * 6 + 3 || i >= idt * 6 + 6)  // do not update R of identity image
+         new_state.params[i] -= update(i);
+     }
+     err_stat = calcError(new_state);
+diff --git a/src/third-party/flann/util/heap.h b/src/third-party/flann/util/heap.h
+index d54a99c..aecb366 100644
+--- a/src/third-party/flann/util/heap.h
++++ b/src/third-party/flann/util/heap.h
+@@ -105,7 +105,7 @@ public:
+         count = 0;
+     }
+ 
+-    struct CompareT : public std::binary_function<T,T,bool>
++    struct CompareT
+     {
+         bool operator()(const T& t_1, const T& t_2) const
+         {
+diff --git a/src/third-party/flann/util/serialization.h b/src/third-party/flann/util/serialization.h
+index 885192b..6914977 100644
+--- a/src/third-party/flann/util/serialization.h
++++ b/src/third-party/flann/util/serialization.h
+@@ -86,6 +86,9 @@ BASIC_TYPE_SERIALIZER(int);
+ BASIC_TYPE_SERIALIZER(unsigned int);
+ BASIC_TYPE_SERIALIZER(long);
+ BASIC_TYPE_SERIALIZER(unsigned long);
++#ifdef _WIN64
++BASIC_TYPE_SERIALIZER(unsigned long long);
++#endif
+ BASIC_TYPE_SERIALIZER(float);
+ BASIC_TYPE_SERIALIZER(double);
+ BASIC_TYPE_SERIALIZER(bool);

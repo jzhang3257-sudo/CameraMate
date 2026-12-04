@@ -6,14 +6,13 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import edu.wisc.cameramate.domain.logic.isEquirectangularSize
 import edu.wisc.cameramate.domain.model.FieldOfView
+import edu.wisc.cameramate.domain.model.ShotPose
 import edu.wisc.cameramate.domain.model.SphereShot
 import edu.wisc.cameramate.domain.model.SphereTarget
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -90,6 +89,44 @@ object PanoramaStorage {
         }
     }
 
+    /** What `capture.json` records, read back so an interrupted set can be continued. */
+    data class Session(val camera: PanoramaCameraInfo, val targets: List<SphereTarget>, val shots: List<SphereShot>)
+
+    /** Reads `capture.json` of [dir] in full: camera facts, targets and every shot with its pose. */
+    suspend fun readSession(dir: File): Session = withContext(Dispatchers.IO) { parseSession(JSONObject(File(dir, MANIFEST).readText())) }
+
+    fun parseSession(json: JSONObject): Session {
+        require(json.getInt("version") == FORMAT_VERSION) { "Unknown 360° set format." }
+        val camera = json.getJSONObject("camera")
+        val info = PanoramaCameraInfo(
+            FieldOfView(camera.getDouble("horizontalFovDeg"), camera.getDouble("verticalFovDeg")),
+            camera.optBoolean("fovMeasured", false),
+            camera.optDouble("zoomRatio", 1.0),
+            camera.optBoolean("exposureLocked", false),
+            camera.optBoolean("whiteBalanceLocked", false),
+            json.getDouble("startYawDeg")
+        )
+        val targetsJson = json.getJSONArray("targets")
+        val targets = List(targetsJson.length()) {
+            val t = targetsJson.getJSONObject(it)
+            SphereTarget(t.getInt("index"), t.getDouble("yawDeg"), t.getDouble("pitchDeg"))
+        }
+        val shotsJson = json.optJSONArray("shots") ?: JSONArray()
+        val shots = List(shotsJson.length()) { i ->
+            val s = shotsJson.getJSONObject(i)
+            val matrix = s.getJSONArray("rotationMatrix")
+            SphereShot(
+                target = targets.first { it.index == s.getInt("target") },
+                fileName = s.getString("file"),
+                pose = ShotPose(s.getDouble("yawDeg"), s.getDouble("pitchDeg"), s.getDouble("rollDeg"), List(matrix.length()) { matrix.getDouble(it).toFloat() }),
+                capturedAtMillis = s.getLong("capturedAtMillis"),
+                shutterDelayMillis = if (s.has("shutterDelayMillis")) s.getLong("shutterDelayMillis") else null,
+                turnBeforeShutterDeg = if (s.has("turnBeforeShutterDeg")) s.getDouble("turnBeforeShutterDeg") else null
+            )
+        }
+        return Session(info, targets, shots)
+    }
+
     /** Rewrites the manifest after every change so an interrupted capture still describes what is on disk. */
     suspend fun writeManifest(dir: File, camera: PanoramaCameraInfo, targets: List<SphereTarget>, shots: List<SphereShot>) =
         withContext(Dispatchers.IO) {
@@ -132,25 +169,9 @@ object PanoramaStorage {
                         .put("rollDeg", it.pose.rollDeg)
                         .put("rotationMatrix", JSONArray(it.pose.rotationMatrix.map(Float::toDouble)))
                         .put("capturedAtMillis", it.capturedAtMillis)
+                        .putOpt("shutterDelayMillis", it.shutterDelayMillis)
+                        .putOpt("turnBeforeShutterDeg", it.turnBeforeShutterDeg)
                 }
             )
         )
-
-    /** Packs the shots and manifest into `<dir>/<id>.zip` for sharing with the stitching step. */
-    suspend fun zip(dir: File): File = withContext(Dispatchers.IO) {
-        val output = File(dir, "${dir.name}.zip")
-        val pending = File(dir, "${dir.name}.zip.pending")
-        ZipOutputStream(pending.outputStream().buffered()).use { zip ->
-            // Only the shots and their manifest: a stitched panorama.jpg is shared on its own.
-            dir.listFiles().orEmpty().filter { it.isFile && (it.name == MANIFEST || (it.name.startsWith("shot_") && it.name.endsWith(".jpg"))) }
-                .sortedBy { it.name }.forEach { file ->
-                zip.putNextEntry(ZipEntry("${dir.name}/${file.name}"))
-                file.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-            }
-        }
-        output.delete()
-        check(pending.renameTo(output)) { "Could not finish the ZIP file." }
-        output
-    }
 }

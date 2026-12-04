@@ -46,6 +46,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val FOCUS_TIMEOUT_MILLIS = 5000L
+private const val TAP_FOCUS_FEEDBACK_MILLIS = 1200L
 private const val FOCUS_AUTO_CANCEL_SECONDS = 15L
 private const val FOCUS_RELEASE_TIMEOUT_MILLIS = 1500L
 
@@ -245,9 +246,10 @@ class CameraSession(private val context: Context) {
     }
     /**
      * Focuses at normalized view coordinates. Letterbox points return `unsupported`;
-     * an unavailable preview or timeout returns `unconfirmed`. Metering expires after 15 seconds.
+     * an unavailable preview or timeout returns `unconfirmed`. A tap stops waiting for feedback sooner;
+     * CameraX can still finish the request or replace it with the next tap.
      */
-    suspend fun focus(view: PreviewView, point: FocusPoint): String {
+    suspend fun focus(view: PreviewView, point: FocusPoint, fromTap: Boolean = false): String {
         val active = camera ?: return "unconfirmed"
         if (!listOf(point.x, point.y).all { it.isFinite() && it in 0.0..1.0 }) return "unsupported"
         if (!canMeter(view)) return "unconfirmed"
@@ -264,17 +266,17 @@ class CameraSession(private val context: Context) {
         ).setAutoCancelDuration(FOCUS_AUTO_CANCEL_SECONDS, TimeUnit.SECONDS).build()
         if (!active.cameraInfo.isFocusMeteringSupported(action)) return "unsupported"
         return try {
-            val outcome = withTimeout(FOCUS_TIMEOUT_MILLIS) {
+            val outcome = withTimeout(if (fromTap) TAP_FOCUS_FEEDBACK_MILLIS else FOCUS_TIMEOUT_MILLIS) {
                 active.cameraControl.startFocusAndMetering(action).await()
             }
             if (outcome.isFocusSuccessful) "focused" else "not_focused"
         } catch (_: TimeoutCancellationException) {
-            // Drop the still-running request so a late result cannot lock focus unexpectedly.
-            releaseMetering(active)
+            // Compose must release a timed-out lock. A short tap-feedback deadline leaves AF running.
+            if (!fromTap) releaseMetering(active)
             "unconfirmed"
         } catch (e: CancellationException) {
-            // Release the focus lock before propagating, otherwise the next capture inherits it.
-            releaseMetering(active)
+            // Canceling a tap's observer must not clear a newer tap's metering request.
+            if (!fromTap) releaseMetering(active)
             throw e
         } catch (_: Exception) {
             "not_focused"
