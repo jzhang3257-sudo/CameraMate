@@ -493,11 +493,50 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         set(value) {
             if (value == null) savedState.remove<DoubleArray>("fixBefore") else writeCamera("fixBefore", value)
         }
-    var liveGuidance: Boolean
-        get() = savedState["liveGuidance"] ?: false
-        set(value) {
-            savedState["liveGuidance"] = value
-        }
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * Live guidance is hidden for M4 (T-27): the mode strip is gone and this always starts false, so a saved
+     * Live choice from an older version cannot bring it back. The Live code paths stay in place for now.
+     */
+    var liveGuidance: Boolean = false
+
+    /** Overall of the previous camera-view score in this round of Score again (T-27); null before the first. */
+    var previousViewScore: Double? = null
+
+    /** Change from [previousViewScore] to the current score; null for the first score of a round. */
+    var scoreDelta: Double? = null
+
+    /** Consecutive Score again results that did not rise enough; see [edu.wisc.cameramate.domain.logic.ScoreLoop]. */
+    var stalledRounds: Int = 0
+
+    /** When the previous camera score arrived ([android.os.SystemClock.elapsedRealtime]); null before the first. */
+    var previousViewScoreAt: Long? = null
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** On-device Gemma explanation of [shotScore] (T-33); transient, it is redone after the activity is recreated. */
+    var aiState: AiExplainState = AiExplainState.Idle
+
+    /** True when AI tips can be offered at all: on this phone, in the cloud, or both. */
+    var aiSupported: Boolean = false
+
+    /** True when this phone has enough memory for the on-device model. */
+    var aiDeviceSupported: Boolean = false
+
+    /** The engine the user chose for AI tips; null until they choose (they are asked on first use). */
+    var aiEngine: AiEngine? = null
+
+    /** True when the model file is downloaded and verified. */
+    var aiModelReady: Boolean = false
+
+    /** Small copy of the camera frame that [shotScore] was computed from, for the explanation; null for photos. */
+    var scoredFrame: android.graphics.Bitmap? = null
+
+    fun resetScoreRound() {
+        previousViewScore = null
+        previousViewScoreAt = null
+        scoreDelta = null
+        stalledRounds = 0
+    }
     var liveGuidancePaused: Boolean
         get() = savedState["liveGuidancePaused"] ?: false
         set(value) {

@@ -29,10 +29,11 @@ Keep this list short. Each team member should have no more than one or two activ
 | T-30 | Unify app screens with the black camera theme and improve spacing and navigation in AI Enhance and AI Beautify | Camera and photo editing UI | Team | `feature/T-30-camera-theme-and-ai-layout` |
 | T-31 | Match captured selfies to the mirrored front-camera preview at all device rotations | Camera capture | Team | `feature/T-31-selfie-preview-mirroring` |
 | T-26 | Test the full 360° walk-in flow on the team's phones and fix stitching and viewer problems found | AC-15 to AC-17, QR-01 | Junkai Zhang | — |
-| T-27 | Improve AI scoring: save Live scores, improve the framing box, and keep calibrating on real phone photos | AC-05, AC-08, AC-11 | Chunyu Song | — |
+| T-27 | Make AI scoring give real, scene-specific advice and a Score → adjust → Score again loop: face checks (cut, in shadow, small) and phone tilt, advice built from the same result as the Better frame box, score change and a "take the shot" verdict, the box follows the phone and is drawn on scored photos; Live guidance is hidden | AC-05, AC-06, AC-11 | Chunyu Song | `feature/T-27-score-advice` |
 | T-28 | Improve camera usability and reliability: walk every screen with TalkBack, force failure cases, check that retry/return always work, and fix the bugs found | AC-12, AC-13, QR-03, QR-04 | Bowen Zheng | — |
 | T-29 | Finish AI Beautify (skin matrix, multiple faces, 12 MP save), update TESTING.md, and prepare the final demo flow | AC-18, QR-01, QR-02 | Jingqi Xu | — |
 | T-32 | Build walk-throughs that connect several 360° spots and validate the capture and navigation flow on phones. | AC-19 | Junkai Zhang | `feature/T-25-walk-through` |
+| T-33 | AI tips that explain a score: the user chooses Gemini in the cloud (OpenRouter, uploads the photo) or Gemma 4 E2B on the phone (LiteRT-LM, one-time 2.6 GB download verified by SHA-256); the model gets the score and Better frame box and only explains, tips that contradict the box are dropped, and the rule-based advice stays when AI is unavailable | AC-05, AC-06, AC-11 | Chunyu Song | `feature/T-33-ai-tips` |
 
 ## Next
 

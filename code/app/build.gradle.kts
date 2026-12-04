@@ -100,7 +100,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions {
+        jvmTarget = "17"
+        // T-33: LiteRT-LM is compiled with Kotlin 2.4 metadata; Google's AI Edge Gallery builds it with
+        // Kotlin 2.2 the same way, skipping only the metadata version check.
+        freeCompilerArgs += "-Xskip-metadata-version-check"
+    }
     buildFeatures { buildConfig = true }
     buildTypes {
         debug {
@@ -151,6 +156,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.30.0")
+    // T-33: on-device Gemma explanation (Apache-2.0). 0.18.1 is the version Google's AI Edge Gallery ships.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.18.1")
     // GPUPixel beauty engine (Apache-2.0, arm64/armeabi-v7a). The emulator x86_64 build falls back to the CPU path.
     implementation(files("libs/gpupixel-release.aar"))
     testImplementation("junit:junit:4.13.2")

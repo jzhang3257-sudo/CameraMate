@@ -44,6 +44,7 @@ class ScoringViewModel : ViewModel() {
         frame: Bitmap?,
         photo: File?,
         limits: CameraLimits?,
+        rollDegrees: Double?,
         isCurrent: () -> Boolean,
         onResult: (ShotScore) -> Unit,
         onError: () -> Unit,
@@ -53,7 +54,7 @@ class ScoringViewModel : ViewModel() {
         mutableState.value = ScoringState.Loading
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val result = if (photo != null) scorer.scorePhoto(photo) else scorer.scoreFrame(checkNotNull(frame), checkNotNull(limits))
+                val result = if (photo != null) scorer.scorePhoto(photo) else scorer.scoreFrame(checkNotNull(frame), checkNotNull(limits), rollDegrees)
                 if (isCurrent()) {
                     mutableState.value = ScoringState.Result(result)
                     onResult(result)
