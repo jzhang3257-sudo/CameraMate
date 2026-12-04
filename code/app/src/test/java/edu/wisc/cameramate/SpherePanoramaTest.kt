@@ -38,12 +38,15 @@ class SpherePanoramaTest {
         )
     }
 
-    /** True when every direction on a 3° grid falls inside at least one planned frame shrunk to [shrink] of its FOV. */
-    private fun coversSphere(fov: FieldOfView, shrink: Double): Boolean {
+    /**
+     * True when every direction on a 3° grid up to [maxPitch] above and below the horizon falls inside at least one
+     * planned frame shrunk to [shrink] of its FOV.
+     */
+    private fun coversSphere(fov: FieldOfView, shrink: Double, maxPitch: Int = 90): Boolean {
         val frames = SpherePlanner.plan(fov).map { pose(it.yawDeg, it.pitchDeg) }
         val halfH = tan(Math.toRadians(fov.horizontalDeg * shrink / 2))
         val halfV = tan(Math.toRadians(fov.verticalDeg * shrink / 2))
-        for (pitch in -90..90 step 3) {
+        for (pitch in -maxPitch..maxPitch step 3) {
             for (yaw in 0 until 360 step 3) {
                 val d = PhoneOrientation.direction(yaw.toDouble(), pitch.toDouble())
                 val seen = frames.any { r ->
@@ -57,22 +60,25 @@ class SpherePanoramaTest {
     }
 
     @Test
-    fun planCoversTheWholeSphereWithOverlapForCommonLenses() {
+    fun planCoversAllButThePolesWithOverlapForCommonLenses() {
         listOf(FieldOfView(40.0, 52.0), FieldOfView(50.0, 64.0), FieldOfView(56.0, 72.0), FieldOfView(85.0, 105.0)).forEach {
-            // Shrinking each frame to 85 % still covers everything, so neighbouring shots overlap.
-            assertTrue("coverage for $it", coversSphere(it, 0.85))
+            // Shrinking each frame to 85 % still covers everything up to 66° up and down, so neighbouring shots overlap;
+            // the caps around the poles are filled after stitching.
+            assertTrue("coverage for $it", coversSphere(it, 0.85, maxPitch = 66))
         }
+        // An ultra-wide lens reaches the poles anyway.
+        assertTrue(coversSphere(FieldOfView(85.0, 105.0), 1.0))
     }
 
     @Test
-    fun planHasRingsPlusStraightUpAndDown() {
+    fun planHasRingsAndNoShotStraightUpOrDown() {
         val main = SpherePlanner.plan(FieldOfView(50.0, 64.0))
-        assertEquals(29, main.size)
+        assertEquals(27, main.size)
         assertEquals(11, main.count { it.pitchDeg == 0.0 })
-        assertEquals(1, main.count { it.pitchDeg == 90.0 })
-        assertEquals(1, main.count { it.pitchDeg == -90.0 })
+        // Straight down would show the photographer's legs and feet.
+        assertTrue(main.none { it.isPole })
         assertEquals(main.indices.toList(), main.map { it.index })
-        assertEquals(19, SpherePlanner.plan(FieldOfView(85.0, 105.0)).size)
+        assertEquals(17, SpherePlanner.plan(FieldOfView(85.0, 105.0)).size)
         assertTrue(main.all { it.yawDeg >= -180.0 && it.yawDeg < 180.0 })
     }
 

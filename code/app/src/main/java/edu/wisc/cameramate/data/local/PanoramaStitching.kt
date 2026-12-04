@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import androidx.core.graphics.createBitmap
 import edu.wisc.cameramate.domain.logic.RgbImage
 import edu.wisc.cameramate.domain.logic.Rotations
+import edu.wisc.cameramate.domain.logic.SphereGapFill
 import edu.wisc.cameramate.domain.logic.SphereStitcher
 import edu.wisc.cameramate.domain.logic.StitchShot
 import edu.wisc.cameramate.domain.model.FieldOfView
@@ -110,6 +111,8 @@ object PanoramaStitching {
                     renderInto(stitcher, bitmap) { progress(0.6f + 0.3f * it) }
                     blender = "kotlin"
                 }
+                fillCaps(stitcher, shots.size, bitmap)
+                ensureActive()
                 val jpeg = ByteArrayOutputStream(8 shl 20).also { bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it) }.toByteArray()
                 ensureActive()
                 pending.writeBytes(PanoramaXmp.insert(jpeg, stitcher.outWidth, stitcher.outHeight))
@@ -124,6 +127,28 @@ object PanoramaStitching {
         } catch (e: Throwable) {
             pending.delete()
             throw e
+        }
+    }
+
+    /** Fills the caps around the zenith and nadir, where the plan takes no shot, with [SphereGapFill]. */
+    private fun fillCaps(stitcher: SphereStitcher, count: Int, bitmap: Bitmap) {
+        val (tanH, tanV) = stitcher.halfTangents
+        val w = bitmap.width
+        val h = bitmap.height
+        val gap = SphereGapFill(List(count) { stitcher.rotation(it) }, tanH, tanV, w, h)
+        val top = gap.topRows()
+        if (top > 0) {
+            val band = IntArray((top + 1) * w)
+            bitmap.getPixels(band, 0, w, 0, 0, w, top + 1)
+            gap.fillTop(band, top)
+            bitmap.setPixels(band, 0, w, 0, 0, w, top + 1)
+        }
+        val bottom = gap.bottomRows()
+        if (bottom > 0) {
+            val band = IntArray((bottom + 1) * w)
+            bitmap.getPixels(band, 0, w, 0, h - bottom - 1, w, bottom + 1)
+            gap.fillBottom(band, bottom)
+            bitmap.setPixels(band, 0, w, 0, h - bottom - 1, w, bottom + 1)
         }
     }
 

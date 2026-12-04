@@ -15,9 +15,10 @@ import kotlin.math.sin
 import kotlin.math.tan
 
 /**
- * Plans the shots that cover the whole sphere: rings of shots around the horizon, above and below it,
- * plus one straight up and one straight down. Neighbouring frames overlap by at least [OVERLAP] so the
- * stitcher can match features. Coverage is checked in `SpherePanoramaTest` for narrow, main and ultra-wide lenses.
+ * Plans the shots of a 360° set: rings of shots around the horizon, above and below it. There is no shot straight up
+ * or straight down; the caps around the poles are filled after stitching. Neighbouring frames overlap by at least
+ * [OVERLAP] so the stitcher can match features. Coverage is checked in `SpherePanoramaTest` for narrow, main and
+ * ultra-wide lenses.
  */
 object SpherePlanner {
     const val OVERLAP = 0.30
@@ -36,8 +37,8 @@ object SpherePlanner {
             val offset = if (ring % 2 == 1) 180.0 / count else 0.0
             repeat(count) { targets += SphereTarget(targets.size, normalizeYaw(it * 360.0 / count + offset), pitch) }
         }
-        targets += SphereTarget(targets.size, 0.0, 90.0)
-        targets += SphereTarget(targets.size, 0.0, -90.0)
+        // No shots straight up or down: the one down always showed the photographer's legs and feet. The small caps the
+        // rings leave open are filled after stitching (SphereGapFill).
         return targets
     }
 
