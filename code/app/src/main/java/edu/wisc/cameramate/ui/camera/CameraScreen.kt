@@ -1776,10 +1776,21 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             button(
                 if (model.liveGuidance) "Ⅱ Pause" else "☆ Score",
                 false,
-                if (model.liveGuidance) events.pauseGuidance else ::toggleScoreCard
+                if (model.liveGuidance) events.pauseGuidance else ::scoreNow
             ).apply { isEnabled = ready },
             FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) }
         )
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * T-34: the camera's Score button always scores the current view again (Score -> adjust -> Score again) and opens
+     * the card; the card closes with Back. Before, a second tap only hid the card and never scored again.
+     */
+    private fun scoreNow() {
+        scoreCardOpen = true
+        if (currentScoringState == ScoringState.Loading) return
+        currentEvents?.score?.invoke()
     }
 
     private fun toggleScoreCard() {

@@ -77,3 +77,51 @@ object TargetTracking {
 
     fun centred(box: NormalizedBox): Boolean = abs(box.centerX - 0.5) <= CENTRED && abs(box.centerY - 0.5) <= CENTRED
 }
+
+/* Generated with the assistance of Anthropic Claude */
+/** Which way to turn the phone so the Better frame box reaches the centre (T-34 guide arrow). */
+data class GuideHint(val left: Boolean, val right: Boolean, val up: Boolean, val down: Boolean) {
+    val none: Boolean get() = !left && !right && !up && !down
+}
+
+/** Guide arrow and auto-align timing for the Better frame box (T-34). */
+object TargetGuide {
+    private const val CENTRED = 0.04
+
+    /** The box is left of centre: turn left so it slides in; above centre: tilt up. */
+    fun hint(box: NormalizedBox): GuideHint = GuideHint(
+        left = box.centerX < 0.5 - CENTRED,
+        right = box.centerX > 0.5 + CENTRED,
+        up = box.centerY < 0.5 - CENTRED,
+        down = box.centerY > 0.5 + CENTRED
+    )
+}
+
+/**
+ * Fires once when the box has stayed centred for [holdMs], so a turn that only sweeps past the centre does not
+ * trigger a zoom and a new score while the phone is still moving. A box that starts centred never fires: the user
+ * did not turn toward it, so nothing happens without their tap.
+ */
+class CentredHold(private val holdMs: Long = 400) {
+    private var armed = false
+    private var since: Long? = null
+
+    /** Call when a new box appears. */
+    fun reset(startsCentred: Boolean) {
+        armed = !startsCentred
+        since = null
+    }
+
+    /** Call on every movement update; returns true exactly once, when the hold completes. */
+    fun update(centred: Boolean, nowMs: Long): Boolean {
+        if (!armed) return false
+        if (!centred) {
+            since = null
+            return false
+        }
+        val start = since ?: nowMs.also { since = it }
+        if (nowMs - start < holdMs) return false
+        armed = false
+        return true
+    }
+}

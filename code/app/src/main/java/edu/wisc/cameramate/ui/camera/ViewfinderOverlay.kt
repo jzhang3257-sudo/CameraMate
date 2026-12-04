@@ -7,6 +7,9 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.view.View
+import edu.wisc.cameramate.R
+import edu.wisc.cameramate.domain.logic.CentredHold
+import edu.wisc.cameramate.domain.logic.TargetGuide
 import edu.wisc.cameramate.domain.logic.TargetTracking
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.NormalizedBox
@@ -88,12 +91,18 @@ class ViewfinderOverlay(context: Context) : View(context) {
             shiftX = 0.0
             shiftY = 0.0
         }
+        if (value !== target) centredHold.reset(value == null || TargetTracking.centred(value))
         target = value
         targetLabel = label
         targetCentredLabel = centredLabel
         describeTarget()
         invalidate()
     }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-34: called once when the user has turned the Better frame box to the centre and held it there. */
+    var onTargetCentred: (() -> Unit)? = null
+    private val centredHold = CentredHold()
 
     /** Moves the box with the scene as the phone turns (T-27); see [TargetTracking.shift] for the directions. */
     fun turnBy(yawDeg: Double, pitchDeg: Double, horizontalFovDeg: Double, verticalFovDeg: Double) {
@@ -103,6 +112,8 @@ class ViewfinderOverlay(context: Context) : View(context) {
         shiftY += dy
         describeTarget()
         invalidate()
+        val box = shownTarget() ?: return
+        if (centredHold.update(TargetTracking.centred(box), android.os.SystemClock.uptimeMillis())) post { onTargetCentred?.invoke() }
     }
 
     private var shiftX = 0.0
@@ -116,6 +127,54 @@ class ViewfinderOverlay(context: Context) : View(context) {
     private fun describeTarget() {
         val label = shownTarget()?.let(::shownLabel)
         if (contentDescription?.toString() != label) contentDescription = label
+    }
+
+    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 3 * resources.displayMetrics.density
+        setShadowLayer(3f, 0f, 0f, Color.BLACK)
+    }
+
+    /** T-34: an arrow from the centre toward the box, and which way to turn, until the box is centred. */
+    private fun drawGuide(canvas: Canvas, box: NormalizedBox) {
+        val hint = TargetGuide.hint(box)
+        if (hint.none) return
+        val density = resources.displayMetrics.density
+        val cx = width / 2f
+        val cy = height / 2f
+        val tx = (box.centerX * width).toFloat()
+        val ty = (box.centerY * height).toFloat()
+        val length = kotlin.math.hypot(tx - cx, ty - cy)
+        if (length < 24 * density) return
+        val maxLength = 90 * density
+        val ex = cx + (tx - cx) * minOf(1f, maxLength / length)
+        val ey = cy + (ty - cy) * minOf(1f, maxLength / length)
+        guidePaint.color = targetPaint.color
+        canvas.drawLine(cx, cy, ex, ey, guidePaint)
+        val angle = kotlin.math.atan2(ey - cy, ex - cx)
+        val head = 14 * density
+        for (side in listOf(-0.5f, 0.5f)) {
+            canvas.drawLine(
+                ex,
+                ey,
+                ex - head * kotlin.math.cos(angle + side).toFloat(),
+                ey - head * kotlin.math.sin(angle + side).toFloat(),
+                guidePaint
+            )
+        }
+        val words = listOfNotNull(
+            context.getString(R.string.guide_left).takeIf { hint.left },
+            context.getString(R.string.guide_right).takeIf { hint.right },
+            context.getString(R.string.guide_up).takeIf { hint.up },
+            context.getString(R.string.guide_down).takeIf { hint.down }
+        ).joinToString("  ·  ")
+        paint.color = targetPaint.color
+        paint.textSize = 15 * resources.displayMetrics.scaledDensity
+        paint.setShadowLayer(3f, 0f, 0f, Color.BLACK)
+        val textWidth = paint.measureText(words)
+        canvas.drawText(words, (cx - textWidth / 2).coerceIn(8 * density, width - textWidth - 8 * density), cy + 36 * density, paint)
+        paint.clearShadowLayer()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -142,6 +201,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
             val labelX = (left + radius).coerceIn(radius, (width - radius * 8).coerceAtLeast(radius))
             val labelY = (top + paint.textSize + radius / 2).coerceIn(paint.textSize + radius, height - radius)
             canvas.drawText(shownLabel(it), labelX, labelY, paint)
+            drawGuide(canvas, it)
         }
         point?.let {
             paint.color = CameraPalette.accent
