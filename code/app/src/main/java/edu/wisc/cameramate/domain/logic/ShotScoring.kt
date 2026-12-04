@@ -89,8 +89,7 @@ object ShotScoring {
     data class Lighting(val score: Double, val issue: LightingIssue, val evDelta: Double)
 
     /** Luminance of one ARGB pixel (gamma-encoded Rec. 709 weights, 0-1). */
-    fun luma(pixel: Int): Double =
-        (0.2126 * (pixel shr 16 and 0xFF) + 0.7152 * (pixel shr 8 and 0xFF) + 0.0722 * (pixel and 0xFF)) / 255.0
+    fun luma(pixel: Int): Double = (0.2126 * (pixel shr 16 and 0xFF) + 0.7152 * (pixel shr 8 and 0xFF) + 0.0722 * (pixel and 0xFF)) / 255.0
 
     /** Luminance statistics of ARGB pixels (gamma-encoded Rec. 709 weights, 0-1). */
     fun lightStats(pixels: IntArray): LightStats {
@@ -221,7 +220,12 @@ object ShotScoring {
             lighting = lighting,
             composition = composition,
             framing = framing,
-            priority = if (blurry) ScoreDimension.SHARPNESS else scores.minBy { it.second }.first,
+            // On a tie, a dimension with a named scene problem leads, so its concrete advice is not hidden.
+            priority = if (blurry) {
+                ScoreDimension.SHARPNESS
+            } else {
+                scores.minWith(compareBy({ it.second }, { dim -> if (issues.any { it.dimension == dim.first && it.kind != IssueKind.TILTED }) 0 else 1 })).first
+            },
             lightingIssue = light.issue,
             moves = moves,
             camera = camera,

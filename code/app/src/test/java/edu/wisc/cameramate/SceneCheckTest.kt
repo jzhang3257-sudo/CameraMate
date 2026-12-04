@@ -104,6 +104,9 @@ class SceneCheckTest {
         assertNull(score.targetBox)
         assertTrue(MoveHint.MOVE_CLOSER in score.moves)
         assertEquals(SceneCheck.FACE_SMALL_CAP, score.framing, 0.0)
+        // Composition is also 6.0 here; on a tie the dimension with a named problem leads, so "move closer" is shown.
+        assertEquals(6.0, score.composition, 0.0)
+        assertEquals(ScoreDimension.FRAMING, score.priority)
     }
 
     @Test

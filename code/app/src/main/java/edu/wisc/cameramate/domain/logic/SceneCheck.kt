@@ -86,6 +86,5 @@ object SceneCheck {
     }
 
     /** Phone roll from [android.view.OrientationEventListener] degrees, folded so portrait and landscape are both level at 0. */
-    fun rollFromOrientation(orientation: Int): Double? =
-        if (orientation < 0) null else (((orientation % 90) + 45) % 90 - 45).toDouble()
+    fun rollFromOrientation(orientation: Int): Double? = if (orientation < 0) null else (((orientation % 90) + 45) % 90 - 45).toDouble()
 }
