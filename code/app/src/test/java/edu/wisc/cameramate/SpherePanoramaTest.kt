@@ -198,4 +198,16 @@ class SpherePanoramaTest {
         assertEquals(3.5, savedTimed.getDouble("turnBeforeShutterDeg"), 1e-9)
         assertTrue(PanoramaStorage.manifest(info, targets.take(1), listOf(shot)).getBoolean("complete"))
     }
+
+    @Test
+    fun rotatingTheYawKeepsPitchAndRoll() {
+        // A set continued after lining up again: a sensor offset of 40° is taken out of every new shot's pose.
+        val raw = pose(70.0, 20.0)
+        val turned = PhoneOrientation.rotateYaw(raw, 40.0)
+        val axis = PhoneOrientation.cameraAxis(turned)
+        assertEquals(30.0, PhoneOrientation.yawDeg(axis), 1e-3)
+        assertEquals(20.0, PhoneOrientation.pitchDeg(axis), 1e-3)
+        assertEquals(PhoneOrientation.rollDeg(raw), PhoneOrientation.rollDeg(turned), 1e-3)
+        assertEquals(0.0, PhoneOrientation.turnDeg(PhoneOrientation.rotateYaw(turned, -40.0), raw), 0.05)
+    }
 }

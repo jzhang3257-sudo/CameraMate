@@ -69,4 +69,18 @@ class WalkThroughTest {
         val refused = runCatching { TourStorage.fromJson(json) }
         assertTrue(refused.isFailure)
     }
+
+    @Test
+    fun lookingBackCorrectsHeadingAndAveragesTheDistance() {
+        val previous = TourSpot("a", 0.0, 1.0, 1.0)
+        // Set spot pointed at 30° and 2.0 m; from the new spot the old one is seen at −145° (not −150°) and 2.4 m.
+        val back = WalkThrough.lookBack(previous, setYawDeg = 30.0, setDistance = 2.0, backYawDeg = -145.0, backDistance = 2.4)
+        assertEquals(5.0, back.headingCorrectionDeg, 1e-9)
+        assertEquals(2.2, back.distance, 1e-9)
+        val (x, y) = WalkThrough.step(1.0, 1.0, 30.0, 2.2)
+        assertEquals(x, back.x, 1e-9)
+        assertEquals(y, back.y, 1e-9)
+        // Across ±180° the correction stays small.
+        assertEquals(-4.0, WalkThrough.lookBack(previous, 170.0, 2.0, -14.0, 2.0).headingCorrectionDeg, 1e-9)
+    }
 }

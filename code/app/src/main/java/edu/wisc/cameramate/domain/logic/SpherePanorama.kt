@@ -71,6 +71,24 @@ object PhoneOrientation {
     /** Direction the back camera looks in, in world coordinates. */
     fun cameraAxis(r: FloatArray): Vec3 = Vec3(-r[2].toDouble(), -r[5].toDouble(), -r[8].toDouble())
 
+    /**
+     * The pose [r] seen in a world frame turned [deg] clockwise about the vertical: its yaw is [deg] smaller, its pitch and
+     * roll are unchanged. Used to bring shots taken after the rotation sensor restarted back into the frame of the first
+     * shots, once the user has lined the camera up again (Rz(deg) · R, with Rz turning world x towards y).
+     */
+    fun rotateYaw(r: FloatArray, deg: Double): FloatArray {
+        val c = kotlin.math.cos(Math.toRadians(deg)).toFloat()
+        val s = kotlin.math.sin(Math.toRadians(deg)).toFloat()
+        return FloatArray(9) { k ->
+            val col = k % 3
+            when (k / 3) {
+                0 -> c * r[col] - s * r[3 + col]
+                1 -> s * r[col] + c * r[3 + col]
+                else -> r[6 + col]
+            }
+        }
+    }
+
     /** Angle of the rotation that takes pose [a] to pose [b], in degrees (turning about any axis counts). */
     fun turnDeg(a: FloatArray, b: FloatArray): Double {
         var trace = 0.0

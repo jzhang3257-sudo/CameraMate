@@ -37,11 +37,26 @@ object TourStorage {
         fromJson(JSONObject(File(File(root(context), id), FILE).readText()))
     }
 
-    /** Saved walk-throughs with at least two spots, newest first; unreadable ones are skipped. */
+    /** Saved walk-throughs, newest first, including ones still being made; unreadable ones are skipped. */
     suspend fun list(context: Context): List<Tour> = withContext(Dispatchers.IO) {
         root(context).listFiles().orEmpty().filter { it.isDirectory && it.name.matches(ID) }.mapNotNull { dir ->
             runCatching { fromJson(JSONObject(File(dir, FILE).readText())) }.getOrNull()
-        }.filter { it.spots.size >= 2 }.sortedByDescending { it.createdAtMillis }
+        }.filter { it.spots.isNotEmpty() }.sortedByDescending { it.createdAtMillis }
+    }
+
+    /** Deletes a walk-through; its spots' 360° sets stay in the album. */
+    suspend fun delete(context: Context, id: String) = withContext(Dispatchers.IO) {
+        require(id.matches(ID)) { "Bad walk-through id." }
+        File(root(context), id).deleteRecursively()
+    }
+
+    /** Takes the set [folder] out of every walk-through; a walk-through left with no spot is deleted. */
+    suspend fun removeFolder(context: Context, folder: String) {
+        for (tour in list(context)) {
+            if (tour.spots.none { it.folder == folder }) continue
+            val spots = tour.spots.filter { it.folder != folder }
+            if (spots.isEmpty()) delete(context, tour.id) else save(context, tour.copy(spots = spots))
+        }
     }
 
     /** The stitched photo of [spot], or null when it is missing or outside the panorama folder. */
@@ -55,6 +70,7 @@ object TourStorage {
         .put("version", FORMAT_VERSION)
         .put("id", tour.id)
         .put("createdAtMillis", tour.createdAtMillis)
+        .put("finished", tour.finished)
         .put(
             "positions",
             "x and y are metres on the floor in the rotation sensor's horizontal axes (x towards yaw 90°, y towards yaw 0°); " +
@@ -80,7 +96,9 @@ object TourStorage {
                 val folder = s.getString("folder")
                 require(folder.matches(FOLDER)) { "Bad panorama folder." }
                 TourSpot(folder, s.getDouble("startYawDeg"), s.getDouble("x"), s.getDouble("y"))
-            }
+            },
+            // Walk-throughs saved before the album had no state and could not be continued.
+            json.optBoolean("finished", true)
         )
     }
 

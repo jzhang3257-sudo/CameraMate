@@ -16,11 +16,17 @@ import kotlin.math.tan
  */
 data class TourSpot(val folder: String, val startYawDeg: Double, val x: Double, val y: Double)
 
-/** A walk-through: its spots in the order they were taken. */
-data class Tour(val id: String, val createdAtMillis: Long, val spots: List<TourSpot>)
+/** A walk-through: its spots in the order they were taken. [finished] is false while more spots may be added. */
+data class Tour(val id: String, val createdAtMillis: Long, val spots: List<TourSpot>, val finished: Boolean = false)
 
 /** Where another spot appears from [from]: [yawDeg] and [pitchDeg] in [from]'s photo, on the floor [distance] metres away. */
 data class TourMarker(val from: Int, val to: Int, val yawDeg: Double, val pitchDeg: Double, val distance: Double)
+
+/**
+ * Result of [WalkThrough.lookBack]: [headingCorrectionDeg] is how far the sensor's heading moved since Set spot (add it to
+ * the walk-through's heading offset), [distance] the mean distance and ([x], [y]) where the new spot is on the floor.
+ */
+data class LookBack(val headingCorrectionDeg: Double, val distance: Double, val x: Double, val y: Double)
 
 /** Geometry of a walk-through; pure, unit-tested. */
 object WalkThrough {
@@ -69,6 +75,23 @@ object WalkThrough {
             val pitch = -Math.toDegrees(atan(CAMERA_HEIGHT_M / distance.coerceAtLeast(MIN_DISTANCE_M)))
             TourMarker(index, other, yawInSpot(from, bearingDeg(from, to)), pitch, distance)
         }.sortedBy { it.distance }
+    }
+
+    /** A look back from a new spot is not trusted when it disagrees with Set spot by more than this; the user aims again. */
+    const val MAX_LOOK_BACK_CORRECTION_DEG = 30.0
+
+    /**
+     * Corrects the heading and the distance with a look back. At the previous spot the user aimed at the new spot's floor
+     * with sensor yaw [setYawDeg] and distance [setDistance]; standing there, they aimed back at the previous spot's floor
+     * with yaw [backYawDeg] and distance [backDistance], all yaws in the walk-through's frame. Without drift the look back
+     * points exactly the opposite way, so the difference is how far the rotation sensor's heading moved while walking
+     * (or after it restarted). The new spot is placed along the Set spot direction at the mean of both distances.
+     */
+    fun lookBack(previous: TourSpot, setYawDeg: Double, setDistance: Double, backYawDeg: Double, backDistance: Double): LookBack {
+        val correction = SpherePlanner.normalizeYaw(backYawDeg - (setYawDeg + 180.0))
+        val distance = (setDistance + backDistance) / 2
+        val (x, y) = step(previous.x, previous.y, setYawDeg, distance)
+        return LookBack(correction, distance, x, y)
     }
 
     /**
