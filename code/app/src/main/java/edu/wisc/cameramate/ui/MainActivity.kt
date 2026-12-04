@@ -39,6 +39,7 @@ import edu.wisc.cameramate.data.remote.EnhancementClient
 import edu.wisc.cameramate.domain.logic.CameraMotionFilter
 import edu.wisc.cameramate.domain.logic.CameraFeedback
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
+import edu.wisc.cameramate.domain.logic.SceneCheck
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
 import edu.wisc.cameramate.domain.model.ShotScore
@@ -85,10 +86,13 @@ class MainActivity : ComponentActivity() {
         }
     }
     private var captureRotation: Int? = null
+    /** Phone roll from level for the scene check (T-27); null until the orientation sensor reports. */
+    private var rollDegrees: Double? = null
     /* Generated with the assistance of OpenAI Codex */
     private val orientationListener by lazy {
         object : OrientationEventListener(this) {
             override fun onOrientationChanged(orientation: Int) {
+                rollDegrees = SceneCheck.rollFromOrientation(orientation)
                 val displayRotation = screen.display?.rotation ?: Surface.ROTATION_0
                 screen.overlay.horizonDegrees = if (orientation == ORIENTATION_UNKNOWN) null else
                     (-orientation - displayRotation * 90).toFloat()
@@ -549,6 +553,7 @@ class MainActivity : ComponentActivity() {
             frame = frame,
             photo = photo,
             limits = limits,
+            rollDegrees = if (photo == null) rollDegrees else null,
             isCurrent = {
                 if (photo != null) {
                     session.original != null && !session.liveResult

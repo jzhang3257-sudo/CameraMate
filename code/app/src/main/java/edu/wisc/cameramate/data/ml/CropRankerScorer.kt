@@ -14,6 +14,8 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import edu.wisc.cameramate.domain.logic.FaceFact
+import edu.wisc.cameramate.domain.logic.SceneFacts
 import edu.wisc.cameramate.domain.logic.ShotScoring
 import edu.wisc.cameramate.domain.model.CameraLimits
 import edu.wisc.cameramate.domain.model.NormalizedBox
@@ -25,6 +27,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -35,7 +38,11 @@ import kotlinx.coroutines.withContext
  * resized and scored independently. Frames never leave the device and are not stored. Keep one instance per
  * process (see [ShotScorers]) so Live sampling does not reload the model.
  */
-class CropRankerScorer(private val assets: AssetManager, private val spec: CropRankerSpec) : ShotScorer {
+class CropRankerScorer(
+    private val assets: AssetManager,
+    private val spec: CropRankerSpec,
+    private val faces: FaceDetector? = null
+) : ShotScorer {
     private val mutex = Mutex()
     private var session: OrtSession? = null
     private val size = spec.inputSize
@@ -53,8 +60,8 @@ class CropRankerScorer(private val assets: AssetManager, private val spec: CropR
         mutex.withLock { if (session == null) session = open() }
     }
 
-    override suspend fun scoreFrame(frame: Bitmap, limits: CameraLimits): ShotScore = try {
-        score(frame, limits)
+    override suspend fun scoreFrame(frame: Bitmap, limits: CameraLimits, rollDegrees: Double?): ShotScore = try {
+        score(frame, limits, rollDegrees)
     } finally {
         frame.recycle()
     }
@@ -62,30 +69,67 @@ class CropRankerScorer(private val assets: AssetManager, private val spec: CropR
     override suspend fun scorePhoto(file: File): ShotScore {
         val bitmap = withContext(Dispatchers.IO) { ImagePipeline.decode(file, PHOTO_EDGE) }
         return try {
-            score(bitmap, null)
+            score(bitmap, null, null)
         } finally {
             bitmap.recycle()
         }
     }
 
-    /** @param limits current camera range, or null when scoring an existing photo. */
-    private suspend fun score(frame: Bitmap, limits: CameraLimits?): ShotScore = withContext(Dispatchers.Default) {
+    /**
+     * @param limits current camera range, or null when scoring an existing photo.
+     * @param rollDegrees phone roll from level, or null when unknown.
+     */
+    private suspend fun score(frame: Bitmap, limits: CameraLimits?, rollDegrees: Double?): ShotScore = withContext(Dispatchers.Default) {
         mutex.withLock {
             val started = SystemClock.elapsedRealtime()
             val small = downscale(frame)
             try {
                 val pixels = IntArray(small.width * small.height)
                 small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
-                val light = ShotScoring.lighting(ShotScoring.lightStats(pixels))
+                val stats = ShotScoring.lightStats(pixels)
+                val light = ShotScoring.lighting(stats)
                 val boxes = ShotScoring.candidates()
                 // Sharpness is scored for saved photos only; Live frames keep the original three dimensions.
                 val sharp = if (limits == null) ShotScoring.sharpness(pixels, small.width, small.height) else null
-                val result = ShotScoring.assemble(boxes, infer(small, boxes), light, limits, spec.calibration, sharp)
-                Log.i(TAG, "Scored ${boxes.size} views with ${spec.calibration.modelVersion} in ${SystemClock.elapsedRealtime() - started} ms")
+                val scene = SceneFacts(detectFaces(small, pixels), stats.meanLuma, rollDegrees)
+                val result = ShotScoring.assemble(boxes, infer(small, boxes), light, limits, spec.calibration, sharp, scene)
+                Log.i(
+                    TAG,
+                    "Scored ${boxes.size} views and ${scene.faces.size} face(s) with ${spec.calibration.modelVersion} " +
+                        "in ${SystemClock.elapsedRealtime() - started} ms"
+                )
                 result
             } finally {
                 if (small !== frame) small.recycle()
             }
+        }
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Faces with the mean luminance inside each box. A detector failure only drops the face checks, never the score. */
+    private suspend fun detectFaces(bitmap: Bitmap, pixels: IntArray): List<FaceFact> {
+        val detector = faces ?: return emptyList()
+        val found = try {
+            detector.detect(bitmap).faces
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Face check skipped: ${e.message}")
+            return emptyList()
+        }
+        val width = bitmap.width
+        val height = bitmap.height
+        return found.map { face ->
+            val box = face.box
+            val left = (box.left * width).toInt().coerceIn(0, width - 1)
+            val right = (box.right * width).toInt().coerceIn(left + 1, width)
+            val top = (box.top * height).toInt().coerceIn(0, height - 1)
+            val bottom = (box.bottom * height).toInt().coerceIn(top + 1, height)
+            var sum = 0.0
+            for (y in top until bottom) {
+                for (x in left until right) sum += ShotScoring.luma(pixels[y * width + x])
+            }
+            FaceFact(box, sum / ((right - left) * (bottom - top)))
         }
     }
 
