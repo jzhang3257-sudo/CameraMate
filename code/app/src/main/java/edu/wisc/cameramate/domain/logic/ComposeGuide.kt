@@ -77,4 +77,18 @@ object ComposeGuide {
         val k = t.coerceIn(0.0, 1.0)
         return NormalizedBox(box.left * (1 - k), box.top * (1 - k), box.right + (1 - box.right) * k, box.bottom + (1 - box.bottom) * k)
     }
+
+    /** A rectangle in view pixels that the guide's pill must not cover, such as the film chip (T-34). */
+    data class Area(val left: Double, val top: Double, val right: Double, val bottom: Double)
+
+    /**
+     * Top of the pill spanning [left] to [right] and [height] tall: [preferred], or [gap] below [keepClear] when the
+     * pill would cover it there.
+     */
+    @Suppress("LongParameterList")
+    fun pillTop(preferred: Double, height: Double, left: Double, right: Double, keepClear: Area?, gap: Double): Double {
+        val clear = keepClear ?: return preferred
+        val covers = left < clear.right && right > clear.left && preferred < clear.bottom && preferred + height > clear.top
+        return if (covers) clear.bottom + gap else preferred
+    }
 }

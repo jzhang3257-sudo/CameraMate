@@ -74,5 +74,19 @@ class ComposeGuideTest {
         assertEquals(0.8, half.right, eps)
     }
 
+    @Test
+    fun thePillMovesBelowTheFilmChipOnlyWhenItWouldCoverIt() {
+        // Film chip at the top right of a 1080-wide view, from x 800 to 1056 and y 24 to 120.
+        val chip = ComposeGuide.Area(800.0, 24.0, 1056.0, 120.0)
+        // A wide pill from x 150 to 930 at the top reaches under the chip, so it drops below it.
+        assertEquals(144.0, ComposeGuide.pillTop(42.0, 100.0, 150.0, 930.0, chip, gap = 24.0), eps)
+        // A short pill from x 340 to 740 stays where it was, and so does any pill with no film loaded.
+        assertEquals(42.0, ComposeGuide.pillTop(42.0, 100.0, 340.0, 740.0, chip, gap = 24.0), eps)
+        assertEquals(42.0, ComposeGuide.pillTop(42.0, 100.0, 150.0, 930.0, null, gap = 24.0), eps)
+        // Turned the other way, the chip sits at the bottom left, far from the pill.
+        val sideways = ComposeGuide.Area(24.0, 1200.0, 120.0, 1456.0)
+        assertEquals(42.0, ComposeGuide.pillTop(42.0, 100.0, 150.0, 930.0, sideways, gap = 24.0), eps)
+    }
+
     private fun Double.pow(p: Double) = Math.pow(this, p)
 }

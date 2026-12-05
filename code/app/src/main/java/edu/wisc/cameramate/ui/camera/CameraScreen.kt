@@ -30,6 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.data.local.AnalysisHistoryEntity
 import edu.wisc.cameramate.domain.model.CameraSuggestion
+import edu.wisc.cameramate.domain.logic.ComposeGuide
 import edu.wisc.cameramate.domain.logic.FilmColumnEdge
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.NormalizedBox
@@ -404,6 +405,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
     private var filmOpen = false
     private var filmEdge: FilmColumnEdge? = null
+    private var filmChipArea: ComposeGuide.Area? = null
     private var controlRotation = 0f
     private var targetRotation = 0f
     private var turnAnimator: ValueAnimator? = null
@@ -1805,6 +1807,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         filmPicker.visibility = if (filmOpen) VISIBLE else GONE
         if (filmOpen) filmPicker.bringToFront()
         filmChip.visibility = if (live && film != null) VISIBLE else GONE
+        syncGuideClear()
         if (film != null) {
             val name = filmName(context, film)
             filmChip.text = context.getString(R.string.film_chip, name)
@@ -1849,7 +1852,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     /** Moves the chip to the free corner for the current edge; it turns in place with the icons. */
     private fun placeFilmChip(animate: Boolean) {
         if (frame.width == 0 || filmChip.width == 0) return
-        val (x, y) = FilmColumnEdge.forControlRotation(targetRotation).chipCentre(
+        val edge = FilmColumnEdge.forControlRotation(targetRotation)
+        val (x, y) = edge.chipCentre(
             frame.width.toFloat(),
             frame.height.toFloat(),
             filmChip.width.toFloat(),
@@ -1865,6 +1869,16 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             filmChip.translationX = dx
             filmChip.translationY = dy
         }
+        // Turned a quarter, the chip's footprint swaps width and height, as in chipCentre.
+        val halfWidth = (if (edge.runsVertically) filmChip.width else filmChip.height) / 2.0
+        val halfHeight = (if (edge.runsVertically) filmChip.height else filmChip.width) / 2.0
+        filmChipArea = ComposeGuide.Area(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight)
+        syncGuideClear()
+    }
+
+    /** The guide's pill moves below the film chip while the chip is shown, instead of covering it. */
+    private fun syncGuideClear() {
+        overlay.keepGuideClear(filmChipArea.takeIf { filmChip.visibility == VISIBLE })
     }
 
     /** The whole viewfinder window is the drop target, except the roll column itself. */

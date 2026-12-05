@@ -30,6 +30,9 @@ internal class ComposeGuideDrawer(private val view: View) {
     private val density = view.resources.displayMetrics.density
     private fun dp(value: Float) = value * density
 
+    /** The film chip's place on screen, which the pill moves below instead of covering; null when no film is loaded. */
+    var keepClear: ComposeGuide.Area? = null
+
     /** Start of the current scan, for the dot wave; 0 when not scanning. */
     private var analyzingSince = 0L
 
@@ -243,8 +246,11 @@ internal class ComposeGuideDrawer(private val view: View) {
         for (i in 0 until layout.lineCount) lineWidth = maxOf(lineWidth, layout.getLineWidth(i))
         val padX = dp(18f)
         val padY = dp(10f)
-        val top = dp(14f)
-        rect.set(w / 2 - lineWidth / 2 - padX, top, w / 2 + lineWidth / 2 + padX, top + layout.height + padY * 2)
+        val left = w / 2 - lineWidth / 2 - padX
+        val right = w / 2 + lineWidth / 2 + padX
+        val height = layout.height + padY * 2
+        val top = ComposeGuide.pillTop(dp(14f).toDouble(), height.toDouble(), left.toDouble(), right.toDouble(), keepClear, dp(8f).toDouble()).toFloat()
+        rect.set(left, top, right, top + height)
         fill.shader = null
         fill.color = Color.argb((175 * fade).toInt(), 18, 22, 28)
         canvas.drawRoundRect(rect, dp(22f), dp(22f), fill)
