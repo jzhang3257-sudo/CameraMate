@@ -11,6 +11,13 @@ import kotlinx.coroutines.coroutineScope
 object FilmProcessor {
     private const val BAND_ROWS = 64
 
+    /**
+     * [bitmap] itself when it can be changed in place, otherwise a mutable copy (and [bitmap] is recycled).
+     * BitmapRegionDecoder ignores inMutable, so a captured frame needs this before [apply].
+     */
+    fun editable(bitmap: Bitmap): Bitmap =
+        if (bitmap.isMutable) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, true).also { bitmap.recycle() }
+
     suspend fun apply(bitmap: Bitmap, lut: FilmLut, look: FilmLook, seed: Int) = coroutineScope {
         require(bitmap.isMutable) { "The film look needs a mutable bitmap." }
         val width = bitmap.width

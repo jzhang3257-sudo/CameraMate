@@ -79,6 +79,13 @@ class ViewfinderOverlay(context: Context) : View(context) {
         invalidate()
     }
 
+    /** Keeps the guide's pill off [area], the film chip in view pixels, or null when no chip is shown (T-34). */
+    fun keepGuideClear(area: ComposeGuide.Area?) {
+        if (guide.keepClear == area) return
+        guide.keepClear = area
+        invalidate()
+    }
+
     /** The frame glows and the pill shows [message], e.g. "take the shot" (T-35). */
     fun showDone(message: String) {
         guide.done(message)
