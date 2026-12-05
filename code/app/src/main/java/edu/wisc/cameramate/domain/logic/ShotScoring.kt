@@ -241,6 +241,98 @@ object ShotScoring {
         )
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * What Gemini returned for one frame (T-38): composition and framing on its own 1-10 scale, the better view it
+     * suggests (normalized, any shape), and its tips. One answer gives the score, the box and the advice together.
+     */
+    data class CloudView(val composition: Double, val framing: Double, val view: NormalizedBox?, val tips: List<String>)
+
+    private const val CLOUD_MIN_VIEW = 0.55
+    private const val CLOUD_FULL_VIEW = 0.9
+    private const val WEAKEST_LINK = 3.0
+
+    /**
+     * Gemini is strict (expert-best CADB photos average 5.6/10, expert-worst 3.2), so its scale is stretched to
+     * the app's bands: about 3 for the worst, 5 for ordinary, 7 or more for the best.
+     */
+    fun cloudScale(raw: Double): Double = round1((1 + (raw - 2) * 1.6).coerceIn(0.0, 10.0))
+
+    /**
+     * The Better frame box from Gemini's view: same shape as the frame (it is reached by aiming and zooming),
+     * at least [CLOUD_MIN_VIEW] of it, kept inside it, and dropped when it is nearly the full frame.
+     */
+    fun cloudTarget(view: NormalizedBox?): NormalizedBox? {
+        if (view == null) return null
+        val size = maxOf(view.width, view.height).coerceIn(CLOUD_MIN_VIEW, 1.0)
+        if (size >= CLOUD_FULL_VIEW) return null
+        val left = (view.centerX - size / 2).coerceIn(0.0, 1 - size)
+        val top = (view.centerY - size / 2).coerceIn(0.0, 1 - size)
+        return NormalizedBox(left, top, left + size, top + size)
+    }
+
+    /**
+     * Score from Gemini's [cloud] answer with on-device lighting, sharpness and scene checks (T-38). The overall
+     * weighs composition 50%, framing 30% and lighting 20%, and is never more than [WEAKEST_LINK] above the
+     * weakest part, so one bad part cannot hide behind two good ones.
+     */
+    fun assembleCloud(
+        cloud: CloudView,
+        light: Lighting,
+        limits: CameraLimits?,
+        modelVersion: String,
+        sharpness: Double? = null,
+        scene: SceneFacts = SceneFacts()
+    ): ShotScore {
+        val issues = SceneCheck.issues(scene, forPhoto = limits == null)
+        val faceCut = issues.firstOrNull { it.kind == IssueKind.FACE_CUT }
+        val target = cloudTarget(cloud.view)?.takeIf { faceCut == null && !SceneCheck.cutsFace(it, scene) }
+        val moves = (faceCut?.moves ?: target?.let(::directions).orEmpty()).toMutableList()
+        val unsupported = mutableSetOf<UnsupportedControl>()
+        val zoom = target?.takeIf { it.width < 0.95 }?.let { zoomFor(it, limits, moves, unsupported) }
+        val exposure = limits?.takeIf { light.evDelta != 0.0 }?.let { exposureFor(light.evDelta, it, unsupported) }
+        val camera = limits?.let { CameraSuggestion(zoom, exposure) }
+        if (moves.isEmpty() && (camera == null || camera.isEmpty)) moves += MoveHint.HOLD
+
+        val composition = cloudScale(cloud.composition)
+        var framing = cloudScale(cloud.framing)
+        var lighting = light.score
+        for (issue in issues) {
+            when (issue.kind) {
+                IssueKind.FACE_CUT -> framing = minOf(framing, SceneCheck.FACE_CUT_CAP)
+                IssueKind.FACE_IN_SHADOW -> lighting = minOf(lighting, SceneCheck.FACE_SHADOW_CAP)
+                IssueKind.FACE_TOO_SMALL, IssueKind.TILTED -> Unit
+            }
+        }
+        val scores = listOf(ScoreDimension.LIGHTING to lighting, ScoreDimension.COMPOSITION to composition, ScoreDimension.FRAMING to framing)
+        val weighted = 0.5 * composition + 0.3 * framing + 0.2 * lighting
+        val blurry = sharpness != null && sharpness < SHARPNESS_PASS
+        return ShotScore(
+            overall = if (blurry) sharpness!! else round1(minOf(weighted, scores.minOf { it.second } + WEAKEST_LINK)),
+            lighting = lighting,
+            composition = composition,
+            framing = framing,
+            priority = if (blurry) {
+                ScoreDimension.SHARPNESS
+            } else {
+                scores.minWith(compareBy({ it.second }, { dim -> if (issues.any { it.dimension == dim.first && !it.kind.tipOnly }) 0 else 1 })).first
+            },
+            lightingIssue = light.issue,
+            moves = moves,
+            camera = camera,
+            unsupported = unsupported,
+            targetBox = target,
+            forPhoto = limits == null,
+            modelVersion = modelVersion,
+            sharpness = sharpness,
+            issues = issues,
+            tips = cloud.tips,
+            // The live T-35 guide draws guideBox: Gemini's box leads it. No box means Gemini keeps this framing.
+            guideBox = target,
+            guideZoom = zoom
+        )
+    }
+
     /** Which way to point the phone so the better view moves to the centre. */
     private fun directions(target: NormalizedBox): List<MoveHint> = buildList {
         val dx = target.centerX - 0.5

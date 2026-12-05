@@ -33,6 +33,7 @@ import edu.wisc.cameramate.data.local.AnalysisHistoryRepository
 import edu.wisc.cameramate.data.local.CameraMateDatabase
 import edu.wisc.cameramate.data.local.PhotoImport
 import edu.wisc.cameramate.data.local.PhotoStorage
+import edu.wisc.cameramate.data.ml.CropRankerScorer
 import edu.wisc.cameramate.data.ml.FaceDetectors
 import edu.wisc.cameramate.data.ml.GemmaExplainer
 import edu.wisc.cameramate.data.ml.GemmaExplainers
@@ -187,6 +188,7 @@ class MainActivity : ComponentActivity() {
         session.aiModelReady = GemmaExplainers.store(this).isReady()
         session.aiEngine = getPreferences(MODE_PRIVATE).getString(AI_ENGINE_KEY, null)
             ?.let { name -> AiEngine.entries.firstOrNull { it.name == name } }
+        useCloudScoring()
         if (GpupixelBeautifier.isSupportedAbi()) GpupixelBeautifier.initialize(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -194,6 +196,8 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
         screen = CameraScreen(this)
+        // T-38: once the user turns the Better frame box to the centre and holds still, score again (the T-35 guide zooms).
+        screen.overlay.onTargetCentred = ::alignToBox
         photoPreview = PhotoPreview(screen.photo, lifecycleScope)
         photoComparison = edu.wisc.cameramate.ui.photo.PhotoComparison(screen.comparison, lifecycleScope)
         beautifyComparison = BeautifyComparison(screen.beautifyHost, lifecycleScope)
@@ -648,6 +652,13 @@ class MainActivity : ComponentActivity() {
     private fun setAiEngine(engine: AiEngine?) {
         session.aiEngine = engine
         getPreferences(MODE_PRIVATE).edit().putString(AI_ENGINE_KEY, engine?.name).apply()
+        useCloudScoring()
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-38: with Cloud chosen, scores come from Gemini (score, box and tips in one answer); otherwise on the phone. */
+    private fun useCloudScoring() {
+        (ShotScorers.get(this) as? CropRankerScorer)?.cloud = cloudTips.takeIf { session.aiEngine == AiEngine.CLOUD && it.available }
     }
 
     /**
@@ -794,6 +805,9 @@ class MainActivity : ComponentActivity() {
         // T-33: tips belong to one score; a running download keeps going.
         aiExplain?.cancel()
         if (!session.aiState.downloading) session.aiState = AiExplainState.Idle
+        // T-38: a cloud score already carries Gemini's tips; show them at once, filtered against the box.
+        AiTips.filter(result.tips, result).takeIf { it.isNotEmpty() && !session.aiState.downloading }
+            ?.let { session.aiState = AiExplainState.Tips(it) }
         if (photo == null) {
             // T-27: compare with the previous camera score so the card can show the change and when to stop.
             // After a long pause the user has probably moved to another scene, so a new round starts.
@@ -863,6 +877,18 @@ class MainActivity : ComponentActivity() {
     }
 
     /* Generated with the assistance of Anthropic Claude */
+    /**
+     * T-38: the user turned the Better frame box to the centre and held still, so score this view again: Score ->
+     * follow the arrows -> "take the shot" needs only one tap. While the T-35 guide is zooming in this does nothing,
+     * because [guideZoom] scores the new view once the zoom has settled.
+     */
+    private fun alignToBox() {
+        if (!ready || busy || session.saving || scoringModel.isScoring) return
+        session.shotScore?.takeIf { !it.forPhoto } ?: return
+        scoreCurrent(recordHistory = true)
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
     /** One tap applies the score's supported zoom/EV (AC-07); the same button then undoes it. */
     private fun fixCamera() {
         if (!ready || busy || session.saving) return
@@ -892,6 +918,14 @@ class MainActivity : ComponentActivity() {
             val (results, changed) = scoringModel.fixCamera(camera, session, ::updateCameraState, ::restoreAfterFailure, guide = true) ?: return@runWork
             session.message = String.format(Locale.US, getString(R.string.fix_applied), camera.effective.zoomRatio, camera.effective.exposureEv) +
                 limitedNotice(results, changed)
+        }
+        // T-38: once the zoom has settled, score the new view so the score card and the guide match the screen.
+        // No new score when the zoom failed or the user tapped Undo in the meantime.
+        val zooming = work
+        lifecycleScope.launch {
+            zooming?.join()
+            delay(ALIGN_SETTLE_MS)
+            if (session.fixBefore != null && ready && !busy && !scoringModel.isScoring) scoreCurrent(recordHistory = true)
         }
     }
 
@@ -1333,6 +1367,9 @@ class MainActivity : ComponentActivity() {
 
         /** Longest edge of the image given to the on-device AI (T-33). */
         const val AI_IMAGE_EDGE = 768
+
+        /** Time for the preview to show the new zoom before the view is scored again (T-38). */
+        const val ALIGN_SETTLE_MS = 500L
         const val AI_ENGINE_KEY = "aiEngine"
     }
 }

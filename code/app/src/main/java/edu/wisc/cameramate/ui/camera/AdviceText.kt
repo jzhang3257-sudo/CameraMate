@@ -59,7 +59,7 @@ object AdviceText {
         return when {
             zoom != null -> String.format(Locale.US, context.getString(R.string.advice_box_then_zoom), turn, zoom)
             closer -> context.getString(R.string.advice_box_then_closer, turn)
-            else -> "$turn."
+            else -> context.getString(R.string.advice_box_then_hold, turn)
         }
     }
 

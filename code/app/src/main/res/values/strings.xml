@@ -76,7 +76,8 @@
     <string name="advice_face_small">the person is very small; move closer so they fill more of the frame.</string>
     <string name="advice_tilted">the phone is tilted about %1$.0f°; straighten it (turn on the level ⊕ to check).</string>
     <string name="advice_box_aim">%1$s until the Better frame box is centred</string>
-    <string name="advice_box_then_zoom">%1$s, then tap Fix it to zoom to %2$.1fx.</string>
+    <string name="advice_box_then_zoom">%1$s and hold still: CameraMate zooms to %2$.1fx and scores again.</string>
+    <string name="advice_box_then_hold">%1$s and hold still to score again.</string>
     <string name="advice_box_then_closer">%1$s, then move closer until it fills the screen.</string>
     <string name="advice_box_zoom">tap Fix it to zoom to %1$.1fx so the Better frame box fills the screen.</string>
     <string name="advice_box_closer">move closer until the Better frame box fills the screen.</string>
@@ -116,13 +117,18 @@
     <string name="ai_download_message">CameraMate will download Google\'s Gemma 4 E2B model (2.6 GB) from its official page on Hugging Face and check it against the published checksum. It then runs only on this phone: your photos are never uploaded. Use Wi-Fi; an interrupted download continues later.</string>
     <string name="ai_download_yes">Download</string>
     <string name="ai_download_no">Not now</string>
-    <string name="score_target_centred">Centred · tap Score again</string>
-    <string name="score_target_centred_fix">Centred · zooming in to the Better frame</string>
+    <string name="score_target_centred">Centred · hold still to score again</string>
+    <string name="score_target_centred_fix">Centred · zooming in, then scoring again</string>
     <!-- T-35: composition guide prompts. -->
     <string name="guide_analyzing">Reading the scene · hold the phone still</string>
     <string name="guide_aim">Move the cross onto the colour ring</string>
     <string name="guide_done">Lined up · take the shot</string>
-    <string name="guide_zoomed">Zoomed to %1$.1f× · take the shot</string>
+    <string name="guide_zoomed">Zoomed to %1$.1f× · scoring again</string>
+    <!-- T-38: which way to turn toward the Better frame box, shown under the guide's cross. -->
+    <string name="guide_left">← Turn left</string>
+    <string name="guide_right">Turn right →</string>
+    <string name="guide_up">↑ Tilt up</string>
+    <string name="guide_down">↓ Tilt down</string>
 
     <string name="control_zoom">zoom</string>
     <string name="control_exposure">exposure</string>

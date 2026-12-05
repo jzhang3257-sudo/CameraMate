@@ -37,6 +37,19 @@ class CloudTipsClient(
         return DirectAiRequest.content(execute(DirectAiRequest.createTips(jpeg, prompt, key)))
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** Cloud score of [image] (T-38): composition, framing, a better view and tips from one Gemini answer. */
+    suspend fun frame(image: Bitmap): edu.wisc.cameramate.domain.logic.ShotScoring.CloudView {
+        if (!available) throw IOException("Cloud scoring is not set up in this build.")
+        val jpeg = withContext(Dispatchers.Default) { GemmaExplainer.jpeg(image) }
+        val content = DirectAiRequest.content(execute(DirectAiRequest.createFraming(jpeg, key)))
+        return try {
+            DirectAiRequest.parseFraming(content)
+        } catch (e: Exception) {
+            throw IOException("Cloud scoring returned an unusable answer.", e)
+        }
+    }
+
     private suspend fun execute(request: Request): String = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
