@@ -877,32 +877,19 @@ class MainActivity : ComponentActivity() {
     }
 
     /* Generated with the assistance of Anthropic Claude */
-    /** One tap applies the score's supported zoom/EV (AC-07); the same button then undoes it. */
-    /* Generated with the assistance of Anthropic Claude */
     /**
-     * T-34: the user turned the Better frame box to the centre and held still. Apply the suggested zoom (and
-     * exposure) like Fix it, let the camera settle, then score the new view, so Score -> follow the arrow ->
-     * "take the shot" needs only one tap. Without a zoom to apply it just scores again.
+     * T-34: the user turned the Better frame box to the centre and held still, so score this view again: Score ->
+     * follow the arrows -> "take the shot" needs only one tap. While the T-35 guide is zooming in this does nothing,
+     * because [guideZoom] scores the new view once the zoom has settled.
      */
     private fun alignToBox() {
         if (!ready || busy || session.saving || scoringModel.isScoring) return
-        val score = session.shotScore?.takeIf { !it.forPhoto } ?: return
-        val canFix = score.camera?.zoomRatio != null && session.fixBefore == null && session.scoredCamera == camera.effective
-        if (!canFix) {
-            scoreCurrent(recordHistory = true)
-            return
-        }
-        runWork(getString(R.string.guide_aligning)) {
-            scoringModel.fixCamera(camera, session, ::updateCameraState, ::restoreAfterFailure)
-            delay(ALIGN_SETTLE_MS)
-        }
-        val zooming = work
-        lifecycleScope.launch {
-            zooming?.join()
-            if (ready && !busy) scoreCurrent(recordHistory = true)
-        }
+        session.shotScore?.takeIf { !it.forPhoto } ?: return
+        scoreCurrent(recordHistory = true)
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** One tap applies the score's supported zoom/EV (AC-07); the same button then undoes it. */
     private fun fixCamera() {
         if (!ready || busy || session.saving) return
         val before = session.fixBefore
@@ -931,6 +918,14 @@ class MainActivity : ComponentActivity() {
             val (results, changed) = scoringModel.fixCamera(camera, session, ::updateCameraState, ::restoreAfterFailure, guide = true) ?: return@runWork
             session.message = String.format(Locale.US, getString(R.string.fix_applied), camera.effective.zoomRatio, camera.effective.exposureEv) +
                 limitedNotice(results, changed)
+        }
+        // T-34: once the zoom has settled, score the new view so the score card and the guide match the screen.
+        // No new score when the zoom failed or the user tapped Undo in the meantime.
+        val zooming = work
+        lifecycleScope.launch {
+            zooming?.join()
+            delay(ALIGN_SETTLE_MS)
+            if (session.fixBefore != null && ready && !busy && !scoringModel.isScoring) scoreCurrent(recordHistory = true)
         }
     }
 
