@@ -193,6 +193,8 @@ object ShotScoring {
         val gain = (raw[best] - raw[0]).toDouble()
         // A cut face needs a wider view, which no candidate inside the frame can give: no box, and the moves are the fix.
         val target = boxes[best].takeIf { gain >= calibration.minGain && best != 0 && faceCut == null }
+        // T-35: the guide always leads somewhere, so below minGain it still takes the best candidate view.
+        val guide = target ?: allowed.filter { it != 0 }.maxByOrNull { raw[it] }?.let { boxes[it] }?.takeIf { faceCut == null }
 
         val moves = (faceCut?.moves ?: target?.let(::directions).orEmpty()).toMutableList()
         val unsupported = mutableSetOf<UnsupportedControl>()
@@ -233,6 +235,8 @@ object ShotScoring {
             forPhoto = limits == null,
             modelVersion = calibration.modelVersion,
             sharpness = sharpness,
+            guideBox = guide,
+            guideZoom = if (guide === target) zoom else guide?.let { zoomFor(it, limits, mutableListOf(), mutableSetOf()) },
             issues = issues
         )
     }

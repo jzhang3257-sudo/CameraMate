@@ -469,6 +469,15 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         set(value) {
             savedState["grid"] = value
         }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-34: the film roll loaded on the viewfinder; null shoots without a film look. */
+    var film: edu.wisc.cameramate.image.FilmStock?
+        get() = edu.wisc.cameramate.image.FilmStock.fromId(savedState["film"])
+        set(value) {
+            savedState["film"] = value?.id
+        }
+
     /* Generated with the assistance of OpenAI Codex */
     var levelEnabled: Boolean
         get() = savedState["levelEnabled"] ?: false

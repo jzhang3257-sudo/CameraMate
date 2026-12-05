@@ -7,13 +7,16 @@ import androidx.lifecycle.viewModelScope
 import edu.wisc.cameramate.camera.CameraSession
 import edu.wisc.cameramate.data.ml.ShotScorer
 import edu.wisc.cameramate.domain.logic.CameraFeedback
+import edu.wisc.cameramate.domain.logic.ComposeGuide
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.CameraLimits
+import edu.wisc.cameramate.domain.model.CameraSuggestion
 import edu.wisc.cameramate.domain.model.ShotScore
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -80,7 +83,13 @@ class ScoringViewModel : ViewModel() {
     }
 
     /** Executes the supported camera fix or its undo; the caller handles camera lifecycle and UI messages. */
-    suspend fun fixCamera(camera: CameraSession, session: SessionViewModel, onApplied: () -> Unit, restore: suspend (CameraAdjustments) -> Unit): Pair<JSONArray, Set<String>>? {
+    suspend fun fixCamera(
+        camera: CameraSession,
+        session: SessionViewModel,
+        onApplied: () -> Unit,
+        restore: suspend (CameraAdjustments) -> Unit,
+        guide: Boolean = false
+    ): Pair<JSONArray, Set<String>>? {
         val before = session.fixBefore
         if (before != null) {
             cancelPending()
@@ -90,7 +99,10 @@ class ScoringViewModel : ViewModel() {
             session.fixBefore = null
             return results to changed
         }
-        val suggestion = session.shotScore?.camera?.takeUnless { it.isEmpty } ?: return null
+        val score = session.shotScore ?: return null
+        // T-35: the guide zooms to its own box, which is there even when the score suggests no zoom.
+        val suggestion = (if (guide) CameraSuggestion(score.guideZoom, score.camera?.exposureEv) else score.camera)
+            ?.takeUnless { it.isEmpty } ?: return null
         if (session.scoredCamera != camera.effective) return null
         cancelPending()
         val current = camera.effective
@@ -99,6 +111,14 @@ class ScoringViewModel : ViewModel() {
             exposureEv = suggestion.exposureEv ?: current.exposureEv,
         )
         val results = try {
+            // T-35: the composition guide zooms in gradually instead of jumping; the last step is the real apply.
+            val zoom = suggestion.zoomRatio
+            if (guide && zoom != null && zoom != current.zoomRatio) {
+                ComposeGuide.zoomSteps(current.zoomRatio, zoom, RAMP_STEPS).dropLast(1).forEach {
+                    camera.setZoom(it)
+                    delay(RAMP_STEP_MS)
+                }
+            }
             camera.apply(target, resetFocus = false)
         } catch (e: Exception) {
             restore(current)
@@ -112,5 +132,11 @@ class ScoringViewModel : ViewModel() {
     private fun cancelPending() {
         scoring?.cancel()
         scoring = null
+    }
+
+    private companion object {
+        /** T-35: zoom steps and their spacing when the composition guide zooms in to the box (about 0.25 s). */
+        const val RAMP_STEPS = 6
+        const val RAMP_STEP_MS = 45L
     }
 }
