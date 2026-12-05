@@ -435,6 +435,7 @@ class MainActivity : ComponentActivity() {
                 explain = ::onAiAction,
                 settings = ::openSettings,
                 sphere = ::openSphereCapture,
+                walkIn = ::openWalkIn,
                 film = { film ->
                     session.film = film
                     render()
@@ -503,6 +504,20 @@ class MainActivity : ComponentActivity() {
     private fun openSphereCapture() {
         if (busy || session.saving || !hasPermission()) return
         startActivity(Intent(this, edu.wisc.cameramate.ui.panorama.SphereCaptureActivity::class.java))
+    }
+
+    private fun openWalkIn() {
+        if (busy || session.saving) return
+        val message = com.splats.app.WalkInActivity.getUnavailableReason(this)
+        if (message != 0) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.walk_in_open)
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+        startActivity(Intent(this, com.splats.app.WalkInActivity::class.java))
     }
 
     private fun openSettings() {

@@ -1,0 +1,71 @@
+package com.splats.app;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+
+import java.lang.ref.WeakReference;
+
+/** The class and method names are part of Brush's JNI file-picker bridge. */
+public final class FilePicker {
+    static final int REQUEST_OPEN = 41;
+    static final int REQUEST_SAVE = 42;
+    private static volatile WeakReference<Activity> currentActivity = new WeakReference<>(null);
+
+    private FilePicker() {}
+
+    static void register(Activity activity) {
+        currentActivity = new WeakReference<>(activity);
+    }
+
+    public static void startDocumentPicker(String filename) {
+        Activity activity = currentActivity.get();
+        if (activity == null) {
+            onPicked(-1);
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                onPicked(-1);
+                return;
+            }
+            boolean saving = filename != null;
+            Intent intent = new Intent(saving ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(saving ? "application/octet-stream" : "*/*");
+            if (saving) intent.putExtra(Intent.EXTRA_TITLE, filename);
+            try {
+                activity.startActivityForResult(intent, saving ? REQUEST_SAVE : REQUEST_OPEN);
+            } catch (ActivityNotFoundException exception) {
+                onPicked(-1);
+            }
+        });
+    }
+
+    /** Walk In's own screens decide when to leave; this closes the activity from native code. */
+    public static void finishActivity() {
+        Activity activity = currentActivity.get();
+        if (activity != null) activity.runOnUiThread(activity::finish);
+    }
+
+    /**
+     * Turns a video into {@code dataset.zip} in [outDir], through {@link VideoDataset}. Native code calls this
+     * off the main thread; it blocks until done and returns null, or returns why it failed.
+     */
+    public static String buildVideoDataset(String video, String outDir) {
+        try {
+            VideoDataset.build(video, new java.io.File(outDir));
+            return null;
+        } catch (Throwable error) {
+            android.util.Log.w("WalkIn", "Could not build a dataset from the video", error);
+            String message = error.getMessage();
+            return message != null ? message : error.toString();
+        }
+    }
+
+    static void onPicked(int fd) {
+        onFilePickerResult(fd);
+    }
+
+    private static native void onFilePickerResult(int fd);
+}

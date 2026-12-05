@@ -1,0 +1,96 @@
+param(
+    [ValidateSet('arm64-v8a', 'x86_64')]
+    [string[]]$Abi = @('arm64-v8a', 'x86_64'),
+    [string]$SdkRoot = $env:ANDROID_HOME
+)
+
+$ErrorActionPreference = 'Stop'
+$code = Split-Path -Parent $PSScriptRoot
+$build = Join-Path $code '.walk-in'
+$source = Join-Path $build 'brush'
+$revision = '3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486'
+$wgpuRevision = 'bdf430c352130166dd8b36491c7e84829ebdc852'
+$cubeclRevision = '43580a8c294f3a8140921c26f6378a12aef82881'
+if (-not $SdkRoot) { throw 'Set -SdkRoot to the Android SDK path.' }
+$ndkBin = Join-Path $SdkRoot 'ndk/27.0.12077973/toolchains/llvm/prebuilt/windows-x86_64/bin'
+if (-not (Test-Path -LiteralPath $ndkBin -PathType Container)) {
+    throw 'Android NDK 27.0.12077973 was not found under -SdkRoot.'
+}
+
+function Invoke-Checked {
+    param([string]$Command, [string[]]$Arguments)
+    & $Command @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE." }
+}
+
+function Install-Patch {
+    param([string]$Checkout, [string]$Patch)
+    & git -C $Checkout apply --reverse --check --ignore-space-change $Patch 2>$null
+    if ($LASTEXITCODE -eq 0) { return }
+    # An older version of the patch may be applied: return to the pinned revision first.
+    # Cargo marks a finished checkout with .cargo-ok, which must stay.
+    Invoke-Checked git @('-C', $Checkout, 'checkout', '--', '.')
+    Invoke-Checked git @('-C', $Checkout, 'clean', '-fdq', '-e', '.cargo-ok')
+    Invoke-Checked git @('-C', $Checkout, 'apply', $Patch)
+}
+
+function Get-CargoCheckout {
+    param([string]$Name, [string]$Revision)
+    $checkout = Get-ChildItem -Path (Join-Path $env:CARGO_HOME "git/checkouts/$Name-*") -Directory |
+        ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory } |
+        Where-Object { $_.Name -eq $Revision.Substring(0, 7) } |
+        Select-Object -First 1
+    if (-not $checkout -or (& git -C $checkout.FullName rev-parse HEAD) -ne $Revision) {
+        throw "The pinned $Name checkout was not found in the Walk In Cargo cache."
+    }
+    return $checkout.FullName
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $source '.git'))) {
+    Invoke-Checked git @('init', $source)
+    Invoke-Checked git @('-C', $source, 'config', 'core.autocrlf', 'false')
+}
+& git -C $source cat-file -e "${revision}^{commit}" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    Invoke-Checked git @('-C', $source, 'fetch', '--depth=1', 'https://github.com/ArthurBrussee/brush.git', $revision)
+}
+$head = & git -C $source rev-parse --verify HEAD 2>$null
+if ($head -ne $revision) {
+    Invoke-Checked git @('-C', $source, 'checkout', '--detach', $revision)
+}
+Install-Patch $source (Join-Path $PSScriptRoot 'brush-android.patch')
+
+# Keep the compatibility patch away from Cargo's shared dependency cache.
+$env:CARGO_HOME = Join-Path $build 'cargo'
+$env:CARGO_TARGET_DIR = Join-Path $build 'target'
+$env:CARGO_NET_GIT_FETCH_WITH_CLI = 'true'
+$targets = @{
+    'arm64-v8a' = 'aarch64-linux-android'
+    'x86_64' = 'x86_64-linux-android'
+}
+Push-Location -LiteralPath $source
+try {
+    foreach ($architecture in $Abi) {
+        $target = $targets[$architecture]
+        $tag = $target.Replace('-', '_')
+        $clang = Join-Path $ndkBin "${target}33-clang.cmd"
+        [Environment]::SetEnvironmentVariable("CARGO_TARGET_$($tag.ToUpperInvariant())_LINKER", $clang)
+        [Environment]::SetEnvironmentVariable("CC_$tag", $clang)
+        [Environment]::SetEnvironmentVariable("CXX_$tag", (Join-Path $ndkBin "${target}33-clang++.cmd"))
+        [Environment]::SetEnvironmentVariable("AR_$tag", (Join-Path $ndkBin 'llvm-ar.exe'))
+
+        Invoke-Checked cargo @('fetch', '--locked', '--target', $target)
+        Install-Patch (Get-CargoCheckout 'wgpu' $wgpuRevision) (Join-Path $PSScriptRoot 'wgpu-vulkan.patch')
+        Install-Patch (Get-CargoCheckout 'cubecl' $cubeclRevision) (Join-Path $PSScriptRoot 'cubecl-workgroup.patch')
+
+        Invoke-Checked cargo @(
+            'rustc', '--offline', '--locked', '--release', '--target', $target, '-p', 'brush-app',
+            '--lib', '--jobs', '6', '--', '-C', 'link-arg=-Wl,-z,max-page-size=16384', '-C', 'strip=symbols'
+        )
+        $destination = Join-Path $code "app/src/main/jniLibs/$architecture"
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR "$target/release/libmain.so") -Destination $destination
+    }
+} finally {
+    Pop-Location
+}

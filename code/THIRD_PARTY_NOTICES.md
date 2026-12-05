@@ -65,3 +65,27 @@ The downloaded reference repositories are development-only and excluded from the
 - License: CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/.
 - Six Hald CLUTs were resampled from level 12 to 33³ by `tools/film_luts/haldclut_to_lut.py` and ship in `app/src/main/assets/film_luts/`, which stay under CC BY-SA 4.0; that folder's LICENSE.md lists each file's source. The app shows the credit in Settings > Film looks.
 - The collection's trademark disclaimer applies: film names only say which stock a table approximates; there is no affiliation with or endorsement by the trademark owners.
+
+# Walk In modeling
+
+## Brush
+- Repository: https://github.com/ArthurBrussee/brush, pinned at 3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486 (0.3.0).
+- License: Apache-2.0. Copyright the Brush authors. See licenses/Apache-2.0.txt.
+- CameraMate bundles a modified Android build. The patches in walk-in/ adapt file import and model export and add first-person navigation.
+- The build also backports Vulkan semaphore handling from gfx-rs/wgpu#10677 and limits CubeCL reduction workgroups to the GPU's reported limits. Both dependencies are available under Apache-2.0.
+
+## OpenCV for Android
+- Artifact: `org.opencv:opencv:4.14.0` from Maven Central, the same release as the 360° blend's SDK.
+- License: Apache-2.0; see licenses/Apache-2.0.txt. Copyright the OpenCV authors.
+- Used unchanged from `com.splats.app.VideoDataset` to place video frames: SIFT features, matching, the essential matrix, PnP and triangulation.
+
+## JavaCV, JavaCPP and FFmpeg
+- Artifacts: `org.bytedeco:javacv:1.5.14`, `org.bytedeco:javacpp:1.5.14` and `org.bytedeco:ffmpeg:8.1.2-1.5.14` from Maven Central, with their arm64 and x86_64 Android libraries.
+- JavaCV and JavaCPP: Apache-2.0 (see licenses/Apache-2.0.txt), or GPLv2 with the Classpath exception. Copyright Samuel Audet and contributors.
+- FFmpeg: the preset's LGPL build (not the `ffmpeg-gpl` variant), LGPL-2.1-or-later, https://ffmpeg.org/legal.html. Its libraries are bundled unmodified as separate shared libraries.
+- Only JavaCV's `FFmpegFrameGrabber` is used, to decode camera videos the device's decoders refuse.
+
+## GameActivity
+- Artifact: `androidx.games:games-activity:2.0.2` from Google's Maven repository.
+- License: Apache-2.0; see licenses/Apache-2.0.txt. Copyright The Android Open Source Project.
+- Hosts the Walk In screen for Brush's native code.

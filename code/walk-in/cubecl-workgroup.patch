@@ -1,0 +1,52 @@
+diff --git a/crates/cubecl-reduce/src/config.rs b/crates/cubecl-reduce/src/config.rs
+index c04dfc01..aab46218 100644
+--- a/crates/cubecl-reduce/src/config.rs
++++ b/crates/cubecl-reduce/src/config.rs
+@@ -172,13 +172,22 @@ impl ReduceConfig {
+         client: &ComputeClient<S, C>,
+         use_planes: bool,
+     ) -> Self {
+-        self.cube_dim = if use_planes {
+-            let plane_dim = client.properties().hardware.plane_size_min;
+-            CubeDim::new_2d(plane_dim, DEFAULT_PLANE_COUNT)
++        let hardware = &client.properties().hardware;
++        let plane_dim = if use_planes {
++            hardware.plane_size_min
+         } else {
+-            let plane_dim = client.properties().hardware.plane_size_max;
+-            CubeDim::new_2d(plane_dim, DEFAULT_PLANE_COUNT)
++            let max_width = std::cmp::min(
++                hardware.plane_size_max,
++                std::cmp::min(hardware.max_cube_dim.x, hardware.max_units_per_cube),
++            );
++            1 << max_width.ilog2()
+         };
++        // Shared reduction uses power-of-two groups within the adapter's workgroup limits.
++        let plane_limit = std::cmp::min(
++            DEFAULT_PLANE_COUNT,
++            std::cmp::min(hardware.max_cube_dim.y, hardware.max_units_per_cube / plane_dim),
++        );
++        self.cube_dim = CubeDim::new_2d(plane_dim, 1 << plane_limit.ilog2());
+         self
+     }
+ 
+diff --git a/crates/cubecl-wgpu/src/runtime.rs b/crates/cubecl-wgpu/src/runtime.rs
+index 020221ef..04b70ec4 100644
+--- a/crates/cubecl-wgpu/src/runtime.rs
++++ b/crates/cubecl-wgpu/src/runtime.rs
+@@ -229,12 +229,13 @@ pub(crate) fn create_client_on_setup(
+         // https://github.com/gpuweb/gpuweb/issues/3950
+         #[cfg(apple_silicon)]
+         plane_size_min: 32,
++        // Adapters without subgroup support (such as the Android Emulator) report 0; plan with 32 units.
+         #[cfg(not(apple_silicon))]
+-        plane_size_min: adapter_limits.min_subgroup_size,
++        plane_size_min: if adapter_limits.min_subgroup_size == 0 { 32 } else { adapter_limits.min_subgroup_size },
+         #[cfg(apple_silicon)]
+         plane_size_max: 32,
+         #[cfg(not(apple_silicon))]
+-        plane_size_max: adapter_limits.max_subgroup_size,
++        plane_size_max: if adapter_limits.max_subgroup_size == 0 { 32 } else { adapter_limits.max_subgroup_size },
+         // wgpu uses an additional buffer for variable-length buffers,
+         // so we have to use one buffer less on our side to make room for that wgpu internal buffer.
+         // See: https://github.com/gfx-rs/wgpu/blob/a9638c8e3ac09ce4f27ac171f8175671e30365fd/wgpu-hal/src/metal/device.rs#L799

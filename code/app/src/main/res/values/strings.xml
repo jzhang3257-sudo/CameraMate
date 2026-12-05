@@ -197,6 +197,11 @@
     <!-- T-18 spherical panorama capture -->
     <string name="sphere_open">360°</string>
     <string name="sphere_open_description">Open 360° panorama capture</string>
+    <string name="walk_in_open">Walk In</string>
+    <string name="walk_in_open_description">Open local 3D modeling and first-person exploration</string>
+    <string name="walk_in_device_unavailable">Walk In requires Android 13 or newer and a Vulkan-capable device.</string>
+    <string name="walk_in_build_unavailable">This build does not include the Walk In engine for this device.</string>
+    <string name="walk_in_file_error">Could not open the selected file.</string>
     <string name="sphere_title">360° capture</string>
     <string name="sphere_back">Back to camera</string>
     <string name="sphere_count">%1$d / %2$d</string>

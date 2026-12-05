@@ -112,6 +112,17 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 Newest first. These are the detailed records behind the tables above.
 
+### T-37 Walk In — 2026-12-05
+
+Assisted by OpenAI Codex and Anthropic Claude. Branch `feature/walk-in` from `main` at 950d7ee. Build and use: [code/walk-in/README.md](../code/walk-in/README.md).
+
+- **Video to scan, on the CS407_Pixel10 emulator.** New scan took the iPhone video IMG_8726.MOV (HEVC 10-bit, Dolby Vision); the emulator's decoders refused it and FFmpeg decoded it. 87 of about 710 frames were placed, giving 2,090 starting points, and the scan trained.
+- **Training.** With the host GPU, 2,500 steps took a few minutes and gave Scan 2 (41.0k splats). With `-gpu swiftshader` (Vulkan on the CPU) Walk In switches to its reduced settings and stops after 40 steps.
+- **Viewing, host GPU (RTX 5070 Laptop).** Scan 2 opened in about 5 s. Dragging to look for 3 s gave 63 frames in 1.94 s on the Walk In surface (about 33 fps, slowest frame 61 ms; SurfaceFlinger latency).
+- **Rendering load.** During training and streamed loading the view redraws at most twice a second. While the view moves and frames come slower than 24 a second, it renders at down to half size, and renders sharp again once the view stops.
+- **16 KB pages.** OpenCV for Walk In moved from 4.10.0 to 4.14.0, whose `libopencv_java4.so` and `libc++_shared.so` are 16 KB aligned. All 50 native libraries in the debug APK have 16 KB LOAD alignment (checked from their ELF headers).
+- **Not yet run:** any phone. Training time, heat and GPU driver behaviour must be measured on the OnePlus 13R or S24 Ultra (Snapdragon 8 Gen 3). The iQOO Z1 (Android 12) is below the Android 13 requirement, so Walk In is expected to show as unavailable there. The training-time preview refresh was not run on the emulator.
+
 ### T-32 walk-through of several 360° spots — 2026-11-19
 
 Assisted by Anthropic Claude. Branch `feature/T-25-walk-through` from `feature/T-22-feature-alignment`.
