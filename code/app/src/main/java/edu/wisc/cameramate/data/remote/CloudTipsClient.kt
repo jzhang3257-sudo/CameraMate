@@ -38,7 +38,7 @@ class CloudTipsClient(
     }
 
     /* Generated with the assistance of Anthropic Claude */
-    /** Cloud score of [image] (T-34): composition, framing, a better view and tips from one Gemini answer. */
+    /** Cloud score of [image] (T-38): composition, framing, a better view and tips from one Gemini answer. */
     suspend fun frame(image: Bitmap): edu.wisc.cameramate.domain.logic.ShotScoring.CloudView {
         if (!available) throw IOException("Cloud scoring is not set up in this build.")
         val jpeg = withContext(Dispatchers.Default) { GemmaExplainer.jpeg(image) }

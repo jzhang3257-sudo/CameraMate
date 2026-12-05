@@ -32,7 +32,7 @@ Keep this list short. Each team member should have no more than one or two activ
 | T-28 | Improve camera usability and reliability: walk every screen with TalkBack, force failure cases, check that retry/return always work, and fix the bugs found | AC-12, AC-13, QR-03, QR-04 | Bowen Zheng | — |
 | T-29 | Finish AI Beautify (skin matrix, multiple faces, 12 MP save), update TESTING.md, and prepare the final demo flow | AC-18, QR-01, QR-02 | Jingqi Xu | — |
 | T-33 | AI tips that explain a score: the user chooses Gemini in the cloud (OpenRouter, uploads the photo) or Gemma 4 E2B on the phone (LiteRT-LM, one-time 2.6 GB download verified by SHA-256); the model gets the score and Better frame box and only explains, tips that contradict the box are dropped, and the rule-based advice stays when AI is unavailable | AC-05, AC-06, AC-11 | Chunyu Song | `feature/T-33-ai-tips` |
-| T-34 | Guide the user to the Better frame box like an AI-composition camera: the Score button always scores again, an arrow and "Turn left / Tilt up" hint point to the box, and once the box is held in the centre CameraMate zooms in and scores again | AC-05, AC-06, AC-07 | Chunyu Song | `feature/T-34-guide` |
+| T-38 | Score again until the shot is right: the Score button always scores the current view again; with Cloud chosen, Gemini scores composition and framing and gives the Better frame box (weighted overall with a weakest-link cap); "Turn left / Tilt up" words join the T-35 guide, and after its zoom-in CameraMate scores the new view again | AC-05, AC-06, AC-07 | Chunyu Song | `feature/T-34-guide` |
 
 ## Next
 

@@ -131,7 +131,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
     }
 
     /* Generated with the assistance of Anthropic Claude */
-    /** T-34: called once when the user has turned the Better frame box to the centre and held it there. */
+    /** T-38: called once when the user has turned the Better frame box to the centre and held it there. */
     var onTargetCentred: (() -> Unit)? = null
     private val centredHold = CentredHold()
 
@@ -178,7 +178,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
     }
 
     /**
-     * T-34: which way to turn ("← Turn left · ↑ Tilt up") under the cross, until the box is centred. The arrows
+     * T-38: which way to turn ("← Turn left · ↑ Tilt up") under the cross, until the box is centred. The arrows
      * themselves are the T-35 guide's, so there is one set of arrows on screen.
      */
     private fun drawGuide(canvas: Canvas, box: NormalizedBox) {
@@ -227,7 +227,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
             aimLabel = box?.let(::shownLabel).orEmpty()
         )
         if (animating) postInvalidateOnAnimation()
-        // T-34: "Turn left / Tilt up" words toward the same box.
+        // T-38: "Turn left / Tilt up" words toward the same box.
         box?.let { drawGuide(canvas, it) }
         point?.let {
             paint.color = CameraPalette.accent

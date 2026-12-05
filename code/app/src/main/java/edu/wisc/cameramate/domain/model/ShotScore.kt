@@ -89,7 +89,7 @@ data class ShotScore(
     val modelVersion: String,
     val sharpness: Double? = null,
     val issues: List<ShotIssue> = emptyList(),
-    /** Scene-specific tips that came with a cloud score (T-34); empty for on-device scores. */
+    /** Scene-specific tips that came with a cloud score (T-38); empty for on-device scores. */
     val tips: List<String> = emptyList(),
     /**
      * The view the composition guide (T-35) leads to: [targetBox] when there is a clearly better frame, otherwise

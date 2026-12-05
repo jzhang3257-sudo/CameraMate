@@ -79,12 +79,12 @@ object TargetTracking {
 }
 
 /* Generated with the assistance of Anthropic Claude */
-/** Which way to turn the phone so the Better frame box reaches the centre (T-34 guide arrow). */
+/** Which way to turn the phone so the Better frame box reaches the centre (T-38 guide arrow). */
 data class GuideHint(val left: Boolean, val right: Boolean, val up: Boolean, val down: Boolean) {
     val none: Boolean get() = !left && !right && !up && !down
 }
 
-/** Guide arrow and auto-align timing for the Better frame box (T-34). */
+/** Guide arrow and auto-align timing for the Better frame box (T-38). */
 object TargetGuide {
     private const val CENTRED = 0.04
 

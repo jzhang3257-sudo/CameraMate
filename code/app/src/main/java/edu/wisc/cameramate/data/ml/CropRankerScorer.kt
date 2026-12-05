@@ -94,7 +94,7 @@ class CropRankerScorer(
                 // Sharpness is scored for saved photos only; Live frames keep the original three dimensions.
                 val sharp = if (limits == null) ShotScoring.sharpness(pixels, small.width, small.height) else null
                 val scene = SceneFacts(detectFaces(small, pixels), stats.meanLuma, rollDegrees)
-                // T-34: with Cloud chosen, Gemini judges composition and framing and gives the Better frame box;
+                // T-38: with Cloud chosen, Gemini judges composition and framing and gives the Better frame box;
                 // the on-device model is the fallback when the cloud cannot answer.
                 val result = cloudScore(frame, light, limits, sharp, scene)
                     ?: ShotScoring.assemble(boxes, infer(small, boxes), light, limits, spec.calibration, sharp, scene)
@@ -111,7 +111,7 @@ class CropRankerScorer(
     }
 
     /* Generated with the assistance of Anthropic Claude */
-    /** Set by the app when the user chose Cloud for AI scoring and tips (T-34); null scores on the phone only. */
+    /** Set by the app when the user chose Cloud for AI scoring and tips (T-38); null scores on the phone only. */
     @Volatile var cloud: CloudTipsClient? = null
 
     private suspend fun cloudScore(

@@ -2017,7 +2017,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     /* Generated with the assistance of Anthropic Claude */
     /**
-     * T-34: the camera's Score button always scores the current view again (Score -> adjust -> Score again) and opens
+     * T-38: the camera's Score button always scores the current view again (Score -> adjust -> Score again) and opens
      * the card; the card closes with Back. Before, a second tap only hid the card and never scored again.
      */
     private fun scoreNow() {

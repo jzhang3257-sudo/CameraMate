@@ -124,7 +124,7 @@
     <string name="guide_aim">Move the cross onto the colour ring</string>
     <string name="guide_done">Lined up · take the shot</string>
     <string name="guide_zoomed">Zoomed to %1$.1f× · scoring again</string>
-    <!-- T-34: which way to turn toward the Better frame box, shown under the guide's cross. -->
+    <!-- T-38: which way to turn toward the Better frame box, shown under the guide's cross. -->
     <string name="guide_left">← Turn left</string>
     <string name="guide_right">Turn right →</string>
     <string name="guide_up">↑ Tilt up</string>

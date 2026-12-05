@@ -92,7 +92,7 @@ object DirectAiRequest {
         "view": [ymin,xmin,ymax,xmax], "tips": ["...", "...", "..."]}
     """
 
-    /** Cloud score of a frame or photo (T-34): composition, framing, a better view and tips in one answer. */
+    /** Cloud score of a frame or photo (T-38): composition, framing, a better view and tips in one answer. */
     fun createFraming(jpeg: ByteArray, key: String): Request = createTips(jpeg, FRAMING_PROMPT.trimIndent(), key)
 
     /** Reads [createFraming]'s answer; throws [IllegalArgumentException] when it is not usable. */
