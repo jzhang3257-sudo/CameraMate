@@ -379,4 +379,11 @@
     <string name="film_credits_title">Film looks</string>
     <string name="film_credits_subtitle">Credits for the film rolls</string>
     <string name="film_credits_message">Each roll approximates a real film stock:\n• Warm 400: Kodak Portra 400\n• Vivid Slide 50: Fuji Velvia 50\n• Cool Chrome 100: Fuji Provia 100F\n• Faded Instant: Polaroid 669\n• Classic B&amp;W 400: Kodak Tri-X 400\n• Hard B&amp;W 3200: Ilford Delta 3200\n• Cinema 500T: CameraMate\'s own tungsten look\n\nColour tables adapted from the RawTherapee Film Simulation Collection (2015-09-20) by Pat David, Pavlov Dmitry and Michael Ezra, rawtherapee.com, licensed under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0). They were resampled to 33×33×33; the adapted tables are shared under the same license.\n\nFilm names only say which stock a look approximates. CameraMate is not affiliated with or endorsed by the trademark owners.</string>
+    <!-- T-36: Back on the camera while a photo taken in the app is not saved. -->
+    <string name="leave_unsaved_title">Leave without saving?</string>
+    <string name="leave_unsaved_message">Your last photo is not in Photos yet. If you leave now, it will be gone.</string>
+    <string name="leave_unsaved_stay">Stay</string>
+    <string name="leave_unsaved_open">Open photo</string>
+    <string name="leave_unsaved_leave">Leave</string>
+    <string name="open_last_photo">Open your last photo</string>
 </resources>

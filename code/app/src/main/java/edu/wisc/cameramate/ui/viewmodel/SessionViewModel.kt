@@ -645,9 +645,17 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     val adjusted: File? get() = resultPath?.let(::File)?.resolve("adjusted.jpg")?.takeIf { it.exists() && report != null }
     val report: File? get() = resultPath?.let(::File)?.resolve("applied.json")?.takeIf(File::exists)
 
-    val hasRecentPhoto: Boolean
+    /** The photo kept by [rememberPhoto], while its file still exists. */
+    val recentPhoto: File?
         get() = savedState.get<Bundle>("recentPhoto")?.getString("shotPath")
-            ?.let { File(it, "original.jpg").exists() } == true
+            ?.let { File(it, "original.jpg") }?.takeIf(File::exists)
+
+    val hasRecentPhoto: Boolean get() = recentPhoto != null
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** A photo taken in the app that no version of has been saved to Photos yet (T-36). */
+    val photoUnsaved: Boolean
+        get() = original != null && !imported && !savedOriginal && !savedEnhanced && !savedBeautified && savedStyles.isEmpty()
 
     /** Retains one recoverable photo without exporting an edit the user has not chosen. */
     fun rememberPhoto() {

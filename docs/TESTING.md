@@ -112,6 +112,16 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 Newest first. These are the detailed records behind the tables above.
 
+### T-36 app polish — 2026-12-05
+
+Assisted by Anthropic Claude. Branch `feature/T-36-app-polish` from `main` at 950d7ee.
+
+- **Composition guide.** `ComposeGuideTest.approachStagesFollowTheBoxTowardsTheCross` covers the three approach stages. On the CS407_Pixel10 emulator, Score drew the Better frame box with the thicker stroke and its fade-in; the ring pulses and the zoom-in after lining up were unchanged. The emulator has no vibration motor, so the ticks (box shown, ring reached, lined up, zoom done) must be felt on a phone.
+- **Back keeps the photo.** On the emulator: shutter → Your photo → Back returned to the camera with the photo's thumbnail beside the gallery button; tapping it reopened the same photo, "Not saved". Retake left the thumbnail in place and tapping it resumed the photo. Back on the camera with an unsaved photo asked "Leave without saving?" with Open photo, Stay and Leave. Back on AI Enhance and AI Beautify now does what their ‹ does (back to the camera, edits kept) instead of dropping the photo; not run on the emulator because both need the cloud services.
+- **Storage.** Working copies under `files/shots/` other than the photo on screen and the one behind the thumbnail are deleted when a photo is taken or chosen and when the app starts. The on-device Gemma model is released once no CameraMate screen is visible.
+- **Storage, checked.** After four photos taken with Retake between them, `files/shots/` held two folders.
+- **Checks.** `testDebugUnitTest`: **Pass**, 228 tests. `lintDebug`: **Pass** after rewriting the `camera_action_pages` call, which lint misread as a String argument. `ktlintCheck` and `detekt` still fail on existing issues in older files (see Known Issues); T-36 removed three unused private functions and kept its own functions under the detekt length limit.
+
 ### T-32 walk-through of several 360° spots — 2026-11-19
 
 Assisted by Anthropic Claude. Branch `feature/T-25-walk-through` from `feature/T-22-feature-alignment`.

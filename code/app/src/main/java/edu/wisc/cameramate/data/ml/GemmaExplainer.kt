@@ -143,4 +143,10 @@ object GemmaExplainers {
     fun get(context: Context): GemmaExplainer = explainer ?: synchronized(this) {
         explainer ?: GemmaExplainer(store(context), context.applicationContext.cacheDir.path).also { explainer = it }
     }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Frees a loaded model, which holds a few GB, without creating an explainer that was never used (T-36). */
+    suspend fun release() {
+        explainer?.close()
+    }
 }
