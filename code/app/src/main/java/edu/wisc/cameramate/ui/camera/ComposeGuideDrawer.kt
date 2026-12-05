@@ -70,6 +70,26 @@ internal class ComposeGuideDrawer(private val view: View) {
     private var pillLayout: StaticLayout? = null
     private var pillText = ""
 
+    private var boxAppearedAt = 0L
+    private var ringPulseAt = 0L
+
+    /** The new Better frame box flashes in a little brighter and thicker (T-36). */
+    fun boxAppeared() {
+        boxAppearedAt = SystemClock.uptimeMillis()
+    }
+
+    /** The ring swells briefly when the user reaches the next stage on the way to it (T-36). */
+    fun pulseRing() {
+        ringPulseAt = SystemClock.uptimeMillis()
+    }
+
+    /** 1 at the start of a pulse started at [since], easing to 0 after [length] ms. */
+    private fun pulse(since: Long, now: Long, length: Long): Float {
+        if (since <= 0) return 0f
+        val t = (now - since).toFloat() / length
+        return if (t in 0f..1f) (1f - t) * (1f - t) else 0f
+    }
+
     fun collapseRing() {
         ringCollapseAt = SystemClock.uptimeMillis()
     }
@@ -148,11 +168,14 @@ internal class ComposeGuideDrawer(private val view: View) {
         val aim = ComposeGuide.aim(box, w.toDouble(), h.toDouble(), dp(RING_DP + 10f).toDouble(), dp(18f).toDouble(), dp(16f).toDouble())
         val cx = w / 2
         val cy = h / 2
-        // The Better frame box, thin and see-through, so the user still sees what the ring stands for.
+        // The Better frame box: clear enough to read on a busy scene, but lighter than the zoom frame (T-36).
+        val appear = pulse(boxAppearedAt, now, APPEAR_MS)
         rect.set((box.left * w).toFloat(), (box.top * h).toFloat(), (box.right * w).toFloat(), (box.bottom * h).toFloat())
-        gradientStroke(rect, dp(1.5f), 150)
+        stroke.setShadowLayer(dp(3f), 0f, 0f, Color.argb(110, 0, 0, 0))
+        gradientStroke(rect, dp(2.5f) + dp(2f) * appear, 215 + (40 * appear).toInt())
         canvas.drawRoundRect(rect, dp(14f), dp(14f), stroke)
         stroke.shader = null
+        stroke.clearShadowLayer()
         if (!aligned) {
             // Arrows flow from the cross towards the ring.
             val flow = (now % FLOW_MS).toFloat() / FLOW_MS
@@ -163,7 +186,7 @@ internal class ComposeGuideDrawer(private val view: View) {
         }
         // The ring spins slowly; once aligned it shrinks onto the cross.
         val collapse = if (aligned && ringCollapseAt > 0) ((now - ringCollapseAt).toFloat() / COLLAPSE_MS).coerceIn(0f, 1f) else 0f
-        val radius = dp(RING_DP) * (1f - collapse)
+        val radius = dp(RING_DP) * (1f - collapse) * (1f + RING_PULSE * pulse(ringPulseAt, now, PULSE_MS))
         if (radius > 0.5f) {
             matrix.setRotate((now % SPIN_MS) * 360f / SPIN_MS, aim.ringX.toFloat(), aim.ringY.toFloat())
             val sweep = SweepGradient(aim.ringX.toFloat(), aim.ringY.toFloat(), GUIDE_COLORS + GUIDE_COLORS[0], null)
@@ -285,21 +308,25 @@ internal class ComposeGuideDrawer(private val view: View) {
         )
     }
 
-    private companion object {
-        val GUIDE_COLORS = intArrayOf(
+    companion object {
+        /** How long the box takes to grow to fill the view while the camera zooms in. */
+        const val ZOOM_MS = 520L
+        private val GUIDE_COLORS = intArrayOf(
             Color.rgb(94, 234, 212),
             Color.rgb(96, 165, 250),
             Color.rgb(244, 114, 182),
             Color.rgb(251, 191, 36)
         )
-        const val RING_DP = 14f
-        const val SCAN_MS = 1600L
-        const val MIN_SCAN_MS = 1200L
-        const val FLOW_MS = 900L
-        const val SPIN_MS = 2400L
-        const val COLLAPSE_MS = 260L
-        const val ZOOM_MS = 520L
-        const val DONE_MS = 3200L
-        const val FADE_MS = 600L
+        private const val RING_DP = 14f
+        private const val SCAN_MS = 1600L
+        private const val MIN_SCAN_MS = 1200L
+        private const val FLOW_MS = 900L
+        private const val SPIN_MS = 2400L
+        private const val COLLAPSE_MS = 260L
+        private const val DONE_MS = 3200L
+        private const val FADE_MS = 600L
+        private const val APPEAR_MS = 450L
+        private const val PULSE_MS = 360L
+        private const val RING_PULSE = 0.45f
     }
 }

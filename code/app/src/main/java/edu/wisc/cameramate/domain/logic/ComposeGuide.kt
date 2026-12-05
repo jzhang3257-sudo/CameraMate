@@ -63,6 +63,16 @@ object ComposeGuide {
 
     private const val DRIFT = 0.12
 
+    /** How far the user has come towards the box, for a short tick each time a stage is reached (T-36). */
+    enum class Approach { OFF_SCREEN, IN_VIEW, CLOSE }
+
+    /** [Approach] of [box]: its centre outside the view, inside it, or within the [drifted] distance of the cross. */
+    fun approach(box: NormalizedBox): Approach = when {
+        box.centerX !in 0.0..1.0 || box.centerY !in 0.0..1.0 -> Approach.OFF_SCREEN
+        !drifted(box) -> Approach.CLOSE
+        else -> Approach.IN_VIEW
+    }
+
     /**
      * Zoom ratios that take the camera from [from] to [to] in [steps] even-looking steps (equal ratios, since
      * zoom is perceived logarithmically); the last value is exactly [to].

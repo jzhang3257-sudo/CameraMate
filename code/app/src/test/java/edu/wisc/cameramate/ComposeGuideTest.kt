@@ -88,5 +88,14 @@ class ComposeGuideTest {
         assertEquals(42.0, ComposeGuide.pillTop(42.0, 100.0, 150.0, 930.0, sideways, gap = 24.0), eps)
     }
 
+    @Test
+    fun approachStagesFollowTheBoxTowardsTheCross() {
+        // T-36: off screen, then in view, then close enough that the arrows would stop flickering back.
+        assertEquals(ComposeGuide.Approach.OFF_SCREEN, ComposeGuide.approach(NormalizedBox(1.1, 0.4, 1.5, 0.6)))
+        assertEquals(ComposeGuide.Approach.IN_VIEW, ComposeGuide.approach(NormalizedBox(0.6, 0.3, 0.9, 0.6)))
+        assertEquals(ComposeGuide.Approach.CLOSE, ComposeGuide.approach(NormalizedBox(0.4, 0.35, 0.7, 0.75)))
+        assertEquals(ComposeGuide.Approach.CLOSE, ComposeGuide.approach(NormalizedBox(0.3, 0.3, 0.7, 0.7)))
+    }
+
     private fun Double.pow(p: Double) = Math.pow(this, p)
 }
