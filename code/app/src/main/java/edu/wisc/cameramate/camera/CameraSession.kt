@@ -4,7 +4,6 @@ import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureRequest
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Matrix
 import android.graphics.Rect
@@ -233,8 +232,8 @@ class CameraSession(private val context: Context) {
         }
         withContext(Dispatchers.IO) {
             val decoder = checkNotNull(BitmapRegionDecoder.newInstance(shot.bytes, 0, shot.bytes.size, false))
-            val options = BitmapFactory.Options().apply { inMutable = film != null }
-            val bitmap = try { checkNotNull(decoder.decodeRegion(shot.region, options)) } finally { decoder.recycle() }
+            val decoded = try { checkNotNull(decoder.decodeRegion(shot.region, null)) } finally { decoder.recycle() }
+            val bitmap = if (film != null) FilmProcessor.editable(decoded) else decoded
             try {
                 if (film != null) FilmProcessor.apply(bitmap, FilmLuts.get(context, film), film.look, Random.nextInt())
                 file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 97, it)) }
