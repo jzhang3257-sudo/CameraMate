@@ -177,14 +177,10 @@ class ViewfinderOverlay(context: Context) : View(context) {
         post { onAligned?.invoke(shown) }
     }
 
-    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = 3 * resources.displayMetrics.density
-        setShadowLayer(3f, 0f, 0f, Color.BLACK)
-    }
-
-    /** T-34: an arrow from the centre toward the box, and which way to turn, until the box is centred. */
+    /**
+     * T-34: which way to turn ("← Turn left · ↑ Tilt up") under the cross, until the box is centred. The arrows
+     * themselves are the T-35 guide's, so there is one set of arrows on screen.
+     */
     private fun drawGuide(canvas: Canvas, box: NormalizedBox) {
         val hint = TargetGuide.hint(box)
         if (hint.none) return
@@ -193,24 +189,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
         val cy = height / 2f
         val tx = (box.centerX * width).toFloat()
         val ty = (box.centerY * height).toFloat()
-        val length = kotlin.math.hypot(tx - cx, ty - cy)
-        if (length < 24 * density) return
-        val maxLength = 90 * density
-        val ex = cx + (tx - cx) * minOf(1f, maxLength / length)
-        val ey = cy + (ty - cy) * minOf(1f, maxLength / length)
-        guidePaint.color = CameraPalette.accent
-        canvas.drawLine(cx, cy, ex, ey, guidePaint)
-        val angle = kotlin.math.atan2(ey - cy, ex - cx)
-        val head = 14 * density
-        for (side in listOf(-0.5f, 0.5f)) {
-            canvas.drawLine(
-                ex,
-                ey,
-                ex - head * kotlin.math.cos(angle + side).toFloat(),
-                ey - head * kotlin.math.sin(angle + side).toFloat(),
-                guidePaint
-            )
-        }
+        if (kotlin.math.hypot(tx - cx, ty - cy) < 24 * density) return
         val words = listOfNotNull(
             context.getString(R.string.guide_left).takeIf { hint.left },
             context.getString(R.string.guide_right).takeIf { hint.right },
@@ -248,7 +227,7 @@ class ViewfinderOverlay(context: Context) : View(context) {
             aimLabel = box?.let(::shownLabel).orEmpty()
         )
         if (animating) postInvalidateOnAnimation()
-        // T-34: arrow and "Turn left / Tilt up" words toward the same box.
+        // T-34: "Turn left / Tilt up" words toward the same box.
         box?.let { drawGuide(canvas, it) }
         point?.let {
             paint.color = CameraPalette.accent
