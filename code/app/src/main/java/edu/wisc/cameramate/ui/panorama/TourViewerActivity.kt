@@ -223,11 +223,13 @@ class TourViewerActivity : ComponentActivity() {
             }
         }
 
+        private val oval = RectF()
+
         override fun onDraw(canvas: Canvas) {
             for ((m, at, radius) in placed()) {
                 // A circle lying on the floor looks flattened the more shallowly it is seen.
                 val flat = radius * kotlin.math.sin(Math.toRadians(-m.pitchDeg)).toFloat().coerceIn(0.35f, 1f)
-                val oval = RectF(at.first - radius, at.second - flat, at.first + radius, at.second + flat)
+                oval.set(at.first - radius, at.second - flat, at.first + radius, at.second + flat)
                 canvas.drawOval(oval, fill)
                 canvas.drawOval(oval, ring)
                 canvas.drawText(getString(R.string.tour_marker, m.to + 1, m.distance), at.first, at.second - flat - dp(8), label)

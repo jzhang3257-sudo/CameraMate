@@ -111,6 +111,8 @@ internal class FilmOverlayView(context: android.content.Context) : View(context)
             if (field == value) return
             field = value
             grainTile = value?.look?.takeIf { it.grain > 0f }?.let(::tile)
+            // One shader per tile; each frame only moves it, so the moving grain allocates nothing (T-36).
+            grainPaint.shader = grainTile?.let { BitmapShader(it, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT) }
             updateVignette()
             invalidate()
         }
@@ -141,7 +143,7 @@ internal class FilmOverlayView(context: android.content.Context) : View(context)
         val cell = minOf(width, height) / FilmGrain.CELLS_ACROSS
         grainMatrix.setScale(cell, cell)
         grainMatrix.postTranslate(Random.nextFloat() * tile.width * cell, Random.nextFloat() * tile.height * cell)
-        grainPaint.shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply { setLocalMatrix(grainMatrix) }
+        grainPaint.shader?.setLocalMatrix(grainMatrix)
         canvas.drawPaint(grainPaint)
         postInvalidateDelayed(GRAIN_FRAME_MS)
     }

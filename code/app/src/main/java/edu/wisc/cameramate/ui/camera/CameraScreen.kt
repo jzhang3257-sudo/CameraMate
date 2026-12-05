@@ -87,6 +87,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND
         }
+        private val arrow = android.graphics.Path()
 
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
@@ -96,7 +97,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             val halfHeight = 3.5f * resources.displayMetrics.density
             val outsideY = if (scoreDetailsExpanded) centerY - halfHeight else centerY + halfHeight
             val tipY = if (scoreDetailsExpanded) centerY + halfHeight else centerY - halfHeight
-            val arrow = android.graphics.Path().apply {
+            arrow.apply {
+                reset()
                 moveTo(centerX - halfWidth, outsideY)
                 lineTo(centerX, tipY)
                 lineTo(centerX + halfWidth, outsideY)

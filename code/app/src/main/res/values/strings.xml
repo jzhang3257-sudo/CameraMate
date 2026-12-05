@@ -1,10 +1,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="camera_status_title">Status details</string>
     <string name="photo_original">Original</string>
-    <string name="photo_live_camera">Live camera</string>
     <string name="guidance_manual">Manual</string>
     <string name="guidance_live">Live</string>
-    <string name="guidance_camera_badge">%1$s · On-device score · %2$.1fx · %3$+.1f EV</string>
     <string name="guidance_score_view">Score this view</string>
     <string name="guidance_score_again">Score again</string>
     <string name="guidance_score_photo">Score this photo</string>
@@ -13,19 +11,13 @@
     <string name="guidance_live_status">Live · scoring on this phone every 3 s</string>
     <string name="guidance_manual_status">Manual · tap Score this view</string>
     <string name="guidance_paused_status">Live paused · last score kept</string>
-    <string name="photo_enhanced">Enhanced</string>
-    <string name="photo_preview">Photo preview</string>
     <string name="photo_saved_status">Photo saved</string>
     <string name="photo_ready_status">Photo ready</string>
-    <string name="photo_enhance_notice">Photo enhancement is currently unavailable</string>
     <string name="camera_status_summary">%1$s  ·  Info</string>
     <string name="camera_ready_status">Ready</string>
     <string name="camera_score_status">Score ready · 0–10</string>
     <string name="camera_action_pages">Action %1$d of %2$d. Swipe left or right to switch.</string>
 
-    <string name="score_view_title">VIEW SCORE</string>
-    <string name="score_photo_title">PHOTO SCORE</string>
-    <string name="score_value">%1$.1f / 10</string>
     <string name="score_lighting">Lighting</string>
     <string name="score_composition">Composition</string>
     <string name="score_framing">Framing</string>
@@ -38,12 +30,7 @@
     <string name="score_dimensions">Lighting %1$.1f   Composition %2$.1f   Framing %3$.1f</string>
     <string name="score_start_here">Start here · %1$s: %2$s</string>
     <string name="score_next_time">Next time · %1$s: %2$s</string>
-    <string name="score_you_move">You move: %1$s</string>
-    <string name="score_camera_adjusts">Camera can adjust: %1$s</string>
-    <string name="score_camera_cannot">This camera can\'t change %1$s.</string>
     <string name="score_disclosure">Scored on this phone by an experimental model. No image is uploaded or saved.</string>
-    <string name="score_details">Details ▾</string>
-    <string name="score_less">Less ▴</string>
     <string name="score_running">Scoring on this phone…</string>
     <string name="score_view_done">View scored on this phone. Nothing was uploaded.</string>
     <string name="score_photo_done">Photo scored on this phone. The photo was not changed.</string>
@@ -124,8 +111,6 @@
     <string name="guide_done">Lined up · take the shot</string>
     <string name="guide_zoomed">Zoomed to %1$.1f× · take the shot</string>
 
-    <string name="control_zoom">zoom</string>
-    <string name="control_exposure">exposure</string>
     <string name="fix_zoom">%1$.1fx zoom</string>
     <string name="fix_exposure">%1$+.1f EV</string>
     <string name="fix_action">Fix it · %1$s</string>
@@ -136,8 +121,6 @@
     <string name="fix_undoing">Restoring your camera settings…</string>
     <string name="fix_undone">Camera settings restored.</string>
     <string name="enhance_title">Enhance photo</string>
-    <string name="enhance_confirm">A preview of this photo will be sent to OpenRouter and Gemini to create Natural, Vivid and Cinematic edits. Your original stays on this phone. Continue?</string>
-    <string name="enhance_continue">Continue</string>
     <string name="enhance_loading">Preparing three photo styles…</string>
     <string name="enhance_error">Could not prepare three reliable edits. Your original is safe. Try again.</string>
     <string name="enhance_cancelled">Cancelled. Your original is safe.</string>
