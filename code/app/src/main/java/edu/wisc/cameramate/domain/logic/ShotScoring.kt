@@ -243,7 +243,7 @@ object ShotScoring {
 
     /* Generated with the assistance of Anthropic Claude */
     /**
-     * What Gemini returned for one frame (T-34): composition and framing on its own 1-10 scale, the better view it
+     * What Gemini returned for one frame (T-38): composition and framing on its own 1-10 scale, the better view it
      * suggests (normalized, any shape), and its tips. One answer gives the score, the box and the advice together.
      */
     data class CloudView(val composition: Double, val framing: Double, val view: NormalizedBox?, val tips: List<String>)
@@ -272,7 +272,7 @@ object ShotScoring {
     }
 
     /**
-     * Score from Gemini's [cloud] answer with on-device lighting, sharpness and scene checks (T-34). The overall
+     * Score from Gemini's [cloud] answer with on-device lighting, sharpness and scene checks (T-38). The overall
      * weighs composition 50%, framing 30% and lighting 20%, and is never more than [WEAKEST_LINK] above the
      * weakest part, so one bad part cannot hide behind two good ones.
      */
@@ -326,7 +326,10 @@ object ShotScoring {
             modelVersion = modelVersion,
             sharpness = sharpness,
             issues = issues,
-            tips = cloud.tips
+            tips = cloud.tips,
+            // The live T-35 guide draws guideBox: Gemini's box leads it. No box means Gemini keeps this framing.
+            guideBox = target,
+            guideZoom = zoom
         )
     }
 

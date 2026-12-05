@@ -8,11 +8,12 @@ import edu.wisc.cameramate.domain.model.LightingIssue
 import edu.wisc.cameramate.domain.model.MoveHint
 import edu.wisc.cameramate.domain.model.NormalizedBox
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** T-34: scoring from Gemini's answer (composition, framing, view box, tips). */
+/** T-38: scoring from Gemini's answer (composition, framing, view box, tips). */
 class CloudScoreTest {
     private val light = ShotScoring.Lighting(9.0, LightingIssue.NONE, 0.0)
     private val phone = CameraLimits(1.0, 1.0, 8.0, 0.0, -2.0, 2.0, 1.0 / 3)
@@ -51,6 +52,21 @@ class CloudScoreTest {
         val score = ShotScoring.assembleCloud(ShotScoring.CloudView(5.0, 4.0, view, listOf("tip")), light, phone, "test")
         assertTrue(MoveHint.AIM_RIGHT in score.moves)
         assertEquals(listOf("tip"), score.tips)
+    }
+
+    @Test
+    fun geminiBoxLeadsTheLiveGuide() {
+        // The live guide (T-35) is drawn from guideBox, so a cloud score fills it, with the zoom that frames it.
+        val view = NormalizedBox(0.4, 0.2, 1.0, 0.8)
+        val score = ShotScoring.assembleCloud(ShotScoring.CloudView(5.0, 4.0, view, emptyList()), light, phone, "test")
+        assertNotNull(score.guideBox)
+        assertEquals(score.targetBox, score.guideBox)
+        assertNotNull(score.guideZoom)
+        assertEquals(score.camera?.zoomRatio, score.guideZoom)
+        // Gemini keeps the current framing: no box for the guide either.
+        val keep = ShotScoring.assembleCloud(ShotScoring.CloudView(8.0, 8.0, null, emptyList()), light, phone, "test")
+        assertNull(keep.guideBox)
+        assertNull(keep.guideZoom)
     }
 
     @Test
