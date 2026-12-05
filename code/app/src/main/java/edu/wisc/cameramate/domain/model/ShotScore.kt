@@ -88,7 +88,14 @@ data class ShotScore(
     val forPhoto: Boolean,
     val modelVersion: String,
     val sharpness: Double? = null,
-    val issues: List<ShotIssue> = emptyList()
+    val issues: List<ShotIssue> = emptyList(),
+    /**
+     * The view the composition guide (T-35) leads to: [targetBox] when there is a clearly better frame, otherwise
+     * the model's best candidate anyway, so the guide always has a box. Null only when a face is cut.
+     */
+    val guideBox: NormalizedBox? = null,
+    /** Zoom ratio that frames [guideBox] on this camera, or null when it cannot zoom in (T-35). */
+    val guideZoom: Double? = null
 ) {
     fun scoreOf(dimension: ScoreDimension): Double = when (dimension) {
         ScoreDimension.LIGHTING -> lighting

@@ -431,6 +431,7 @@ class MainActivity : ComponentActivity() {
                 live = ::returnToCamera, save = ::savePhoto,
                 next = { nextPhoto(session.imported && !session.enhancementStarted) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera,
                 fix = ::fixCamera,
+                guideZoom = ::guideZoom,
                 explain = ::onAiAction,
                 settings = ::openSettings,
                 sphere = ::openSphereCapture,
@@ -874,6 +875,23 @@ class MainActivity : ComponentActivity() {
             } else {
                 String.format(Locale.US, getString(R.string.fix_applied), camera.effective.zoomRatio, camera.effective.exposureEv) + limitedNotice(results, changed)
             }
+        }
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * T-35: the guide has the Better frame box centred, so apply the score's zoom (and EV) in small steps, the way
+     * the box grows on screen. Fix it then reads Undo, exactly as if the user had tapped it.
+     */
+    private fun guideZoom() {
+        if (!ready || busy || session.saving) return
+        // A fix is already on: the button now reads Undo, so the guide leaves it alone.
+        if (session.fixBefore != null) return
+        if (session.shotScore?.guideZoom == null || session.scoredCamera != camera.effective) return
+        runWork(getString(R.string.fix_applying)) {
+            val (results, changed) = scoringModel.fixCamera(camera, session, ::updateCameraState, ::restoreAfterFailure, guide = true) ?: return@runWork
+            session.message = String.format(Locale.US, getString(R.string.fix_applied), camera.effective.zoomRatio, camera.effective.exposureEv) +
+                limitedNotice(results, changed)
         }
     }
 

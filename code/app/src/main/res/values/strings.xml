@@ -117,7 +117,12 @@
     <string name="ai_download_yes">Download</string>
     <string name="ai_download_no">Not now</string>
     <string name="score_target_centred">Centred · tap Score again</string>
-    <string name="score_target_centred_fix">Centred · now tap Fix it</string>
+    <string name="score_target_centred_fix">Centred · zooming in to the Better frame</string>
+    <!-- T-35: composition guide prompts. -->
+    <string name="guide_analyzing">Reading the scene · hold the phone still</string>
+    <string name="guide_aim">Move the cross onto the colour ring</string>
+    <string name="guide_done">Lined up · take the shot</string>
+    <string name="guide_zoomed">Zoomed to %1$.1f× · take the shot</string>
 
     <string name="control_zoom">zoom</string>
     <string name="control_exposure">exposure</string>

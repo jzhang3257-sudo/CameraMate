@@ -32,6 +32,8 @@ import edu.wisc.cameramate.data.local.AnalysisHistoryEntity
 import edu.wisc.cameramate.domain.model.CameraSuggestion
 import edu.wisc.cameramate.domain.logic.FilmColumnEdge
 import edu.wisc.cameramate.domain.model.FocusPoint
+import edu.wisc.cameramate.domain.model.NormalizedBox
+import edu.wisc.cameramate.domain.model.ShotScore
 import edu.wisc.cameramate.image.FilmStock
 import edu.wisc.cameramate.ui.CameraPalette
 import edu.wisc.cameramate.ui.PhotoHandlingText
@@ -1535,11 +1537,15 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val loading = state == ScoringState.Loading
         val error = state == ScoringState.RecoverableError
         val current = score != null && model.scoredCamera == model.desiredCamera
+        // T-35: scanning dots while the view is scored, then the cross-and-ring guide onto the Better frame box.
+        overlay.analyzing = live && loading && shownSource == "camera"
+        overlay.analyzingLabel = context.getString(R.string.guide_analyzing)
         overlay.showTarget(
-            score?.targetBox?.takeIf { live && current },
-            context.getString(R.string.score_target_label),
-            context.getString(if (score?.camera?.zoomRatio != null) R.string.score_target_centred_fix else R.string.score_target_centred)
+            score?.guideBox?.takeIf { live && current },
+            context.getString(R.string.guide_aim),
+            context.getString(if (score?.guideZoom != null) R.string.score_target_centred_fix else R.string.score_target_centred)
         )
+        overlay.onAligned = { box -> onGuideAligned(model, score, box) }
         scoreCard.visibility = if (!scoreCardOpen || score == null && !loading && !error) GONE else VISIBLE
         scoreStatus.visibility = if (loading || error) VISIBLE else GONE
         scoreStatus.text = if (error) "⚠  Couldn't score this view\n     Your camera settings are unchanged. Try again, or\n     keep shooting without a score." else context.getString(R.string.score_running)
@@ -1653,6 +1659,21 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         model.aiEngine == AiEngine.CLOUD -> R.string.ai_explain_cloud
         model.aiModelReady -> R.string.ai_explain
         else -> R.string.ai_get
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * T-35: the cross reached the ring. With a zoom to apply, the box grows to fill the view while the camera zooms
+     * in steps; otherwise the frame just glows. Either way the message says the shot is lined up.
+     */
+    private fun onGuideAligned(model: SessionViewModel, score: ShotScore?, box: NormalizedBox) {
+        val zoom = score?.guideZoom
+        if (zoom != null && model.fixBefore == null) {
+            overlay.playZoomIn(box, String.format(Locale.US, context.getString(R.string.guide_zoomed), zoom))
+            currentEvents?.guideZoom?.invoke()
+        } else {
+            overlay.showDone(context.getString(R.string.guide_done))
+        }
     }
 
     /** One button, two states: apply the latest supported suggestion, or undo the fix that is active. */
@@ -2090,6 +2111,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val cancel: () -> Unit,
         val reset: () -> Unit,
         val fix: () -> Unit,
+        /** T-35: zooms in to the Better frame box in small steps once the guide has lined it up. */
+        val guideZoom: () -> Unit = {},
         val explain: () -> Unit,
         val settings: () -> Unit,
         val sphere: () -> Unit,

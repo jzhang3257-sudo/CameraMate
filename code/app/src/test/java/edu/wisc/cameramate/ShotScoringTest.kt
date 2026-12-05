@@ -86,6 +86,24 @@ class ShotScoringTest {
     }
 
     @Test
+    fun theGuideAlwaysHasABoxAndAZoom() {
+        // T-35: no clearly better frame, but the guide still leads to the model's best candidate.
+        val wide = boxes.indices.first { it != 0 && boxes[it].width > 0.85 && boxes[it].left < 0.01 && boxes[it].bottom > 0.99 }
+        val small = assemble(rawWithBest(0.1f) { it == wide }, goodLight, phone)
+        assertNull(small.targetBox)
+        assertEquals(boxes[wide], small.guideBox)
+        assertEquals(1.1, small.guideZoom!!, 1e-9)
+        // Even when the full frame beats every candidate.
+        val raw = FloatArray(boxes.size) { if (it == 0) 3.5f else if (it == wide) 3.2f else 3.0f }
+        assertEquals(boxes[wide], assemble(raw, goodLight, phone).guideBox)
+        // A clearly better frame is the guide's box too, with the score's zoom.
+        val target = boxes.indexOfFirst { it.width < 0.6 && it.left > 0.4 && it.top < 0.01 }
+        val big = assemble(rawWithBest(0.6f) { it == target }, goodLight, phone)
+        assertEquals(big.targetBox, big.guideBox)
+        assertEquals(big.camera!!.zoomRatio, big.guideZoom)
+    }
+
+    @Test
     fun betterOffCentreViewGivesDirectionAndZoom() {
         // Right-hand, upper candidate at scale 0.55.
         val target = boxes.indexOfFirst { it.width < 0.6 && it.left > 0.4 && it.top < 0.01 }
@@ -179,7 +197,7 @@ class ShotScoringTest {
             forPhoto = false,
             modelVersion = "test"
         )
-        assertEquals(expected, score.copy(targetBox = null))
+        assertEquals(expected, score.copy(targetBox = null, guideBox = null, guideZoom = null))
         val box = score.targetBox!!
         assertEquals(listOf(0.45, 0.0, 1.0, 0.55), listOf(box.left, box.top, box.right, box.bottom).map { Math.round(it * 100) / 100.0 })
     }

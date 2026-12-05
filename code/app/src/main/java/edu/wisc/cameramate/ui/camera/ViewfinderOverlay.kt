@@ -4,9 +4,10 @@ package edu.wisc.cameramate.ui.camera
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.view.HapticFeedbackConstants
 import android.view.View
+import edu.wisc.cameramate.domain.logic.ComposeGuide
 import edu.wisc.cameramate.domain.logic.TargetTracking
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.NormalizedBox
@@ -54,11 +55,34 @@ class ViewfinderOverlay(context: Context) : View(context) {
         canvas.drawLine(20f, 0f, 34f, 0f, levelPaint)
         canvas.restore()
     }
-    private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        color = CameraPalette.accent
-        strokeWidth = 2 * resources.displayMetrics.density
-        pathEffect = DashPathEffect(floatArrayOf(10 * resources.displayMetrics.density, 6 * resources.displayMetrics.density), 0f)
+    private val guide = ComposeGuideDrawer(this)
+
+    /** True while a live score is running: the guide shows its scanning dots and asks the user to hold still. */
+    var analyzing = false
+        set(value) {
+            if (field == value) return
+            field = value
+            if (value) guide.startScan() else guide.endScan()
+            invalidate()
+        }
+
+    /** Text in the guide's pill while scanning (T-35). */
+    var analyzingLabel = ""
+
+    /** Called once per Better frame box when the user has turned the cross onto its ring (T-35). */
+    var onAligned: ((NormalizedBox) -> Unit)? = null
+    private var alignedTarget: NormalizedBox? = null
+
+    /** The box grows to fill the view while the camera zooms in, then the frame glows with [message] (T-35). */
+    fun playZoomIn(box: NormalizedBox, message: String) {
+        guide.zoomIn(box, message)
+        invalidate()
+    }
+
+    /** The frame glows and the pill shows [message], e.g. "take the shot" (T-35). */
+    fun showDone(message: String) {
+        guide.done(message)
+        invalidate()
     }
     private var target: NormalizedBox? = null
     private var targetLabel = ""
@@ -116,6 +140,23 @@ class ViewfinderOverlay(context: Context) : View(context) {
     private fun describeTarget() {
         val label = shownTarget()?.let(::shownLabel)
         if (contentDescription?.toString() != label) contentDescription = label
+        checkAligned()
+    }
+
+    /** Fires [onAligned] the first time the cross reaches the ring of this box (T-35). */
+    private fun checkAligned() {
+        val box = target ?: return
+        val shown = shownTarget() ?: return
+        if (alignedTarget === box) {
+            // Lined up before, then wandered off: show the ring and arrows again.
+            if (ComposeGuide.drifted(shown)) alignedTarget = null
+            return
+        }
+        if (!ComposeGuide.aligned(shown)) return
+        alignedTarget = box
+        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        guide.collapseRing()
+        post { onAligned?.invoke(shown) }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -130,19 +171,17 @@ class ViewfinderOverlay(context: Context) : View(context) {
             }
         }
         if (levelEnabled) horizonDegrees?.let { drawLevel(canvas, it) }
-        shownTarget()?.let {
-            val inset = targetPaint.strokeWidth
-            val left = (it.left * width).toFloat() + inset
-            val top = (it.top * height).toFloat() + inset
-            val radius = 10 * resources.displayMetrics.density
-            canvas.drawRoundRect(left, top, (it.right * width).toFloat() - inset, (it.bottom * height).toFloat() - inset, radius, radius, targetPaint)
-            paint.color = targetPaint.color
-            paint.textSize = 12 * resources.displayMetrics.scaledDensity
-            // Keep the label readable while the box slides partly off screen.
-            val labelX = (left + radius).coerceIn(radius, (width - radius * 8).coerceAtLeast(radius))
-            val labelY = (top + paint.textSize + radius / 2).coerceIn(paint.textSize + radius, height - radius)
-            canvas.drawText(shownLabel(it), labelX, labelY, paint)
-        }
+        // T-35: scanning dots, then the cross, ring and arrows that lead onto the Better frame box, then the zoom-in.
+        val box = shownTarget()
+        val animating = guide.draw(
+            canvas,
+            analyzing = analyzing,
+            analyzingLabel = analyzingLabel,
+            box = box,
+            boxAligned = box != null && alignedTarget === target,
+            aimLabel = box?.let(::shownLabel).orEmpty()
+        )
+        if (animating) postInvalidateOnAnimation()
         point?.let {
             paint.color = CameraPalette.accent
             val x = (it.x * width).toFloat()
