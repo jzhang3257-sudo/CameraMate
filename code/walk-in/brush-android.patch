@@ -1205,10 +1205,10 @@ index 0000000..6b46386
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..daf1886
+index 0000000..a822010
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,2457 @@
+@@ -0,0 +1,2466 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -2390,6 +2390,15 @@ index 0000000..daf1886
 +
 +    fn library_header(&mut self, ui: &mut Ui, time: f32) {
 +        ui.horizontal(|ui| {
++            // Back to the camera. System Back does the same, but not every phone's back gesture reaches here.
++            if round_button(ui, 42.0, false, icon_back).clicked() {
++                if self.training.is_some() {
++                    self.confirm = Some(Confirm::Leave);
++                } else {
++                    self.actions.push(Action::Leave);
++                }
++            }
++            ui.add_space(8.0);
 +            ui.vertical(|ui| {
 +                ui.label(RichText::new("Walk In").size(30.0).strong().color(TEXT));
 +                let (line, _) = ui.allocate_exact_size(vec2(64.0, 4.0), Sense::hover());

@@ -19,6 +19,10 @@ if (-not (Test-Path -LiteralPath $ndkBin -PathType Container)) {
 
 function Invoke-Checked {
     param([string]$Command, [string[]]$Arguments)
+    # When the output is redirected, Windows PowerShell turns every line a native command writes to
+    # its error output, such as Cargo's warnings, into an error record that 'Stop' would throw.
+    # The exit code decides instead.
+    $ErrorActionPreference = 'Continue'
     & $Command @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE." }
 }
