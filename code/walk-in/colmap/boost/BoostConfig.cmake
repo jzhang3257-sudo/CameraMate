@@ -1,0 +1,13 @@
+# Boost as COLMAP finds it on Android: only its headers, from Boost_INCLUDE_DIR.
+set(Boost_FOUND TRUE)
+set(Boost_VERSION 1.87.0)
+set(Boost_VERSION_STRING 1.87.0)
+set(Boost_INCLUDE_DIRS ${Boost_INCLUDE_DIR})
+if(NOT TARGET Boost::headers)
+    add_library(Boost::headers INTERFACE IMPORTED)
+    set_target_properties(Boost::headers PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${Boost_INCLUDE_DIR}")
+endif()
+if(NOT TARGET Boost::boost)
+    add_library(Boost::boost INTERFACE IMPORTED)
+    set_target_properties(Boost::boost PROPERTIES INTERFACE_LINK_LIBRARIES Boost::headers)
+endif()

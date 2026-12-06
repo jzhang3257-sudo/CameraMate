@@ -6,7 +6,7 @@ Open **More → Walk In** in CameraMate. The Brush screen runs in its own Androi
 
 - The library lists every scan, newest first: trained scans, the scan that is training, and the scan on screen. In landscape, the scan on screen sits in a large card beside the list.
 - **New scan** takes a video of the room from the camera, as recorded, and trains at the chosen quality: Quick (600 steps), Standard (2,500) or Fine (6,000). A `.ply` model can also be opened.
-- The video is turned into a dataset on the phone. About five frames a second are decoded with the device's decoders. When none of them reads the video, as with 10-bit HDR or Dolby Vision HEVC from an iPhone on the emulator, FFmpeg decodes it in software. Each frame is placed by sequential structure from motion with OpenCV: SIFT matches against the frames placed just before, the essential matrix for the first pair with enough parallax, then PnP and triangulation for every later frame. Up to 300 placed frames go to training. The focal length is assumed (66° across the long side), and there is no bundle adjustment, so long videos drift. Film slowly and move around the room rather than turning on the spot.
+- The video is turned into a dataset on the phone. FFmpeg decodes about five frames a second at 960 pixels on the long side, fewer for a video over a minute so at most 300 frames are kept. COLMAP 4.2.1 places them on the device: SIFT features (2,000 a frame), sequential matching with the 8 frames on either side and frames 2, 4, 8, … away, loop detection with a vocabulary tree so a walk that comes back to its start closes, then incremental mapping with bundle adjustment for one camera whose focal length and radial distortion it estimates. The largest model is undistorted to a pinhole camera and goes to training. Too few placed frames, as when the camera never moves, ends with a message to film again.
 - The **⋯** menu of a scan offers Walk in, Replay training, Train again and Delete. Delete and Stop training ask before they act, and so do leaving Walk In or opening another scan while one trains.
 - Only one scan trains at a time. Training stops when the Walk In screen closes. A scan left in training is listed as stopped and can be trained again from its dataset.
 
@@ -33,14 +33,22 @@ Each scan is one folder under the app's private `files/walkin/jobs/<id>/`:
 
 ## Build on Windows
 
-Use the Android SDK with NDK 27.0.12077973, Git, and a Rust toolchain with the aarch64-linux-android and x86_64-linux-android targets.
+Use the Android SDK with NDK 27.0.12077973 and CMake 3.22.1, Git, and a Rust toolchain with the aarch64-linux-android and x86_64-linux-android targets.
 
 ```powershell
 .\walk-in\build-native.ps1 -SdkRoot $env:ANDROID_HOME
+.\walk-in\build-colmap.ps1 -SdkRoot $env:ANDROID_HOME
 .\gradlew.bat assembleDebug
 ```
 
 Run these commands from the code directory. The native build pins Brush and its dependencies, applies the patches in this folder, and produces local libraries for ARM64 phones and x86_64 emulators. A checkout that holds an older version of a patch is returned to its pinned revision before the new patch is applied. To build one ABI, pass `-Abi arm64-v8a` or `-Abi x86_64`. The workspace and libraries are Git-ignored. CameraMate can build without those outputs and shows a message when its installed build lacks the current device's library. On-device modeling requires Android 13 or later and Vulkan.
+
+`build-colmap.ps1` downloads pinned, checksummed releases of CMake, Eigen, glog, Ceres, OpenBLAS, SQLite, Boost (headers only) and stb, and COLMAP 4.2.1 with `colmap-android.patch`. It also puts COLMAP's 32K-word vocabulary tree (9.5 MB) into the app's assets; a build without it runs without loop detection. The patch builds COLMAP without OpenImageIO, CHOLMOD, Metis and OpenGL. `colmap/bitmap_stb.cc` reads and writes frames with stb, and sparse Cholesky uses Eigen. COLMAP fetches PoseLib and faiss itself. Everything is built under `code/.walk-in/colmap-android/` into `libwalkin_colmap.so` for `app/src/main/jniLibs/<abi>/`, and into `walkin_colmap_test`, a command-line runner for measuring a device through adb:
+
+```powershell
+adb push .walk-in\colmap-android\build\x86_64\walkin\walkin_colmap_test /data/local/tmp/
+adb shell /data/local/tmp/walkin_colmap_test /data/local/tmp/frames /data/local/tmp/workspace
+```
 
 ## Android Emulator
 

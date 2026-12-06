@@ -1,0 +1,215 @@
+diff --git a/cmake/FindDependencies.cmake b/cmake/FindDependencies.cmake
+index e26d5e9..779aba7 100644
+--- a/cmake/FindDependencies.cmake
++++ b/cmake/FindDependencies.cmake
+@@ -15,11 +15,16 @@ endif()
+ 
+ find_package(OpenMP REQUIRED COMPONENTS C CXX)
+ 
+-find_package(Boost ${COLMAP_FIND_TYPE} COMPONENTS
+-             graph
+-             program_options
+-             OPTIONAL_COMPONENTS
+-             system)
++if(ANDROID)
++    # Walk In (Android): only Boost's header-only libraries are used.
++    find_package(Boost ${COLMAP_FIND_TYPE})
++else()
++    find_package(Boost ${COLMAP_FIND_TYPE} COMPONENTS
++                 graph
++                 program_options
++                 OPTIONAL_COMPONENTS
++                 system)
++endif()
+ 
+ # Hash map backend selection for the scene/SfM containers. Adds the compile
+ # definition consumed by src/colmap/util/hash_containers.h. Both backends are
+@@ -74,9 +79,13 @@ message(STATUS "Using ${COLMAP_HASH_MAP_BACKEND} hash map backend "
+ 
+ find_package(Eigen3 ${COLMAP_FIND_TYPE})
+ 
+-find_package(OpenImageIO ${COLMAP_FIND_TYPE})
++if(NOT ANDROID)
++    find_package(OpenImageIO ${COLMAP_FIND_TYPE})
++endif()
+ 
+-find_package(Metis ${COLMAP_FIND_TYPE})
++if(NOT ANDROID)
++    find_package(Metis ${COLMAP_FIND_TYPE})
++endif()
+ 
+ find_package(SQLite3 ${COLMAP_FIND_TYPE})
+ # Older CMake versions define SQLite::SQLite3 instead of SQLite3::SQLite3.
+@@ -84,14 +93,27 @@ if(NOT TARGET SQLite3::SQLite3 AND TARGET SQLite::SQLite3)
+     add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
+ endif()
+ 
+-set(OpenGL_GL_PREFERENCE GLVND)
+-find_package(OpenGL ${COLMAP_FIND_TYPE})
++if(NOT ANDROID)
++    set(OpenGL_GL_PREFERENCE GLVND)
++    find_package(OpenGL ${COLMAP_FIND_TYPE})
+ 
+-find_package(Glew ${COLMAP_FIND_TYPE})
++    find_package(Glew ${COLMAP_FIND_TYPE})
++endif()
+ 
+ find_package(Git)
+ 
+-find_package(CHOLMOD REQUIRED)
++if(ANDROID)
++    # Walk In (Android): stand-ins for the libraries left out. Bitmap is built from COLMAP_BITMAP_SOURCE with stb,
++    # sparse Cholesky uses Eigen, and Metis graph cuts are unavailable.
++    foreach(_colmap_android_stub
++            OpenImageIO::OpenImageIO CHOLMOD::CHOLMOD metis Boost::graph Boost::program_options)
++        if(NOT TARGET ${_colmap_android_stub})
++            add_library(${_colmap_android_stub} INTERFACE IMPORTED)
++        endif()
++    endforeach()
++else()
++    find_package(CHOLMOD REQUIRED)
++endif()
+ 
+ # Ceres and glog expose gflags::gflags in their interface dependencies, but gflags
+ # only defines the namespaced target when GFLAGS_USE_TARGET_NAMESPACE is ON. Bridge
+diff --git a/src/colmap/feature/loma.cc b/src/colmap/feature/loma.cc
+index cde400a..87facb4 100644
+--- a/src/colmap/feature/loma.cc
++++ b/src/colmap/feature/loma.cc
+@@ -36,8 +36,10 @@
+ #include <cstring>
+ #include <memory>
+ 
++#ifdef COLMAP_ONNX_ENABLED
+ #include <OpenImageIO/imagebuf.h>
+ #include <OpenImageIO/imagebufalgo.h>
++#endif
+ 
+ namespace colmap {
+ namespace {
+diff --git a/src/colmap/math/graph_cut.cc b/src/colmap/math/graph_cut.cc
+index 52be772..9723cd8 100644
+--- a/src/colmap/math/graph_cut.cc
++++ b/src/colmap/math/graph_cut.cc
+@@ -49,7 +49,9 @@
+ #pragma warning(disable : 4005)
+ #endif
+ extern "C" {
++#ifndef __ANDROID__
+ #include <metis.h>
++#endif
+ }
+ #ifdef _MSC_VER
+ #pragma warning(pop)
+@@ -61,6 +63,7 @@ namespace colmap {
+ namespace {
+ 
+ // Wrapper class for weighted, undirected Metis graph.
++#ifndef __ANDROID__
+ class MetisGraph {
+  public:
+   MetisGraph(const std::vector<std::pair<int, int>>& edges,
+@@ -137,6 +140,7 @@ class MetisGraph {
+   std::vector<idx_t> adjncy_;
+   std::vector<idx_t> adjwgt_;
+ };
++#endif  // __ANDROID__
+ 
+ }  // namespace
+ 
+@@ -191,6 +195,10 @@ NodeHashMap<int, int> ComputeNormalizedMinGraphCut(
+   THROW_CHECK_EQ(edges.size(), weights.size());
+   THROW_CHECK_GT(num_parts, 0);
+ 
++#ifdef __ANDROID__
++  LOG(FATAL_THROW) << "Metis graph cuts are not available on Android";
++  return {};
++#else
+   MetisGraph graph(edges, weights);
+ 
+   idx_t ncon = 1;
+@@ -229,6 +237,7 @@ NodeHashMap<int, int> ComputeNormalizedMinGraphCut(
+   }
+ 
+   return labels;
++#endif  // __ANDROID__
+ }
+ 
+ }  // namespace colmap
+diff --git a/src/colmap/optim/sparse_cholesky.h b/src/colmap/optim/sparse_cholesky.h
+index 6dab1a4..8941b6f 100644
+--- a/src/colmap/optim/sparse_cholesky.h
++++ b/src/colmap/optim/sparse_cholesky.h
+@@ -29,7 +29,9 @@
+ 
+ #pragma once
+ 
++#ifndef __ANDROID__
+ #include <Eigen/CholmodSupport>
++#endif
+ #include <Eigen/SparseCholesky>
+ #include <Eigen/SparseCore>
+ 
+@@ -53,7 +55,12 @@ class SparseCholeskyWithFallbackSolver {
+   bool Solve(const Eigen::VectorXd& b, Eigen::VectorXd* x) const;
+ 
+  private:
++#ifdef __ANDROID__
++  // Walk In (Android) has no CHOLMOD; Eigen's simplicial LLT takes its place.
++  Eigen::SimplicialLLT<Eigen::SparseMatrix<double>> supernodal_;
++#else
+   Eigen::CholmodSupernodalLLT<Eigen::SparseMatrix<double>> supernodal_;
++#endif
+   Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> ldlt_;
+   bool use_ldlt_ = false;
+ };
+diff --git a/src/colmap/sensor/CMakeLists.txt b/src/colmap/sensor/CMakeLists.txt
+index cc78d0b..181759b 100644
+--- a/src/colmap/sensor/CMakeLists.txt
++++ b/src/colmap/sensor/CMakeLists.txt
+@@ -30,10 +30,15 @@
+ 
+ set(FOLDER_NAME "sensor")
+ 
++# Walk In (Android) builds Bitmap from its own source file, without OpenImageIO.
++if(NOT COLMAP_BITMAP_SOURCE)
++    set(COLMAP_BITMAP_SOURCE bitmap.cc)
++endif()
++
+ COLMAP_ADD_LIBRARY(
+     NAME colmap_sensor
+     SRCS
+-        bitmap.h bitmap.cc
++        bitmap.h ${COLMAP_BITMAP_SOURCE}
+         database.h database.cc
+         models.h models.cc
+         models_jacobian.h
+diff --git a/src/colmap/util/CMakeLists.txt b/src/colmap/util/CMakeLists.txt
+index ca4df3f..923a81e 100644
+--- a/src/colmap/util/CMakeLists.txt
++++ b/src/colmap/util/CMakeLists.txt
+@@ -45,7 +45,7 @@ COLMAP_ADD_LIBRARY(
+         logging.h logging.cc
+         glog_macros.h
+         misc.h misc.cc
+-        oiio_utils.h oiio_utils.cc
++        oiio_utils.h $<$<NOT:$<BOOL:${ANDROID}>>:oiio_utils.cc>
+         opengl_utils.h opengl_utils.cc
+         ply.h ply.cc
+         string.h string.cc
+diff --git a/src/thirdparty/CMakeLists.txt b/src/thirdparty/CMakeLists.txt
+index 48eb529..c7ee328 100644
+--- a/src/thirdparty/CMakeLists.txt
++++ b/src/thirdparty/CMakeLists.txt
+@@ -63,7 +63,10 @@ if(FETCH_FAISS)
+     # Use dynamic dispatch (dd) to automatically select the highest SIMD
+     # instruction set supported by the target machine (e.g., AVX2, AVX512).
+     # Dynamic dispatch is not supported on MSVC (faiss v1.14.1).
+-    if(NOT IS_MSVC)
++    if(ANDROID)
++        # Walk In (Android): faiss has no dynamic dispatch there; its NEON code is used on ARM64.
++        set(FAISS_OPT_LEVEL generic)
++    elseif(NOT IS_MSVC)
+         set(FAISS_OPT_LEVEL dd)
+     endif()
+     set(FAISS_ENABLE_GPU OFF)

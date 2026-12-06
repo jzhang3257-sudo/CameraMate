@@ -92,7 +92,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 - `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` fails in local runs ("Can't reach photo enhancement"); it needs network access.
 - `detekt` and `ktlintCheck` report pre-existing issues in older files.
 - Once, the main camera switched to the front camera after the controls panel was opened; not reproduced (T-18 log).
-- Walk In: the video-to-dataset step places each frame from the frames just before it, with no bundle adjustment or loop closure, so the camera path drifts. Against COLMAP on the same frames, a video that circles a backpack placed its frames 3.5° off on median and up to 10°, and a 142 s walk through rooms placed 87 of its frames; the trained models are blurred and show other sides wrongly.
+- Walk In: COLMAP can split a long video into several models when the camera turns quickly, and only the largest is trained. IMG_8726 (142 s, rooms) is kept at about two frames a second (at most 300 frames), and COLMAP placed 160 of them in three models; the trained room is blurred (6.8k splats at Quick). Keeping more frames for long videos may join them; not yet tried.
 - Walk In: while the view is dragged, frames alternate between about 8 ms and 33 ms apart. Logged on the S24 Ultra: two frames in three redraw the model, each taking 28 to 46 ms on the CPU while it waits for the GPU, and the motion resolution swings between about 280 and 340 pixels wide instead of settling (T-37 phone log).
 
 ## Verification Log by Task
@@ -114,6 +114,24 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 
 Newest first. These are the detailed records behind the tables above.
+
+### T-37 Walk In frame placement with COLMAP — 2026-12-06
+
+The old video-to-dataset step placed each frame from the frames before it, with no bundle adjustment or loop closure, so camera paths drifted: against COLMAP on the same 300 backpack frames it was 3.5° off on median and up to 10°, and models came out blurred however long they trained. COLMAP 4.2.1 is now built for Android with the NDK (`code/walk-in/build-colmap.ps1`, `libwalkin_colmap.so` for arm64-v8a and x86_64) and places the frames on the device; the old step is removed. Settings: SIFT with 2,000 features a frame, sequential matching with 8 frames on either side plus frames 2, 4, 8, … away, loop detection with a vocabulary tree (every 10 frames, 20 candidates), incremental mapping with bundle adjustment on all cores, then undistortion to a pinhole camera. Frames are kept at 5 a second, fewer for a video over a minute so at most 300 remain, at 960 pixels on the long side.
+
+- **Placement on the CS407_Pixel10 emulator (host GPU), in the app, Quick (600 steps).**
+
+  | Video | Frames placed | Points | Mean reprojection | Features | Matching | Mapping | Undistort | Scan |
+  |---|---|---|---|---|---|---|---|---|
+  | IMG_8767 backpack (4K, 67 s) | 300 of 300 | 46,786 | 0.491 px | 36.4 s | 189.3 s | 289.5 s | 14.6 s | Scan 5, 53.8k splats |
+  | IMG_8726 rooms (1080p, 142 s) | 160 of 300, largest of 3 models | 5,665 | 0.838 px | 13.9 s | 18.0 s | 36.0 s | 6.2 s | Scan 6, 6.8k splats |
+
+  From picking the backpack video to the dataset took about 12.5 minutes, 530 s of it in COLMAP.
+- **Sharpness.** Scan 5 shows the backpack's edges, seams and strap and the carpet's weave sharply; the same video through the old step (Scan 1) was a smear. The room (Scan 6) is still blurred; see Known Issues.
+- **Starting view, level and Orbit.** After Train again of Scan 5 while Scan 1 was shown, the screen showed "Preparing the dataset…" with no old model, then the first photo; `view.txt` held that photo's pose (field of view 0.644 rad, from COLMAP's focal length), and `up.txt` and `pivot.txt` were written. Orbit kept the backpack in the middle with the carpet level.
+- **Film again.** A 15 s video of a still scene ends with "Could not follow the camera through this video…" and adds no scan.
+- **Build.** A fresh clone builds COLMAP and its dependencies for both ABIs in about 46 minutes; the checkout needs long paths (`core.longpaths`). `assembleDebug`, `testDebugUnitTest` and `lintDebug` pass.
+- **Not yet run on a phone:** COLMAP time, memory and heat on the S24 Ultra are still to be measured.
 
 ### T-37 Walk In on the S24 Ultra — 2026-12-05
 

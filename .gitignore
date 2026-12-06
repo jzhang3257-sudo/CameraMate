@@ -20,6 +20,8 @@ review-drafts/
 # Course demo credentials for the private trusted team repository only.
 !code/backend/.env
 
-# Locally built Brush libraries for Walk In.
+# Locally built Brush and COLMAP libraries and COLMAP's vocabulary tree for Walk In.
 /code/app/src/main/jniLibs/*/libmain.so
+/code/app/src/main/jniLibs/*/libwalkin_colmap.so
+/code/app/src/main/assets/walkin/
 /code/.walk-in/

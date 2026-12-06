@@ -1,0 +1,69 @@
+// Walk In's structure from motion on the phone: COLMAP places the frames of a video.
+#pragma once
+
+#include <string>
+
+namespace walkin {
+
+struct Settings {
+  // The defaults are tuned for Walk In's frames (960 pixels, about five a second). On four x86_64 emulator cores
+  // they place 300 frames of a one-minute video in about seven minutes, with rotations within 0.2 degrees of
+  // desktop COLMAP's at its default settings.
+  // SIFT features kept per frame.
+  int max_features = 2000;
+  // SIFT's first octave: -1 doubles the image first, as COLMAP does by default; 0 starts at full size, which
+  // finds features four times faster and places the frames as well.
+  int first_octave = 0;
+  // Each frame is matched with this many frames on either side, and with frames 2, 4, 8, ... away when
+  // quadratic_overlap is set.
+  int overlap = 8;
+  bool quadratic_overlap = true;
+  // A COLMAP vocabulary tree (faiss format). When set, every loop_period-th frame is also matched with the frames
+  // that look most alike, which closes loops when the walk comes back to the start.
+  std::string vocab_tree;
+  int loop_period = 10;
+  int loop_images = 20;
+  // COLMAP's global mapper (rotation averaging and global positioning) instead of the incremental mapper.
+  bool global_mapper = false;
+  // Incremental mapper: global bundle adjustment runs each time the model grows by this ratio, refining at most
+  // ba_global_refinements times, and leaves out 3D points that add little coverage when ba_skip_redundant is set.
+  double ba_global_ratio = 1.3;
+  int ba_global_refinements = 2;
+  bool ba_skip_redundant = true;
+  // Log COLMAP's messages to standard error.
+  bool verbose = false;
+  // Worker threads; -1 uses every core.
+  int threads = -1;
+};
+
+struct Result {
+  int frames = 0;
+  int registered = 0;
+  int points = 0;
+  int models = 0;
+  double reprojection_error = 0;
+  double track_length = 0;
+  double focal = 0;
+  std::string camera;
+  double features_seconds = 0;
+  double matching_seconds = 0;
+  double mapping_seconds = 0;
+  double undistortion_seconds = 0;
+  // Empty on success.
+  std::string error;
+};
+
+// Places the frames in frames_dir (JPEG or PNG, named in video order) with COLMAP: SIFT features, sequential
+// matching, then mapping with one shared camera. The largest model is undistorted to a pinhole camera and written
+// to workspace: images/ holds its frames and sparse/0/ its cameras, images and points as COLMAP text.
+//
+// While it works, progress_file holds a label and a fraction on two lines, the fraction going from progress_from
+// to progress_to. An empty progress_file reports nothing.
+Result Reconstruct(const std::string& frames_dir,
+                   const std::string& workspace,
+                   const Settings& settings,
+                   const std::string& progress_file,
+                   double progress_from,
+                   double progress_to);
+
+}  // namespace walkin
