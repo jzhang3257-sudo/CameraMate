@@ -63,9 +63,11 @@ public final class WalkInActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-        // Winit allows only one event loop per process. A fresh Walk In session gets a fresh process.
+        // Winit allows only one event loop per process, so a fresh Walk In session gets a fresh process.
+        // End this one before GameActivity's onDestroy, which waits for the native loop to finish; winit
+        // never finishes it, so the process and all its memory would otherwise stay behind.
         if (isFinishing()) Process.killProcess(Process.myPid());
+        super.onDestroy();
     }
 
     @Override

@@ -1,2 +1,0 @@
-# Walk In patches are applied with git apply to LF checkouts; keep their bytes unchanged.
-code/walk-in/*.patch -text

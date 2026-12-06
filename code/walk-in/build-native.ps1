@@ -26,12 +26,13 @@ function Invoke-Checked {
 function Install-Patch {
     param([string]$Checkout, [string]$Patch)
     & git -C $Checkout apply --reverse --check --ignore-space-change $Patch 2>$null
-    if ($LASTEXITCODE -eq 0) { return }
+    if ($LASTEXITCODE -eq 0) { return $false }
     # An older version of the patch may be applied: return to the pinned revision first.
     # Cargo marks a finished checkout with .cargo-ok, which must stay.
-    Invoke-Checked git @('-C', $Checkout, 'checkout', '--', '.')
-    Invoke-Checked git @('-C', $Checkout, 'clean', '-fdq', '-e', '.cargo-ok')
-    Invoke-Checked git @('-C', $Checkout, 'apply', $Patch)
+    Invoke-Checked git @('-C', $Checkout, 'checkout', '--', '.') | Out-Null
+    Invoke-Checked git @('-C', $Checkout, 'clean', '-fdq', '-e', '.cargo-ok') | Out-Null
+    Invoke-Checked git @('-C', $Checkout, 'apply', $Patch) | Out-Null
+    return $true
 }
 
 function Get-CargoCheckout {
@@ -58,7 +59,7 @@ $head = & git -C $source rev-parse --verify HEAD 2>$null
 if ($head -ne $revision) {
     Invoke-Checked git @('-C', $source, 'checkout', '--detach', $revision)
 }
-Install-Patch $source (Join-Path $PSScriptRoot 'brush-android.patch')
+Install-Patch $source (Join-Path $PSScriptRoot 'brush-android.patch') | Out-Null
 
 # Keep the compatibility patch away from Cargo's shared dependency cache.
 $env:CARGO_HOME = Join-Path $build 'cargo'
@@ -80,8 +81,20 @@ try {
         [Environment]::SetEnvironmentVariable("AR_$tag", (Join-Path $ndkBin 'llvm-ar.exe'))
 
         Invoke-Checked cargo @('fetch', '--locked', '--target', $target)
-        Install-Patch (Get-CargoCheckout 'wgpu' $wgpuRevision) (Join-Path $PSScriptRoot 'wgpu-vulkan.patch')
-        Install-Patch (Get-CargoCheckout 'cubecl' $cubeclRevision) (Join-Path $PSScriptRoot 'cubecl-workgroup.patch')
+        # Cargo does not notice edits inside a Git dependency's checkout, so a crate whose patch
+        # changed is rebuilt from scratch.
+        $changed = @()
+        if (Install-Patch (Get-CargoCheckout 'wgpu' $wgpuRevision) (Join-Path $PSScriptRoot 'wgpu-vulkan.patch')) {
+            $changed += 'wgpu-hal'
+        }
+        if (Install-Patch (Get-CargoCheckout 'cubecl' $cubeclRevision) (Join-Path $PSScriptRoot 'cubecl-workgroup.patch')) {
+            $changed += 'cubecl-reduce', 'cubecl-wgpu'
+        }
+        foreach ($architectureTarget in $targets.Values) {
+            foreach ($crate in $changed) {
+                Invoke-Checked cargo @('clean', '--offline', '--release', '--target', $architectureTarget, '-p', $crate)
+            }
+        }
 
         Invoke-Checked cargo @(
             'rustc', '--offline', '--locked', '--release', '--target', $target, '-p', 'brush-app',
