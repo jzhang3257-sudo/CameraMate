@@ -2,6 +2,7 @@ package com.splats.app;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 
 import java.lang.ref.WeakReference;
@@ -11,11 +12,13 @@ public final class FilePicker {
     static final int REQUEST_OPEN = 41;
     static final int REQUEST_SAVE = 42;
     private static volatile WeakReference<Activity> currentActivity = new WeakReference<>(null);
+    private static volatile Context appContext;
 
     private FilePicker() {}
 
     static void register(Activity activity) {
         currentActivity = new WeakReference<>(activity);
+        appContext = activity.getApplicationContext();
     }
 
     public static void startDocumentPicker(String filename) {
@@ -70,7 +73,7 @@ public final class FilePicker {
      */
     public static String buildVideoDataset(String video, String outDir) {
         try {
-            VideoDataset.build(video, new java.io.File(outDir));
+            VideoDataset.build(appContext, video, new java.io.File(outDir));
             return null;
         } catch (Throwable error) {
             android.util.Log.w("WalkIn", "Could not build a dataset from the video", error);
