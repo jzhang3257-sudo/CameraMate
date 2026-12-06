@@ -397,7 +397,7 @@ index 82fb576..cc0af31 100644
  
  use eframe::egui_wgpu::WgpuConfiguration;
 diff --git a/crates/brush-ui/src/scene.rs b/crates/brush-ui/src/scene.rs
-index 254f611..5405314 100644
+index 254f611..b1eb703 100644
 --- a/crates/brush-ui/src/scene.rs
 +++ b/crates/brush-ui/src/scene.rs
 @@ -11,10 +11,21 @@ use brush_render::{
@@ -605,7 +605,7 @@ index 254f611..5405314 100644
          let settings = process.get_cam_settings();
  
          let focal_y = fov_to_focal(camera.fov_y, size.y) as f32;
-@@ -194,12 +337,19 @@ impl ScenePanel {
+@@ -194,14 +337,23 @@ impl ScenePanel {
              grid_opacity,
          };
  
@@ -625,8 +625,21 @@ index 254f611..5405314 100644
 +            ui.ctx().request_repaint_after(LIVE_REFRESH.saturating_sub(now - t));
          }
  
++        // Without splats (a new source still loading) the last picture belongs to the previous model: hide it.
++        let has_splats = splats.is_some();
          if let Some(splats) = splats {
-@@ -260,8 +410,97 @@ impl ScenePanel {
+             // If this viewport is re-rendering.
+             if size.x > 8 && size.y > 8 && dirty {
+@@ -248,7 +400,7 @@ impl ScenePanel {
+                 ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+             }
+ 
+-            if let Some(id) = self.backbuffer.id() {
++            if has_splats && let Some(id) = self.backbuffer.id() {
+                 ui.painter().image(
+                     id,
+                     rect,
+@@ -260,8 +412,97 @@ impl ScenePanel {
                  );
              }
          });
@@ -725,7 +738,7 @@ index 254f611..5405314 100644
      }
  
      fn controls_box(
-@@ -319,6 +558,28 @@ impl ScenePanel {
+@@ -319,6 +560,28 @@ impl ScenePanel {
                      ui.set_max_width(180.0);
                      ui.spacing_mut().item_spacing.y = 6.0;
  
@@ -754,7 +767,25 @@ index 254f611..5405314 100644
                      // Training controls
                      if process.is_training() {
                          let label = if self.paused {
-@@ -540,6 +801,10 @@ impl AppPane for ScenePanel {
+@@ -521,6 +784,17 @@ impl ScenePanel {
+ }
+ 
+ impl ScenePanel {
++    /// Forgets the shown model at once, as a new source does when its first message arrives, so nothing is
++    /// placed or framed on the previous model in between.
++    pub(crate) fn clear_source(&mut self) {
++        self.live_update = true;
++        self.err = None;
++        self.walk_start = None;
++        self.replay = None;
++        self.reset_splats();
++        self.fully_loaded = false;
++    }
++
+     fn reset_splats(&mut self) {
+         self.last_draw = None;
+         self.last_state = None;
+@@ -540,6 +814,10 @@ impl AppPane for ScenePanel {
              ProcessMessage::NewSource => {
                  self.live_update = true;
                  self.err = None;
@@ -765,7 +796,7 @@ index 254f611..5405314 100644
              }
              ProcessMessage::StartLoading { training } => {
                  // If training reset. Otherwise, keep existing splats until new ones are fully loaded.
-@@ -583,17 +848,21 @@ impl AppPane for ScenePanel {
+@@ -583,17 +861,21 @@ impl AppPane for ScenePanel {
                      self.fully_loaded = true;
                  }
  
@@ -1294,10 +1325,10 @@ index 0000000..b73926c
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..67b484c
+index 0000000..bc79e07
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,2794 @@
+@@ -0,0 +1,3015 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -1492,50 +1523,173 @@ index 0000000..67b484c
 +    ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(size), color)
 +}
 +
-+/// The point closest to every camera's line of sight, given each camera as (position, forward): for a video that
-+/// walks around something, the thing it was filmed around. None when the lines are nearly parallel (a video that only
-+/// walks forward), or the point is behind most cameras.
-+/// Up in the training cameras' coordinates, from each camera as (position, up). A video filmed walking around something
-+/// keeps the phone at about one height, so its path lies in a level plane and up is that plane's normal; a path along
-+/// a line has no such plane, and the cameras' own up, averaged, is used. None for too few cameras.
-+fn level_up(cameras: impl Iterator<Item = (Vec3, Vec3)>) -> Option<Vec3> {
-+    let cameras: Vec<(Vec3, Vec3)> = cameras.collect();
++/// Eigenvalues, smallest first, and their unit eigenvectors, of a symmetric 3×3 matrix, by Jacobi rotations.
++fn symmetric_eigen(m: Mat3) -> ([f32; 3], [Vec3; 3]) {
++    let mut a = [[0f32; 3]; 3];
++    for (c, col) in [m.x_axis, m.y_axis, m.z_axis].into_iter().enumerate() {
++        for r in 0..3 {
++            a[r][c] = col[r];
++        }
++    }
++    let mut v = [[1f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
++    for _ in 0..32 {
++        let scale = a[0][0].abs() + a[1][1].abs() + a[2][2].abs();
++        if a[0][1].abs() + a[0][2].abs() + a[1][2].abs() <= 1e-9 * scale.max(1e-30) {
++            break;
++        }
++        for (p, q) in [(0, 1), (0, 2), (1, 2)] {
++            if a[p][q] == 0.0 {
++                continue;
++            }
++            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
++            let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
++            let c = 1.0 / (t * t + 1.0).sqrt();
++            let s = t * c;
++            for k in 0..3 {
++                let (kp, kq) = (a[k][p], a[k][q]);
++                a[k][p] = c * kp - s * kq;
++                a[k][q] = s * kp + c * kq;
++            }
++            for k in 0..3 {
++                let (pk, qk) = (a[p][k], a[q][k]);
++                a[p][k] = c * pk - s * qk;
++                a[q][k] = s * pk + c * qk;
++            }
++            for row in &mut v {
++                let (kp, kq) = (row[p], row[q]);
++                row[p] = c * kp - s * kq;
++                row[q] = s * kp + c * kq;
++            }
++        }
++    }
++    let mut pairs: Vec<(f32, Vec3)> = (0..3).map(|i| (a[i][i], Vec3::new(v[0][i], v[1][i], v[2][i]).normalize_or_zero())).collect();
++    pairs.sort_by(|x, y| x.0.total_cmp(&y.0));
++    ([pairs[0].0, pairs[1].0, pairs[2].0], [pairs[0].1, pairs[1].1, pairs[2].1])
++}
++
++fn outer(v: Vec3) -> Mat3 {
++    Mat3::from_cols(v * v.x, v * v.y, v * v.z)
++}
++
++/// Up in the training cameras' coordinates, from each camera as (position, rotation); None for too few cameras.
++///
++/// People rarely roll the phone, so every camera's right axis is close to level. When the camera turns (an orbit,
++/// an arc, a pan) those axes span the level plane, and up is the direction none of them points along. A video with
++/// one heading leaves that direction open: a walk along a line gives up across the line and the right axis, and
++/// anything else keeps the cameras' own up with its tilt to the right removed.
++fn level_up(cameras: &[(Vec3, Quat)]) -> Option<Vec3> {
 +    if cameras.len() < 3 {
 +        return None;
 +    }
 +    let n = cameras.len() as f32;
-+    let mean_up = cameras.iter().map(|(_, up)| *up).sum::<Vec3>().try_normalize()?;
-+    let centre = cameras.iter().map(|(p, _)| *p).sum::<Vec3>() / n;
-+    let mut spread = Mat3::ZERO;
-+    for (p, _) in &cameras {
-+        let d = *p - centre;
-+        spread += Mat3::from_cols(d * d.x, d * d.y, d * d.z);
++    let mean_up = cameras.iter().map(|(_, r)| *r * Vec3::NEG_Y).sum::<Vec3>().try_normalize()?;
++    let signed = |v: Vec3| if v.dot(mean_up) < 0.0 { -v } else { v };
++    let rights = cameras.iter().fold(Mat3::ZERO, |m, (_, r)| m + outer(*r * Vec3::X)) * (1.0 / n);
++    let (values, vectors) = symmetric_eigen(rights);
++    if values[1] > 0.03
++        && let Some(up) = vectors[0].try_normalize()
++    {
++        return Some(signed(up));
 +    }
-+    // The direction the path varies least along, by power iteration on the inverse spread.
-+    let scale = spread.x_axis.x + spread.y_axis.y + spread.z_axis.z;
-+    if scale <= 0.0 {
++    let Some(right) = cameras.iter().map(|(_, r)| *r * Vec3::X).sum::<Vec3>().try_normalize() else {
 +        return Some(mean_up);
-+    }
-+    let shifted = spread + Mat3::IDENTITY * (scale * 1e-4);
-+    let inverse = shifted.inverse();
-+    let mut normal = mean_up;
-+    for _ in 0..50 {
-+        normal = (inverse * normal).try_normalize()?;
-+    }
-+    let least = normal.dot(shifted * normal);
-+    let next = {
-+        // The second-smallest spread, across the normal: a planar path spreads well in two directions.
-+        let across = normal.any_orthonormal_pair();
-+        let m = [across.0, across.1].map(|a| [a.dot(shifted * across.0), a.dot(shifted * across.1)]);
-+        let (a, b, d) = (m[0][0], m[0][1], m[1][1]);
-+        (a + d) / 2.0 - (((a - d) / 2.0).powi(2) + b * b).sqrt()
 +    };
-+    if next < 4.0 * least {
-+        return Some(mean_up);
++    let centre = cameras.iter().map(|(p, _)| *p).sum::<Vec3>() / n;
++    let spread = cameras.iter().fold(Mat3::ZERO, |m, (p, _)| m + outer(*p - centre)) * (1.0 / n);
++    let (path, directions) = symmetric_eigen(spread);
++    let along = directions[2];
++    if path[2] > 0.0
++        && path[1] < 0.1 * path[2]
++        && along.dot(right).abs() < 0.7
++        && let Some(up) = right.cross(along).try_normalize()
++    {
++        return Some(signed(up));
 +    }
-+    Some(if normal.dot(mean_up) < 0.0 { -normal } else { normal })
++    Some((mean_up - right * mean_up.dot(right)).try_normalize().map_or(mean_up, signed))
 +}
 +
++/// The normal of the largest plane in [means] (flat x, y, z) within 15° of [up], such as a floor or a table top, or
++/// None when no plane holds a good share of the points. Signed like [up].
++fn plane_up(means: &[f32], up: Vec3) -> Option<Vec3> {
++    let all: Vec<Vec3> = means.chunks_exact(3).map(|c| Vec3::new(c[0], c[1], c[2])).filter(|p| p.is_finite()).collect();
++    if all.len() < 100 {
++        return None;
++    }
++    let points: Vec<Vec3> = all.iter().step_by((all.len() / 20_000).max(1)).copied().collect();
++    let span = |axis: usize| {
++        let mut v: Vec<f32> = points.iter().map(|p| p[axis]).collect();
++        v.sort_by(f32::total_cmp);
++        v[v.len() * 95 / 100] - v[v.len() * 5 / 100]
++    };
++    let size = Vec3::new(span(0), span(1), span(2)).length();
++    if !(size > 0.0) {
++        return None;
++    }
++    let threshold = size * 0.01;
++    let cos_limit = 15f32.to_radians().cos();
++    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
++    let mut best: Option<(usize, Vec3, Vec3)> = None;
++    let mut tried = 0;
++    for _ in 0..4000 {
++        if tried >= 300 {
++            break;
++        }
++        let mut pick = || points[(next_random(&mut seed) * points.len() as f32) as usize % points.len()];
++        let (a, b, c) = (pick(), pick(), pick());
++        let Some(normal) = (b - a).cross(c - a).try_normalize() else { continue };
++        if normal.dot(up).abs() < cos_limit {
++            continue;
++        }
++        tried += 1;
++        let count = points.iter().filter(|p| (**p - a).dot(normal).abs() < threshold).count();
++        if best.is_none_or(|(most, _, _)| count > most) {
++            best = Some((count, normal, a));
++        }
++    }
++    let (count, normal, origin) = best?;
++    if (count as f32) < 0.08 * points.len() as f32 {
++        return None;
++    }
++    // Fit the plane to all its points, for a normal less noisy than three points give.
++    let inliers: Vec<Vec3> = points.iter().copied().filter(|p| (*p - origin).dot(normal).abs() < threshold).collect();
++    let centre = inliers.iter().sum::<Vec3>() / inliers.len() as f32;
++    let spread = inliers.iter().fold(Mat3::ZERO, |m, p| m + outer(*p - centre));
++    let fitted = symmetric_eigen(spread).1[0].try_normalize()?;
++    let fitted = if fitted.dot(up) < 0.0 { -fitted } else { fitted };
++    (fitted.dot(up) >= cos_limit).then_some(fitted)
++}
++
++/// How far along [forward] the splats straight ahead of [eye] are, within 7° of it: the median distance of those
++/// that are not nearly transparent. None when too few are there.
++async fn depth_ahead(splats: Splats<MainBackend>, eye: Vec3, forward: Vec3) -> Option<f32> {
++    if forward == Vec3::ZERO {
++        return None;
++    }
++    let means: Vec<f32> = splats.means.val().into_data_async().await.to_vec().ok()?;
++    let opacity: Vec<f32> = splats.raw_opacity.val().into_data_async().await.to_vec().ok()?;
++    let cos_cone = 7f32.to_radians().cos();
++    // Opacity is stored before the sigmoid: 0.2 opaque.
++    let min_raw = (0.2f32 / 0.8).ln();
++    let mut depths: Vec<f32> = means
++        .chunks_exact(3)
++        .zip(&opacity)
++        .filter_map(|(c, &raw)| {
++            let to = Vec3::new(c[0], c[1], c[2]) - eye;
++            let depth = to.dot(forward);
++            (raw > min_raw && depth > 0.0 && depth.is_finite() && depth >= cos_cone * to.length()).then_some(depth)
++        })
++        .collect();
++    if depths.len() < 20 {
++        return None;
++    }
++    let middle = depths.len() / 2;
++    depths.select_nth_unstable_by(middle, f32::total_cmp);
++    Some(depths[middle])
++}
++
++/// The point closest to every camera's line of sight, given each camera as (position, forward): for a video that
++/// walks around something, the thing it was filmed around. None when the lines are nearly parallel (a video that only
++/// walks forward), or most cameras do not look at the point (a pan in place, whose lines meet at the camera).
 +fn aim_point(cameras: &[(Vec3, Vec3)]) -> Option<Vec3> {
 +    if cameras.len() < 3 {
 +        return None;
@@ -1555,8 +1709,15 @@ index 0000000..67b484c
 +        return None;
 +    }
 +    let point = a.inverse() * b;
-+    let ahead = cameras.iter().filter(|(position, forward)| (point - *position).dot(*forward) > 0.0).count();
-+    (point.is_finite() && ahead as f32 >= 0.6 * n).then_some(point)
++    // Most cameras must look at the point, within 25°: a pan in place has rays that meet behind or beside it.
++    let cos_cone = 25f32.to_radians().cos();
++    let aimed = cameras
++        .iter()
++        .filter(|(position, forward)| {
++            (point - *position).try_normalize().zip(forward.try_normalize()).is_some_and(|(to, f)| to.dot(f) >= cos_cone)
++        })
++        .count();
++    (point.is_finite() && aimed as f32 >= 0.6 * n).then_some(point)
 +}
 +
 +fn draw_text(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) -> Rect {
@@ -1731,7 +1892,19 @@ index 0000000..67b484c
 +    Framed { id: String, bounds: BoundingBox },
 +    /// Middle of a model with no saved pivot, in its own coordinates, for Orbit to turn around.
 +    Centred { id: String, centre: Vec3 },
++    /// The normal of a floor or table in a training scan's starting points, if one lies near the level found from
++    /// its cameras.
++    Levelled { id: String, up: Option<Vec3> },
 +    Notice(String),
++}
++
++/// A training scan levelled from its cameras, waiting for its starting points to refine that.
++struct Levelling {
++    id: String,
++    up: Vec3,
++    /// The first photo, which training shows: the camera goes back to it once the model turns.
++    view: Option<brush_dataset::scene::SceneView>,
++    reading: bool,
 +}
 +
 +#[derive(Clone)]
@@ -1844,8 +2017,13 @@ index 0000000..67b484c
 +    pivot: Option<(String, Vec3)>,
 +    /// Orbit should turn to its pivot once the camera is free (a fly-in ended, a pivot arrived).
 +    aim_pending: bool,
++    /// The pivot was found from what was in the middle of the screen, not saved with the scan: Orbit looks again
++    /// each time it is entered.
++    pivot_fallback: bool,
 +    /// Waiting for a model's middle, for a scan without a saved pivot.
 +    centring: bool,
++    /// The training scan whose starting points are being searched for a floor.
++    levelling: Option<Levelling>,
 +    /// Steps the Custom slider is at.
 +    custom_steps: u32,
 +    fly: Option<Fly>,
@@ -1899,7 +2077,9 @@ index 0000000..67b484c
 +            framing: false,
 +            pivot: None,
 +            aim_pending: false,
++            pivot_fallback: false,
 +            centring: false,
++            levelling: None,
 +            custom_steps: Quality::CUSTOM_START,
 +            fly: None,
 +            stick: Stick {
@@ -1994,15 +2174,17 @@ index 0000000..67b484c
 +            ProcessMessage::Dataset { dataset } => {
 +                let Some(id) = self.training.as_ref().map(|run| run.id.clone()) else { return };
 +                let views = dataset.train.views.as_slice();
-+                if let Some(up) = level_up(views.iter().map(|v| (v.camera.position, v.camera.rotation * Vec3::NEG_Y)))
-+                    && let Some(job) = self.job(&id)
-+                {
-+                    let _ = write_atomic(&job.up_path(), format!("{} {} {}
-+", up.x, up.y, up.z).as_bytes());
-+                    process.set_model_rotation(Quat::from_rotation_arc(up, Vec3::NEG_Y));
-+                    // Training shows the first photo: keep the camera on it in the levelled model.
-+                    if let Some(view) = views.first() {
-+                        process.focus_view(view);
++                let poses: Vec<(Vec3, Quat)> = views.iter().map(|v| (v.camera.position, v.camera.rotation)).collect();
++                if let Some(up) = level_up(&poses) {
++                    self.apply_up(&id, up, process);
++                    // The dataset's starting points come next: a floor or table among them refines the level.
++                    self.levelling = Some(Levelling { id: id.clone(), up, view: views.first().cloned(), reading: false });
++                }
++                // Training shows the first photo: keep the camera on it, and keep that view for when the model is opened.
++                if let Some(view) = views.first() {
++                    process.focus_view(view);
++                    if let Some(job) = self.job(&id) {
++                        Self::save_view(&job, process);
 +                    }
 +                }
 +                let cameras: Vec<(Vec3, Vec3)> =
@@ -2013,9 +2195,35 @@ index 0000000..67b484c
 +                    let _ = write_atomic(&job.pivot_path(), format!("{} {} {}
 +", pivot.x, pivot.y, pivot.z).as_bytes());
 +                    self.pivot = Some((id, pivot));
++                    self.pivot_fallback = false;
 +                    if !self.walk {
 +                        self.aim_pending = true;
 +                    }
++                }
++            }
++            ProcessMessage::ViewSplats { splats, .. } if self.training.is_some() => {
++                // The dataset's starting points: look for a floor or table to level the model to, off the UI thread.
++                if let Some(level) = self.levelling.as_mut()
++                    && !level.reading
++                {
++                    level.reading = true;
++                    let splats = splats.as_ref().clone();
++                    let (id, up) = (level.id.clone(), level.up);
++                    let sender = self.events.0.clone();
++                    tokio_wasm::task::spawn(async move {
++                        let means: Vec<f32> = splats.means.val().into_data_async().await.to_vec().unwrap_or_default();
++                        let up = plane_up(&means, up);
++                        let _ = sender.send(ShellEvent::Levelled { id, up });
++                        if let Some(ctx) = EGUI_CTX.get() {
++                            ctx.request_repaint();
++                        }
++                    });
++                }
++            }
++            ProcessMessage::DoneLoading => {
++                // A dataset without starting points keeps the level from its cameras.
++                if self.levelling.as_ref().is_some_and(|level| !level.reading) {
++                    self.levelling = None;
 +                }
 +            }
 +            ProcessMessage::TrainStep { splats, iter, total_elapsed, .. } => {
@@ -2083,6 +2291,14 @@ index 0000000..67b484c
 +            job.error = error.to_string();
 +            self.put(&job);
 +        }
++    }
++
++    /// Keeps [up] as the level of the scan [id] and turns the shown model to it.
++    fn apply_up(&self, id: &str, up: Vec3, process: &UiProcess) {
++        if let Some(job) = self.job(id) {
++            let _ = write_atomic(&job.up_path(), format!("{} {} {}\n", up.x, up.y, up.z).as_bytes());
++        }
++        process.set_model_rotation(Quat::from_rotation_arc(up, Vec3::NEG_Y));
 +    }
 +
 +    fn save_snapshot(&self, job: &Job, step: u32, splats: Splats<MainBackend>, last: bool) {
@@ -2160,6 +2376,9 @@ index 0000000..67b484c
 +        TRAINING_RUN.fetch_add(1, Ordering::SeqCst);
 +        let (sender, receiver) = tokio::sync::oneshot::channel();
 +        process.start_new_process(DataSource::Path(job.dataset().to_string_lossy().into_owned()), receiver);
++        // The camera was just reset: drop the previous model now, so nothing is placed on it before this one loads.
++        self.scene.clear_source();
++        self.levelling = None;
 +        let _ = sender.send(Self::train_args(&job));
 +        self.training = Some(TrainingRun {
 +            id: job.id.clone(),
@@ -2180,6 +2399,8 @@ index 0000000..67b484c
 +        }
 +        let (sender, receiver) = tokio::sync::oneshot::channel();
 +        process.start_new_process(DataSource::Path(job.model().to_string_lossy().into_owned()), receiver);
++        self.scene.clear_source();
++        self.levelling = None;
 +        let _ = sender.send(ProcessArgs::default());
 +        self.live_frames.clear();
 +        self.show(id);
@@ -2202,6 +2423,7 @@ index 0000000..67b484c
 +    fn stop_training(&mut self, process: &UiProcess) {
 +        if let Some(run) = self.training.take() {
 +            process.stop_process();
++            self.levelling = None;
 +            TRAINING_RUN.fetch_add(1, Ordering::SeqCst);
 +            self.paused = false;
 +            let Some(mut job) = self.job(&run.id) else { return };
@@ -2416,7 +2638,23 @@ index 0000000..67b484c
 +                    self.centring = false;
 +                    if self.showing.as_deref() == Some(id.as_str()) {
 +                        self.pivot = Some((id, centre));
++                        self.pivot_fallback = true;
 +                        self.aim_pending = !self.walk;
++                    }
++                }
++                ShellEvent::Levelled { id, up } => {
++                    let Some(level) = self.levelling.take_if(|level| level.id == id) else { continue };
++                    if let Some(up) = up
++                        && self.training.as_ref().is_some_and(|run| run.id == id)
++                    {
++                        self.apply_up(&id, up, process);
++                        // Turning the model moves the first photo's view: go back to it, and keep it.
++                        if let Some(view) = &level.view
++                            && let Some(job) = self.job(&id)
++                        {
++                            process.focus_view(view);
++                            Self::save_view(&job, process);
++                        }
 +                    }
 +                }
 +                ShellEvent::Framed { id, bounds } => {
@@ -3450,8 +3688,7 @@ index 0000000..67b484c
 +                process.set_model_rotation(Quat::from_rotation_arc(up, Vec3::NEG_Y));
 +            }
 +            if self.training.as_ref().is_some_and(|run| run.id == job.id) {
-+                // Training starts at one of the dataset's photos: keep that view for when the model is opened.
-+                Self::save_view(&job, process);
++                // Training starts at the dataset's first photo; the Dataset message places the camera and saves it.
 +            } else if !Self::restore_view(&job, process) {
 +                // A model without a saved view (an imported .ply): frame it once its bounds are known.
 +                self.frame_model(&job);
@@ -3471,9 +3708,10 @@ index 0000000..67b484c
 +    }
 +
 +    /// The point Orbit turns around for the shown scan, in the model's own coordinates: where the video's camera kept
-+    /// aiming, saved when it trained. Scans trained before that, and imported models, use the middle of the model,
-+    /// found off the UI thread; None until it arrives.
-+    fn orbit_pivot(&mut self) -> Option<Vec3> {
++    /// aiming, saved when it trained. Scans without one (trained before pivots were saved, imported models, videos
++    /// that never aimed at one thing) turn around what is in the middle of the screen, found off the UI thread; None
++    /// until it arrives.
++    fn orbit_pivot(&mut self, process: &UiProcess) -> Option<Vec3> {
 +        let id = self.showing.clone()?;
 +        if let Some((pivot_id, pivot)) = &self.pivot
 +            && *pivot_id == id
@@ -3484,6 +3722,7 @@ index 0000000..67b484c
 +        if let Some([x, y, z]) = job.pivot() {
 +            let pivot = Vec3::new(x, y, z);
 +            self.pivot = Some((id, pivot));
++            self.pivot_fallback = false;
 +            return Some(pivot);
 +        }
 +        if !self.centring
@@ -3491,10 +3730,18 @@ index 0000000..67b484c
 +            && splats.num_splats() > 0
 +        {
 +            self.centring = true;
++            let to_local = process.model_local_to_world().inverse();
++            let camera = process.current_camera();
++            let eye = to_local.transform_point3(camera.position);
++            let forward = to_local.transform_vector3(camera.rotation * Vec3::Z).normalize_or_zero();
 +            let sender = self.events.0.clone();
 +            tokio_wasm::task::spawn(async move {
-+                let bounds = splats.get_bounds(0.5).await;
-+                let _ = sender.send(ShellEvent::Centred { id, centre: bounds.center });
++                let centre = match depth_ahead(splats.clone(), eye, forward).await {
++                    Some(depth) => eye + forward * depth,
++                    // Nothing solid ahead: the middle of the model.
++                    None => splats.get_bounds(0.5).await.center,
++                };
++                let _ = sender.send(ShellEvent::Centred { id, centre });
 +                if let Some(ctx) = EGUI_CTX.get() {
 +                    ctx.request_repaint();
 +                }
@@ -3506,7 +3753,7 @@ index 0000000..67b484c
 +    /// Turns the camera, where it stands, to face the orbit pivot, and makes dragging turn around it and pinching move
 +    /// towards it, close enough to see the middle of the model up close.
 +    fn aim_orbit(&mut self, process: &UiProcess, now: Instant) {
-+        let Some(local) = self.orbit_pivot() else { return };
++        let Some(local) = self.orbit_pivot(process) else { return };
 +        self.aim_pending = false;
 +        let pivot = process.model_local_to_world().transform_point3(local);
 +        let camera = process.current_camera();
@@ -3551,7 +3798,8 @@ index 0000000..67b484c
 +                process.set_cam_transform(fly.to.position, fly.to.rotation);
 +            }
 +        }
-+        if self.pending_walk && self.scene.current_splats().is_some() && !process.is_loading() {
++        let levelling = self.levelling.as_ref().is_some_and(|level| self.showing.as_deref() == Some(level.id.as_str()));
++        if self.pending_walk && !levelling && self.scene.current_splats().is_some() && !process.is_loading() {
 +            self.start_walk(process, now);
 +        }
 +        let mut flying = self.update_fly(process, now);
@@ -3698,6 +3946,10 @@ index 0000000..67b484c
 +                if let Some(walk) = picked {
 +                    if !walk && self.walk {
 +                        self.aim_pending = true;
++                        if self.pivot_fallback {
++                            // Look again at what is in the middle of the screen now.
++                            self.pivot = None;
++                        }
 +                    }
 +                    if walk && !self.walk && self.scene.current_splats().is_some() {
 +                        if self.walk_start.is_none() {
