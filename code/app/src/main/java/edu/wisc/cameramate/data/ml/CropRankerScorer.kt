@@ -14,6 +14,8 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
+import edu.wisc.cameramate.data.remote.CloudTipsClient
+import edu.wisc.cameramate.data.remote.DirectAiRequest
 import edu.wisc.cameramate.domain.logic.FaceFact
 import edu.wisc.cameramate.domain.logic.SceneFacts
 import edu.wisc.cameramate.domain.logic.ShotScoring
@@ -92,7 +94,10 @@ class CropRankerScorer(
                 // Sharpness is scored for saved photos only; Live frames keep the original three dimensions.
                 val sharp = if (limits == null) ShotScoring.sharpness(pixels, small.width, small.height) else null
                 val scene = SceneFacts(detectFaces(small, pixels), stats.meanLuma, rollDegrees)
-                val result = ShotScoring.assemble(boxes, infer(small, boxes), light, limits, spec.calibration, sharp, scene)
+                // T-38: with Cloud chosen, Gemini judges composition and framing and gives the Better frame box;
+                // the on-device model is the fallback when the cloud cannot answer.
+                val result = cloudScore(frame, light, limits, sharp, scene)
+                    ?: ShotScoring.assemble(boxes, infer(small, boxes), light, limits, spec.calibration, sharp, scene)
                 Log.i(
                     TAG,
                     "Scored ${boxes.size} views and ${scene.faces.size} face(s) with ${spec.calibration.modelVersion} " +
@@ -102,6 +107,29 @@ class CropRankerScorer(
             } finally {
                 if (small !== frame) small.recycle()
             }
+        }
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Set by the app when the user chose Cloud for AI scoring and tips (T-38); null scores on the phone only. */
+    @Volatile var cloud: CloudTipsClient? = null
+
+    private suspend fun cloudScore(
+        frame: Bitmap,
+        light: ShotScoring.Lighting,
+        limits: CameraLimits?,
+        sharp: Double?,
+        scene: SceneFacts
+    ): ShotScore? {
+        val client = cloud ?: return null
+        return try {
+            val view = client.frame(frame)
+            ShotScoring.assembleCloud(view, light, limits, DirectAiRequest.TIPS_MODEL, sharp, scene)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud score unavailable, scoring on the phone: ${e.message}")
+            null
         }
     }
 

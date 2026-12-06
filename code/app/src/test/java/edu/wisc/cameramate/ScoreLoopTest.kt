@@ -1,8 +1,10 @@
 /* Generated with the assistance of Anthropic Claude */
 package edu.wisc.cameramate
 
+import edu.wisc.cameramate.domain.logic.CentredHold
 import edu.wisc.cameramate.domain.logic.LoopVerdict
 import edu.wisc.cameramate.domain.logic.ScoreLoop
+import edu.wisc.cameramate.domain.logic.TargetGuide
 import edu.wisc.cameramate.domain.logic.TargetTracking
 import edu.wisc.cameramate.domain.model.CameraSuggestion
 import edu.wisc.cameramate.domain.model.IssueKind
@@ -114,5 +116,35 @@ class ScoreLoopTest {
     fun tiltingUpMovesTheBoxDown() {
         val (_, dy) = TargetTracking.shift(yawDeg = 0.0, pitchDeg = 6.4, horizontalFovDeg = 50.0, verticalFovDeg = 64.0)
         assertEquals(0.1, dy, 1e-9)
+    }
+
+    @Test
+    fun guidePointsTowardTheBox() {
+        val upperLeft = TargetGuide.hint(NormalizedBox(0.0, 0.0, 0.55, 0.55))
+        assertTrue(upperLeft.left && upperLeft.up)
+        assertFalse(upperLeft.right || upperLeft.down)
+        assertTrue(TargetGuide.hint(NormalizedBox(0.225, 0.225, 0.775, 0.775)).none)
+    }
+
+    @Test
+    fun centredHoldFiresOnceAfterHoldingStill() {
+        val hold = CentredHold(holdMs = 400)
+        hold.reset(startsCentred = false)
+        assertFalse(hold.update(centred = true, nowMs = 1_000))
+        // Sweeping past the centre restarts the wait.
+        assertFalse(hold.update(centred = false, nowMs = 1_200))
+        assertFalse(hold.update(centred = true, nowMs = 1_300))
+        assertFalse(hold.update(centred = true, nowMs = 1_600))
+        assertTrue(hold.update(centred = true, nowMs = 1_700))
+        // Only once per box.
+        assertFalse(hold.update(centred = true, nowMs = 2_500))
+    }
+
+    @Test
+    fun boxThatStartsCentredNeverAutoAligns() {
+        val hold = CentredHold(holdMs = 400)
+        hold.reset(startsCentred = true)
+        assertFalse(hold.update(centred = true, nowMs = 1_000))
+        assertFalse(hold.update(centred = true, nowMs = 5_000))
     }
 }
