@@ -145,6 +145,8 @@ final class VideoDataset {
         static synchronized void load() throws IOException {
             if (loaded) return;
             try {
+                // libwalkin_colmap.so links the NDK's shared OpenMP runtime, which ships beside it; load it first.
+                System.loadLibrary("omp");
                 System.loadLibrary("walkin_colmap");
             } catch (UnsatisfiedLinkError error) {
                 throw new IOException("This build of CameraMate lacks Walk In's COLMAP library. Build it with "

@@ -33,10 +33,15 @@ set(Boost_DIR ${CMAKE_CURRENT_SOURCE_DIR}/boost CACHE PATH "" FORCE)
 set(FAISS_ENABLE_C_API OFF CACHE BOOL "" FORCE)
 set(FAISS_ENABLE_EXTRAS OFF CACHE BOOL "" FORCE)
 
-# OpenMP from the NDK's static libomp, so no libomp.so has to ship.
-file(GLOB WALKIN_LIBOMP "${ANDROID_TOOLCHAIN_ROOT}/lib/clang/*/lib/linux/${CMAKE_SYSTEM_PROCESSOR}/libomp.a")
+# OpenMP from the NDK's shared libomp.so, which build-colmap.ps1 ships next to libwalkin_colmap.so. The static
+# libomp.a shuts the whole OpenMP runtime down when the last thread that used it exits
+# (__kmp_internal_end_thread); the shared one keeps it until the library is unloaded. Loop detection runs OpenMP
+# from the short-lived threads of a COLMAP thread pool. With libomp.a, the second scan of a Walk In session aborted
+# in ___kmp_free as those threads exited (an OMP assertion in kmp_alloc.cpp, or a Scudo double free), twice out
+# of two on the S24 Ultra; with libomp.so, nine scans in one session ran through.
+file(GLOB WALKIN_LIBOMP "${ANDROID_TOOLCHAIN_ROOT}/lib/clang/*/lib/linux/${CMAKE_SYSTEM_PROCESSOR}/libomp.so")
 if(NOT WALKIN_LIBOMP)
-    message(FATAL_ERROR "The NDK's static libomp.a was not found")
+    message(FATAL_ERROR "The NDK's shared libomp.so was not found")
 endif()
 set(OpenMP_omp_LIBRARY ${WALKIN_LIBOMP} CACHE FILEPATH "" FORCE)
 
@@ -55,7 +60,7 @@ target_compile_options(walkin_reconstruct PRIVATE -Wall -Wextra)
 
 add_library(walkin_colmap SHARED jni.cc)
 target_link_libraries(walkin_colmap PRIVATE walkin_reconstruct)
-# The static C++ runtime and OpenMP stay inside the library, and only the JNI entry points are exported.
+# The static C++ runtime stays inside the library, and only the JNI entry points are exported.
 target_link_options(walkin_colmap PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL
     -Wl,-z,max-page-size=16384 -s)
 
