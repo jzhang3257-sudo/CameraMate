@@ -87,6 +87,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             strokeCap = android.graphics.Paint.Cap.ROUND
             strokeJoin = android.graphics.Paint.Join.ROUND
         }
+        private val arrow = android.graphics.Path()
 
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
@@ -96,7 +97,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             val halfHeight = 3.5f * resources.displayMetrics.density
             val outsideY = if (scoreDetailsExpanded) centerY - halfHeight else centerY + halfHeight
             val tipY = if (scoreDetailsExpanded) centerY + halfHeight else centerY - halfHeight
-            val arrow = android.graphics.Path().apply {
+            arrow.apply {
+                reset()
                 moveTo(centerX - halfWidth, outsideY)
                 lineTo(centerX, tipY)
                 lineTo(centerX + halfWidth, outsideY)
@@ -698,7 +700,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val notice = if (model.imported) {
             "This photo stays in your library unless you choose to save an edit."
         } else {
-            "This photo is kept only on this screen until you save it."
+            "Not in Photos yet. It stays in CameraMate until you save it or leave the app."
         }
         page.addView(
             label(notice, 11).apply {
@@ -1270,11 +1272,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     private fun divider() = android.view.View(context).apply { setBackgroundColor(CameraPalette.outline) }
 
-    private fun unavailable(name: String) {
-        AlertDialog.Builder(context).setMessage("$name is not available yet.")
-            .setPositiveButton(android.R.string.ok, null).show()
-    }
-
     fun showPhotoFeedback(
         score: edu.wisc.cameramate.domain.model.ShotScore,
         onBack: () -> Unit,
@@ -1444,7 +1441,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         renderAi(model, events)
         renderGuidanceModes(model, busy, events, live)
         renderQuickActions(model, busy, ready, live, events)
-        renderTabs(model, busy, events, hasPhoto, hasEdit, live)
+        tabs.removeAllViews()
+        tabs.visibility = GONE
         updateLayout(body.orientation == HORIZONTAL)
         actionPager.removeAllViews()
         when {
@@ -1994,11 +1992,15 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             },
             FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(12) }
         )
+        addPhotoThumb(model, events)
         quickActions.addView(
             FrameLayout(context).apply {
                 contentDescription = if (ready) "Take photo" else "Enable camera"
                 isFocusable = true
-                setOnClickListener { events.capture() }
+                setOnClickListener {
+                    performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    events.capture()
+                }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.BLACK)
@@ -2024,6 +2026,54 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             ).apply { isEnabled = ready },
             FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) }
         )
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    private var thumbKey: String? = null
+    private var thumbBitmap: Bitmap? = null
+    private var thumbView: ImageView? = null
+
+    /** The photo just left with Back or Retake stays one tap away, like the thumbnail of a camera app (T-36). */
+    private fun addPhotoThumb(model: SessionViewModel, events: Events) {
+        val pending = model.original
+        val shown = pending ?: model.recentPhoto ?: return
+        quickActions.addView(
+            photoThumb(shown) { if (pending != null) events.compare(model.showAdjusted) else events.resume() },
+            FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(70) }
+        )
+    }
+
+    /** A small rounded thumbnail of [file]; it is decoded once off the main thread and reused across redraws. */
+    private fun photoThumb(file: java.io.File, open: () -> Unit): ImageView = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        contentDescription = context.getString(R.string.open_last_photo)
+        background = GradientDrawable().apply {
+            setColor(CameraPalette.control)
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(2), Color.WHITE)
+        }
+        clipToOutline = true
+        setPadding(dp(2), dp(2), dp(2), dp(2))
+        setOnClickListener {
+            performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+            open()
+        }
+        thumbView = this
+        val key = "${file.absolutePath}:${file.lastModified()}"
+        if (key == thumbKey) {
+            setImageBitmap(thumbBitmap)
+            return@apply
+        }
+        val side = dp(96)
+        Thread {
+            val bitmap = runCatching { android.media.ThumbnailUtils.createImageThumbnail(file, android.util.Size(side, side), null) }.getOrNull()
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (bitmap == null) return@post
+                thumbKey = key
+                thumbBitmap = bitmap
+                thumbView?.takeIf { it.isAttachedToWindow }?.setImageBitmap(bitmap)
+            }
+        }.apply { name = "PhotoThumb" }.start()
     }
 
     /* Generated with the assistance of Anthropic Claude */
@@ -2059,11 +2109,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         action(context.getString(label), false, click).isEnabled = ready
     }
 
-    private fun renderTabs(model: SessionViewModel, busy: Boolean, events: Events, hasPhoto: Boolean, hasEdit: Boolean, live: Boolean) {
-        tabs.removeAllViews()
-        tabs.visibility = GONE
-    }
-
     private fun resultActions(model: SessionViewModel, hasEdit: Boolean, events: Events) {
         action(
             context.getString(
@@ -2089,9 +2134,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         if (!hasEdit && !model.savedOriginal) action("Save original", false, events.save)
     }
 
-    private fun tab(text: String, selected: Boolean, busy: Boolean, click: () -> Unit) {
-        tabs.addView(button(text, selected, click).apply { isEnabled = !busy }, LayoutParams(0, -1, 1f))
-    }
     private fun action(text: String, primary: Boolean, click: () -> Unit) = button(text, primary, click).also {
         actionPager.addView(it, FrameLayout.LayoutParams(-1, -1))
     }

@@ -251,7 +251,6 @@ class MainActivity : ComponentActivity() {
                             session.cancelBeautify()
                             render()
                         }
-                        session.beautifyStarted && session.original != null && !session.saving -> nextPhoto(false)
                         session.enhancementStarted && session.expandedPhoto -> {
                             session.expandedPhoto = false
                             render()
@@ -260,9 +259,9 @@ class MainActivity : ComponentActivity() {
                             session.cancelEnhancement()
                             render()
                         }
-                        session.enhancementStarted && session.original != null && !session.saving -> nextPhoto(false)
                         session.saving -> Unit
-                        // The photo page is redrawn while a photo is shown, so Back leaves it the way its ‹ does.
+                        // The photo page and its AI edit pages are redrawn while a photo is shown, so Back leaves them
+                        // the way their ‹ does: the photo and its edits stay, behind the thumbnail by the shutter (T-36).
                         screen.isPhotoPage -> returnToCamera()
                         screen.isPageOpen -> closePage()
                         screen.closeOverlay() -> render()
@@ -273,17 +272,28 @@ class MainActivity : ComponentActivity() {
                             session.message = getString(R.string.score_cancelled)
                             render()
                         }
-                        session.original != null -> nextPhoto(false)
+                        session.original != null && !session.liveResult -> returnToCamera()
+                        session.photoUnsaved -> confirmLeave()
                         else -> finish()
                     }
                 }
             }
         )
+        pruneShots()
         render()
         if (!getPreferences(MODE_PRIVATE).getBoolean("welcomeSeen", false)) {
             screen.showWelcome(::completeWelcome, ::completeWelcome)
         } else if (!hasPermission() && !session.enhancementStarted && !session.beautifyStarted) {
             showPermissionPage()
+        }
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Once no CameraMate screen is visible, the on-device AI model is let go; the next tip loads it again (T-36). */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            lifecycleScope.launch { GemmaExplainers.release() }
         }
     }
 
@@ -581,6 +591,21 @@ class MainActivity : ComponentActivity() {
             if (session.liveGuidancePaused) R.string.guidance_paused_status else R.string.guidance_live_status
         )
         if (!session.liveGuidancePaused && ready) scoreCurrent() else render()
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** Back on the camera with a photo that was never saved: the app storage copy goes when the app closes (T-36). */
+    private fun confirmLeave() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.leave_unsaved_title)
+            .setMessage(R.string.leave_unsaved_message)
+            .setNegativeButton(R.string.leave_unsaved_stay, null)
+            .setNeutralButton(R.string.leave_unsaved_open) { _, _ ->
+                session.liveResult = false
+                render()
+            }
+            .setPositiveButton(R.string.leave_unsaved_leave) { _, _ -> finish() }
+            .show()
     }
 
     private fun returnToCamera() {
@@ -988,6 +1013,19 @@ class MainActivity : ComponentActivity() {
             "Photo ready. It stays in app storage until you save it to Photos."
         }
         photoPreview.clear()
+        pruneShots()
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * Deletes the working copies under shots/ that can no longer be opened: every photo but the one on screen and
+     * the one behind the thumbnail, with their AI edits. Saved photos are already in Photos (T-36).
+     */
+    private fun pruneShots() {
+        val keep = listOfNotNull(session.directory, session.recentPhoto?.parentFile).map { it.canonicalPath }.toSet()
+        // Listed now, so a photo being taken after this call is never part of the cleanup.
+        val stale = File(filesDir, "shots").listFiles()?.filter { it.isDirectory && it.canonicalPath !in keep }.orEmpty()
+        if (stale.isNotEmpty()) lifecycleScope.launch(Dispatchers.IO) { stale.forEach { it.deleteRecursively() } }
     }
 
     @Suppress("ComplexCondition")
@@ -1046,14 +1084,6 @@ class MainActivity : ComponentActivity() {
         if (busy || session.saving || session.enhancing || session.beautifying || session.shotPath == null) return
         cancelScoring()
         session.beautifyWithFal(FalBeautifyClient(), FaceDetectors.get(this))
-        render()
-    }
-
-    @Suppress("ComplexCondition")
-    private fun startBeautify() {
-        if (busy || session.saving || session.enhancing || session.beautifying || session.shotPath == null) return
-        cancelScoring()
-        session.beautify(FaceDetectors.get(this))
         render()
     }
 

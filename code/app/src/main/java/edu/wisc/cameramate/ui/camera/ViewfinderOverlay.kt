@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
 import edu.wisc.cameramate.R
@@ -80,6 +81,9 @@ class ViewfinderOverlay(context: Context) : View(context) {
     fun playZoomIn(box: NormalizedBox, message: String) {
         guide.zoomIn(box, message)
         invalidate()
+        // T-36: a tick when the zoom lands on the box and the frame lights up.
+        removeCallbacks(zoomLanded)
+        postDelayed(zoomLanded, ComposeGuideDrawer.ZOOM_MS)
     }
 
     /** Keeps the guide's pill off [area], the film chip in view pixels, or null when no chip is shown (T-34). */
@@ -121,6 +125,12 @@ class ViewfinderOverlay(context: Context) : View(context) {
         if (value !== target) {
             shiftX = 0.0
             shiftY = 0.0
+            approach = null
+            // T-36: a light tap and a short pulse say a new Better frame box has appeared.
+            if (value != null) {
+                performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                guide.boxAppeared()
+            }
         }
         if (value !== target) centredHold.reset(value == null || TargetTracking.centred(value))
         target = value
@@ -161,10 +171,14 @@ class ViewfinderOverlay(context: Context) : View(context) {
         checkAligned()
     }
 
+    /** The last [ComposeGuide.Approach] stage reached for the current box, so each stage ticks once (T-36). */
+    private var approach: ComposeGuide.Approach? = null
+
     /** Fires [onAligned] the first time the cross reaches the ring of this box (T-35). */
     private fun checkAligned() {
         val box = target ?: return
         val shown = shownTarget() ?: return
+        noteApproach(shown)
         if (alignedTarget === box) {
             // Lined up before, then wandered off: show the ring and arrows again.
             if (ComposeGuide.drifted(shown)) alignedTarget = null
@@ -172,10 +186,28 @@ class ViewfinderOverlay(context: Context) : View(context) {
         }
         if (!ComposeGuide.aligned(shown)) return
         alignedTarget = box
-        performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        performHapticFeedback(confirmHaptic)
         guide.collapseRing()
         post { onAligned?.invoke(shown) }
     }
+
+    /**
+     * T-36: a tick and a ring pulse when the box comes into view and again when the cross gets close, so the user
+     * feels they are turning the right way. Moving back does not tick; reaching a stage again after leaving does.
+     */
+    private fun noteApproach(shown: NormalizedBox) {
+        val stage = ComposeGuide.approach(shown)
+        val last = approach
+        approach = stage
+        if (last == null || stage.ordinal <= last.ordinal) return
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        guide.pulseRing()
+    }
+
+    private val zoomLanded = Runnable { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+
+    private val confirmHaptic =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
 
     /**
      * T-38: which way to turn ("← Turn left · ↑ Tilt up") under the cross, until the box is centred. The arrows
