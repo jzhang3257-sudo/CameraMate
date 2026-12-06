@@ -136,8 +136,10 @@ Copy-Item -LiteralPath $vocabTree -Destination (Join-Path $assets 'vocab_tree_fl
 $colmap = "$sources/colmap"
 if (-not (Test-Path -LiteralPath "$colmap/.git")) {
     Invoke-Checked git @('init', '-q', $colmap)
-    Invoke-Checked git @('-C', $colmap, 'config', 'core.autocrlf', 'false')
 }
+Invoke-Checked git @('-C', $colmap, 'config', 'core.autocrlf', 'false')
+# COLMAP's generated CUDA kernels have paths past 260 characters under a deep checkout.
+Invoke-Checked git @('-C', $colmap, 'config', 'core.longpaths', 'true')
 if (-not (Test-Git @('-C', $colmap, 'cat-file', '-e', "${colmapRevision}^{commit}"))) {
     Invoke-Checked git @('-C', $colmap, 'fetch', '-q', '--depth=1', 'https://github.com/colmap/colmap.git', "refs/tags/$colmapTag")
 }
