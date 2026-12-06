@@ -156,7 +156,6 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var photoComparison: edu.wisc.cameramate.ui.photo.PhotoComparison
     private lateinit var beautifyComparison: BeautifyComparison
-    private var strengthJob: Job? = null
 
     private lateinit var photoPreview: PhotoPreview
     private val pickPhoto = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -251,17 +250,14 @@ class MainActivity : ComponentActivity() {
                             session.cancelBeautify()
                             render()
                         }
-                        session.enhancementStarted && session.expandedPhoto -> {
-                            session.expandedPhoto = false
-                            render()
-                        }
                         session.enhancing -> {
                             session.cancelEnhancement()
                             render()
                         }
+                        session.enhancementStarted && !session.liveResult && session.original != null && !session.saving ->
+                            closeEnhancement()
                         session.saving -> Unit
-                        // The photo page and its AI edit pages are redrawn while a photo is shown, so Back leaves them
-                        // the way their ‹ does: the photo and its edits stay, behind the thumbnail by the shutter (T-36).
+                        // Photo pages that return to the camera keep their edit behind the thumbnail (T-36).
                         screen.isPhotoPage -> returnToCamera()
                         screen.isPageOpen -> closePage()
                         screen.closeOverlay() -> render()
@@ -339,7 +335,6 @@ class MainActivity : ComponentActivity() {
         if (busy) session.message = "Paused. Your photo and previous edit are safe. Try again when ready."
         stopTapFocus()
         work?.cancel()
-        strengthJob?.cancel()
         cancelScoring()
         binding?.cancel()
         photoPreview.clear()
@@ -432,7 +427,6 @@ class MainActivity : ComponentActivity() {
                     render()
                 },
                 choose = { choosePhoto() }, enhance = ::enhance, beautify = ::beautify,
-                beautifyStrength = ::applyBeautifyStrength,
                 compare = { adjusted ->
                     if (session.liveResult || session.showAdjusted != adjusted) {
                         cancelScoring()
@@ -443,7 +437,8 @@ class MainActivity : ComponentActivity() {
                     render()
                 },
                 live = ::returnToCamera, save = ::savePhoto,
-                next = { nextPhoto(session.imported && !session.enhancementStarted) }, resume = ::resumePhoto, cancel = ::cancelWork, reset = ::resetCamera,
+                next = { nextPhoto(session.imported && !session.enhancementStarted) }, resume = ::resumePhoto, cancel = ::cancelWork,
+                closeEnhancement = ::closeEnhancement, reset = ::resetCamera,
                 fix = ::fixCamera,
                 guideZoom = ::guideZoom,
                 explain = ::onAiAction,
@@ -470,10 +465,7 @@ class MainActivity : ComponentActivity() {
             session.hasVariants && !session.liveResult && started -> {
                 photoPreview.clear()
                 beautifyComparison.clear()
-                photoComparison.show(session, ::render) {
-                    session.validateRestoredEnhancement()
-                    session.message = getString(R.string.enhance_error)
-                }
+                photoComparison.show(session, { screen.updateEnhancementSave(session) }, session::rejectEnhancementPreview)
             }
             else -> {
                 photoComparison.clear()
@@ -612,7 +604,6 @@ class MainActivity : ComponentActivity() {
         if (busy || session.saving) return
         session.cancelEnhancement()
         session.cancelBeautify()
-        strengthJob?.cancel()
         cancelScoring()
         session.liveResult = true
         session.shotScore = null
@@ -1070,32 +1061,21 @@ class MainActivity : ComponentActivity() {
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.beautify_switch_beautify) { _, _ ->
                     session.clearEnhancementPreview()
-                    startBeautifyWithAdvice()
+                    startFalBeautify()
                 }
                 .show()
         } else if (session.hasBeautify) {
             render()
         } else {
-            startBeautifyWithAdvice()
+            startFalBeautify()
         }
     }
 
-    private fun startBeautifyWithAdvice() {
+    private fun startFalBeautify() {
         if (busy || session.saving || session.enhancing || session.beautifying || session.shotPath == null) return
         cancelScoring()
-        session.beautifyWithFal(FalBeautifyClient(), FaceDetectors.get(this))
+        session.beautifyWithFal(FalBeautifyClient())
         render()
-    }
-
-    /** Debounces the Natural/Balanced/Strong switch so one selection renders one preview. */
-    private fun applyBeautifyStrength(strength: Float) {
-        if (session.saving || session.beautifying) return
-        strengthJob?.cancel()
-        strengthJob = lifecycleScope.launch {
-            delay(250)
-            session.applyBeautifyStrength(FaceDetectors.get(this@MainActivity), strength)
-            render()
-        }
     }
 
     private fun updateCameraState() {
@@ -1326,7 +1306,6 @@ class MainActivity : ComponentActivity() {
             choosePhoto()
             return
         }
-        strengthJob?.cancel()
         session.cancelBeautify()
         session.rememberPhoto()
         photoPreview.clear()
@@ -1381,6 +1360,12 @@ class MainActivity : ComponentActivity() {
                 render()
             }
         }
+    }
+
+    private fun closeEnhancement() {
+        if (session.saving) return
+        session.clearEnhancementPreview()
+        render()
     }
 
     private fun cancelWork() {

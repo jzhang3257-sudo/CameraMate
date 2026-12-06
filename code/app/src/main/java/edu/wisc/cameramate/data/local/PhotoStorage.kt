@@ -3,7 +3,6 @@ package edu.wisc.cameramate.data.local
 
 import android.content.ContentValues
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.content.Context
 import android.provider.MediaStore
 import edu.wisc.cameramate.data.ml.FaceDetector
@@ -103,53 +102,30 @@ object PhotoStorage {
         }
     }
 
-    /**
-     * Stores one fal Nano Banana result and blends it with the untouched preview. The cloud image
-     * is kept as `cloud.jpg`, so changing Natural/Balanced/Strong never calls the paid API again.
-     */
-    suspend fun prepareFalBeautify(
-        source: File,
-        cloud: ByteArray,
-        strength: Float,
-        detector: FaceDetector
-    ): File {
+    /** Stores the fal result byte for byte and prepares a separate comparison image. */
+    suspend fun prepareFalBeautify(source: File, cloud: ByteArray): File {
         val destination = File(source.parentFile, "edits/${UUID.randomUUID()}/beautify")
         return try {
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.IO) {
                 check(destination.mkdirs())
-                destination.resolve("cloud.jpg").writeBytes(cloud)
-                val cloudBitmap = BitmapFactory.decodeByteArray(cloud, 0, cloud.size)
-                    ?: throw IllegalStateException("AI Beautify returned an unreadable image.")
+                val result = destination.resolve("beautified.jpg")
+                result.writeBytes(cloud)
+                ImagePipeline.decode(result, 720).recycle()
                 val original = ImagePipeline.decode(source, 720)
-                val scaled = if (cloudBitmap.width == original.width && cloudBitmap.height == original.height) {
-                    cloudBitmap
-                } else {
-                    Bitmap.createScaledBitmap(cloudBitmap, original.width, original.height, true).also {
-                        cloudBitmap.recycle()
-                    }
-                }
-                val blended = blend(original, scaled, strength)
-                scaled.recycle()
                 try {
                     destination.resolve("original.jpg").outputStream().use {
                         check(original.compress(Bitmap.CompressFormat.JPEG, 93, it))
                     }
-                    destination.resolve("beautified.jpg").outputStream().use {
-                        check(blended.compress(Bitmap.CompressFormat.JPEG, 93, it))
-                    }
-                    val detection = detector.detect(original)
-                    val plan = BeautifyPlan(
-                        strength = strength.toDouble(),
-                        faces = detection.faces.map { it.box },
-                        detector = detection.detector,
-                        algorithm = BeautifyPlan.FAL_ALGORITHM,
-                        originalPreserved = true
-                    )
-                    destination.resolve("beautify.json").writeText(plan.toJson().toString())
                 } finally {
                     original.recycle()
-                    blended.recycle()
                 }
+                val plan = BeautifyPlan(
+                    strength = 1.0,
+                    faces = emptyList(),
+                    detector = "none",
+                    algorithm = BeautifyPlan.FAL_ALGORITHM
+                )
+                destination.resolve("beautify.json").writeText(plan.toJson().toString())
                 destination
             }
         } catch (e: Exception) {
@@ -158,32 +134,16 @@ object PhotoStorage {
         }
     }
 
-    private fun blend(original: Bitmap, cloud: Bitmap, strength: Float): Bitmap {
-        val width = original.width
-        val height = original.height
-        val before = IntArray(width * height)
-        val after = IntArray(width * height)
-        original.getPixels(before, 0, width, 0, 0, width, height)
-        cloud.getPixels(after, 0, width, 0, 0, width, height)
-        val amount = strength.coerceIn(0f, 1f)
-        val output = IntArray(before.size) { index ->
-            val a = before[index]
-            val b = after[index]
-            fun mix(shift: Int): Int {
-                val x = (a shr shift) and 0xFF
-                val y = (b shr shift) and 0xFF
-                return (x + (y - x) * amount).toInt().coerceIn(0, 255)
-            }
-            (0xFF shl 24) or (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
-        }
-        return Bitmap.createBitmap(output, width, height, Bitmap.Config.ARGB_8888)
+    fun beautifyResultFile(directory: File): File {
+        // Earlier fal edits kept the unmodified result beside the blended preview.
+        val cloudFile = directory.resolve("cloud.jpg")
+        return if (cloudFile.isFile) cloudFile else directory.resolve("beautified.jpg")
     }
 
-    /** Renders the current strength at 2048 and commits it atomically for an explicit save. */
+    /** Returns the fal result directly, or renders an older local edit for saving. */
     suspend fun renderBeautifyFull(source: File, directory: File, detector: FaceDetector): File = withContext(Dispatchers.Default) {
         val plan = BeautifyPlan.parse(directory.resolve("beautify.json").readText())
-        val cloudFile = directory.resolve("cloud.jpg")
-        if (cloudFile.isFile) return@withContext renderFalFull(source, plan, cloudFile, directory)
+        if (plan.algorithm == BeautifyPlan.FAL_ALGORITHM) return@withContext beautifyResultFile(directory)
         val adviceFile = directory.resolve("advice.json")
         val advice = if (adviceFile.isFile) BeautifyAdvice.parse(adviceFile.readText()) else null
         val output = directory.resolve("beautified-full.jpg")
@@ -203,35 +163,6 @@ object PhotoStorage {
             if (output.exists()) check(output.delete()) { "Could not replace the previous beauty result." }
             check(pending.renameTo(output)) { "Could not commit the full beauty result." }
             output
-        } finally {
-            pending.delete()
-        }
-    }
-
-    private fun renderFalFull(source: File, plan: BeautifyPlan, cloudFile: File, directory: File): File {
-        val output = directory.resolve("beautified-full.jpg")
-        val pending = directory.resolve("beautified-full-pending.jpg")
-        try {
-            val original = ImagePipeline.decode(source, 2048)
-            val cloudBitmap = BitmapFactory.decodeFile(cloudFile.absolutePath)
-                ?: throw IllegalStateException("The saved AI Beauty result is unreadable.")
-            val scaled = Bitmap.createScaledBitmap(cloudBitmap, original.width, original.height, true)
-            cloudBitmap.recycle()
-            val blended = blend(original, scaled, plan.strength.toFloat())
-            scaled.recycle()
-            original.recycle()
-            try {
-                pending.outputStream().use {
-                    check(blended.compress(Bitmap.CompressFormat.JPEG, 93, it)) {
-                        "Could not save the full beauty result."
-                    }
-                }
-            } finally {
-                blended.recycle()
-            }
-            if (output.exists()) check(output.delete()) { "Could not replace the previous beauty result." }
-            check(pending.renameTo(output)) { "Could not commit the full beauty result." }
-            return output
         } finally {
             pending.delete()
         }

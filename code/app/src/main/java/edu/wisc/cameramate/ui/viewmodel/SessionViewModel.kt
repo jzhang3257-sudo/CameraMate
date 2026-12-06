@@ -34,7 +34,6 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     val beautifyState = beautifyMutable.asStateFlow()
     private var beautifyJob: Job? = null
     private var beautifyGeneration = 0L
-    private var beautifyPreviousStrength: Float? = null
     var enhancementStarted: Boolean
         get() = savedState["enhancementStarted"] ?: false
         private set(value) {
@@ -50,16 +49,6 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         private set(value) {
             savedState["selectedStyle"] = value
         }
-    var expandedPhoto: Boolean
-        get() = savedState["expandedPhoto"] ?: false
-        set(value) {
-            savedState["expandedPhoto"] = value
-        }
-    var comparisonScroll: Int
-        get() = savedState["comparisonScroll"] ?: 0
-        set(value) {
-            savedState["comparisonScroll"] = value
-        }
     private var savedStyles: String
         get() = savedState["savedStyles"] ?: ""
         set(value) {
@@ -73,19 +62,23 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     fun selectVariant(style: String) {
         if (saving || style !in EnhancementRules.styles + "original") return
         selectedStyle = style
-        expandedPhoto = true
     }
     fun validateRestoredEnhancement() {
         if (enhancing) return
         if (enhancementStarted && (original == null || !hasVariants)) {
             variantsPath = null
             selectedStyle = "original"
-            expandedPhoto = false
             enhancementMutable.value = EnhancementStatus.ERROR
         } else if (hasVariants && enhancementMutable.value == EnhancementStatus.IDLE) {
             enhancementMutable.value = EnhancementStatus.READY
         }
     }
+    fun rejectEnhancementPreview() {
+        variantsPath = null
+        selectedStyle = "original"
+        enhancementMutable.value = EnhancementStatus.ERROR
+    }
+
     var beautifyStarted: Boolean
         get() = savedState["beautifyStarted"] ?: false
         private set(value) {
@@ -147,7 +140,7 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     fun beautify(detector: FaceDetector, strength: Float = beautifyStrength) {
         val source = original ?: return
         if (enhancing || saving || beautifying || hasVariants || hasBeautify) return
-        startBeautify(source, detector, strength, replace = false)
+        startBeautify(source, detector, strength)
     }
 
     /** Uploads one preview for an AI region plan, then renders the plan locally. */
@@ -193,13 +186,12 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
 
     /** Uploads one preview to fal Nano Banana and stores the returned beauty image locally. */
     @Suppress("ComplexCondition")
-    fun beautifyWithFal(client: FalBeautifyClient, detector: FaceDetector, strength: Float = beautifyStrength) {
+    fun beautifyWithFal(client: FalBeautifyClient) {
         val source = original ?: return
         if (enhancing || saving || beautifying || hasVariants || hasBeautify) return
         val token = ++beautifyGeneration
         val path = shotPath
         beautifyStarted = true
-        beautifyStrength = strength
         beautifyExpanded = false
         savedBeautified = false
         beautifyMutable.value = BeautifyStatus.LOADING
@@ -208,14 +200,11 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
             try {
                 val jpeg = withContext(kotlinx.coroutines.Dispatchers.IO) { ImagePipeline.encodeJpegForAnalysis(source) }
                 val cloud = client.beautify(jpeg)
-                prepared = PhotoStorage.prepareFalBeautify(source, cloud, strength, detector)
+                prepared = PhotoStorage.prepareFalBeautify(source, cloud)
                 ensureActive()
                 if (beautifyGeneration != token || shotPath != path) return@launch
                 val committed = checkNotNull(prepared)
                 beautifyPath = committed.absolutePath
-                val plan = BeautifyPlan.parse(File(committed, "beautify.json").readText())
-                beautifyFaceCount = plan.faces.size
-                beautifyStrength = plan.strength.toFloat()
                 prepared = null
                 beautifyMutable.value = BeautifyStatus.READY
             } catch (e: CancellationException) {
@@ -232,38 +221,11 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         }
     }
 
-    /** Re-renders the preview at a new strength after a short UI debounce. */
-    fun applyBeautifyStrength(detector: FaceDetector, strength: Float) {
-        val source = original ?: return
-        beautifyStrength = strength
-        if (saving || beautifying || !hasBeautify) return
-        val directory = beautifyPath
-        val cloud = directory?.let { path ->
-            val file = File(path, "cloud.jpg")
-            if (file.isFile) file.readBytes() else null
-        }
-        val advice = if (cloud == null) {
-            directory?.let { path ->
-                val file = File(path, "advice.json")
-                if (file.isFile) runCatching { BeautifyAdvice.parse(file.readText()) }.getOrNull() else null
-            }
-        } else {
-            null
-        }
-        startBeautify(source, detector, strength, replace = true, advice = advice, cloud = cloud)
-    }
-
     private fun startBeautify(
         source: File,
         detector: FaceDetector,
-        strength: Float,
-        replace: Boolean,
-        advice: BeautifyAdvice? = null,
-        cloud: ByteArray? = null
+        strength: Float
     ) {
-        val previousPath = if (replace) beautifyPath else null
-        val previousStrength = beautifyStrength
-        beautifyPreviousStrength = if (replace) previousStrength else null
         val token = ++beautifyGeneration
         val path = shotPath
         beautifyStarted = true
@@ -274,11 +236,7 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         beautifyJob = viewModelScope.launch {
             var prepared: File? = null
             try {
-                prepared = if (cloud != null) {
-                    PhotoStorage.prepareFalBeautify(source, cloud, strength, detector)
-                } else {
-                    PhotoStorage.prepareBeautify(source, strength, detector, advice)
-                }
+                prepared = PhotoStorage.prepareBeautify(source, strength, detector)
                 ensureActive()
                 if (beautifyGeneration != token || shotPath != path) return@launch
                 val committed = checkNotNull(prepared)
@@ -286,22 +244,14 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
                 val plan = BeautifyPlan.parse(File(committed, "beautify.json").readText())
                 beautifyFaceCount = plan.faces.size
                 beautifyStrength = plan.strength.toFloat()
-                beautifyPreviousStrength = null
                 prepared = null
-                if (previousPath != null && previousPath != committed.absolutePath) File(previousPath).deleteRecursively()
                 beautifyMutable.value = BeautifyStatus.READY
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 android.util.Log.e("CameraMateBeautify", "Beautify failed", e)
                 if (beautifyGeneration == token && shotPath == path) {
-                    if (previousPath != null && hasBeautify) {
-                        beautifyStrength = previousStrength
-                        beautifyPreviousStrength = null
-                        beautifyMutable.value = BeautifyStatus.READY
-                    } else {
-                        beautifyMutable.value = BeautifyStatus.ERROR
-                    }
+                    beautifyMutable.value = BeautifyStatus.ERROR
                 }
             } finally {
                 prepared?.deleteRecursively()
@@ -314,10 +264,7 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         beautifyJob?.cancel()
         beautifyJob = null
         if (beautifying) {
-            val previousStrength = beautifyPreviousStrength
-            beautifyPreviousStrength = null
             if (hasBeautify) {
-                if (previousStrength != null) beautifyStrength = previousStrength
                 beautifyMutable.value = BeautifyStatus.READY
             } else {
                 beautifyMutable.value = BeautifyStatus.CANCELLED
@@ -334,7 +281,6 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         beautifyExpanded = false
         savedBeautified = false
         beautifyFaceCount = 0
-        beautifyPreviousStrength = null
         beautifyMutable.value = BeautifyStatus.IDLE
     }
 
@@ -397,9 +343,7 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
                 if (generation != token || shotPath != path) return@launch
                 variantsPath = checkNotNull(prepared).absolutePath
                 prepared = null
-                selectedStyle = "original"
-                expandedPhoto = false
-                comparisonScroll = 0
+                selectedStyle = EnhancementRules.styles.first()
                 enhancementMutable.value = EnhancementStatus.READY
             } catch (e: CancellationException) {
                 throw e
@@ -422,8 +366,6 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         variantsPath = null
         enhancementStarted = false
         selectedStyle = "original"
-        expandedPhoto = false
-        comparisonScroll = 0
         savedStyles = ""
         enhancementMutable.value = EnhancementStatus.IDLE
     }

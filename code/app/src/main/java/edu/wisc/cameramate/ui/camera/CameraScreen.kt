@@ -52,6 +52,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         contentDescription = "Live camera preview"
     }
     val comparison = FrameLayout(context)
+    private var enhancementSaveButton: Button? = null
     val beautifyHost = FrameLayout(context)
     val photo = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
     private val heading = label("CameraMate", 18).apply {
@@ -614,6 +615,61 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         container.addView(PhotoTargetView(context, photo, box, context.getString(R.string.score_target_label)), FrameLayout.LayoutParams(-1, -1))
     }
 
+    private fun renderEnhancementEditor(model: SessionViewModel, events: Events) {
+        val toolbar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        val title = label(context.getString(R.string.photo_ai_enhance), 16).apply {
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+            ViewCompat.setAccessibilityHeading(this, true)
+        }
+        toolbar.addView(FrameLayout(context).apply {
+            addView(button(context.getString(android.R.string.cancel), false, events.closeEnhancement).apply {
+                background = null
+                minHeight = dp(48)
+                isEnabled = !model.saving
+            }, FrameLayout.LayoutParams(-2, -1, Gravity.START))
+        }, LayoutParams(0, dp(48), 1f))
+        toolbar.addView(title, LayoutParams(-2, dp(48)))
+        toolbar.addView(FrameLayout(context).apply {
+            val save = button("", true, events.save).apply { minHeight = dp(48) }
+            enhancementSaveButton = save
+            addView(save, FrameLayout.LayoutParams(-2, -1, Gravity.END))
+        }, LayoutParams(0, dp(48), 1f))
+        page.addView(toolbar, LayoutParams(-1, dp(48)).apply { bottomMargin = dp(8) })
+        updateEnhancementSave(model)
+
+        (comparison.parent as? ViewGroup)?.removeView(comparison)
+        page.addView(comparison, LayoutParams(-1, 0, 1f))
+        if (!model.saving && model.enhancementState.value == SessionViewModel.EnhancementStatus.SAVE_ERROR) {
+            page.addView(label(context.getString(R.string.enhance_save_error), 13).apply {
+                gravity = Gravity.CENTER
+                accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+            }, LayoutParams(-1, -2))
+        }
+    }
+
+    fun updateEnhancementSave(model: SessionViewModel) {
+        enhancementSaveButton?.apply {
+            setText(when {
+                model.saving -> R.string.enhance_saving
+                model.selectedSaved -> R.string.enhance_saved_short
+                else -> R.string.enhance_save_short
+            })
+            val style = when (model.selectedStyle) {
+                "natural" -> R.string.enhance_natural
+                "vivid" -> R.string.enhance_vivid
+                "cinematic" -> R.string.enhance_cinematic
+                else -> R.string.photo_original
+            }
+            contentDescription = when {
+                model.saving -> text
+                model.selectedSaved -> context.getString(R.string.enhance_saved)
+                else -> context.getString(R.string.enhance_save, context.getString(style))
+            }
+            isEnabled = !model.saving && !model.selectedSaved
+        }
+    }
+
     @Suppress("CyclomaticComplexMethod")
     private fun renderPhotoConfirmation(model: SessionViewModel, events: Events) {
         val editorTitle = when {
@@ -626,6 +682,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         openPage("Your photo")
         page.removeAllViews()
         page.setPadding(dp(8), dp(4), dp(8), dp(14))
+        enhancementSaveButton = null
+        if (!model.beautifyStarted && model.hasVariants) {
+            renderEnhancementEditor(model, events)
+            return
+        }
         val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(
             label("‹", 27).apply {
@@ -665,10 +726,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             model.beautifyStarted && model.hasBeautify -> {
                 (beautifyHost.parent as? ViewGroup)?.removeView(beautifyHost)
                 viewport.addView(beautifyHost, FrameLayout.LayoutParams(-1, -1))
-            }
-            model.hasVariants -> {
-                (comparison.parent as? ViewGroup)?.removeView(comparison)
-                viewport.addView(comparison, FrameLayout.LayoutParams(-1, -1))
             }
             else -> {
                 movePhotoTo(viewport)
@@ -769,49 +826,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             model.enhancementState.value == SessionViewModel.EnhancementStatus.ERROR -> R.string.enhance_error
             model.enhancementState.value == SessionViewModel.EnhancementStatus.CANCELLED -> R.string.enhance_cancelled
             model.enhancementState.value == SessionViewModel.EnhancementStatus.SAVE_ERROR -> R.string.enhance_save_error
-            else -> R.string.enhance_ready
+            else -> R.string.enhance_loading
         }
         controls.addView(label(context.getString(status), 14), LayoutParams(-1, -2))
-        val selected = context.getString(
-            when (model.selectedStyle) {
-                "natural" -> R.string.enhance_natural
-                "vivid" -> R.string.enhance_vivid
-                "cinematic" -> R.string.enhance_cinematic
-                else -> R.string.photo_original
-            }
-        )
-        val saveLabel = if (model.selectedSaved) {
-            context.getString(R.string.enhance_saved)
-        } else {
-            context.getString(R.string.enhance_save, selected)
-        }
-        controls.addView(
-            button(saveLabel, true, events.save).apply {
-                isEnabled = !model.saving && !model.enhancing && !model.selectedSaved
-            },
-            LayoutParams(-1, -2)
-        )
-        if (!model.hasVariants) {
-            controls.addView(
-                button(
-                    context.getString(if (model.enhancing) R.string.enhance_cancel else R.string.enhance_retry),
-                    false,
-                    if (model.enhancing) events.cancel else events.enhance
-                ).apply { isEnabled = !model.saving }
-            )
-        } else {
-            controls.addView(
-                button(context.getString(R.string.enhance_details), false) {
-                    val details = runCatching {
-                        edu.wisc.cameramate.domain.model.EnhancementSet.parse(
-                            java.io.File(model.variantsPath, "variants.json").readText()
-                        )
-                    }
-                        .getOrNull()?.variants?.joinToString("\n\n") { "${it.style.replaceFirstChar(Char::uppercase)}: ${it.reason}" }.orEmpty()
-                    AlertDialog.Builder(context).setMessage(details).setPositiveButton(android.R.string.ok, null).show()
-                }
-            )
-        }
+        val pendingAction = if (model.enhancing) R.string.enhance_cancel else R.string.enhance_retry
+        controls.addView(button(
+            context.getString(pendingAction), false, if (model.enhancing) events.cancel else events.enhance
+        ).apply { isEnabled = !model.saving })
         controls.addView(button(context.getString(R.string.photo_ai_beautify), false, events.beautify).apply {
             isEnabled = !model.saving && !model.hasBeautify && !model.beautifying
         })
@@ -838,14 +859,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             controls.addView(label(model.message, 11).apply { setTextColor(CameraPalette.accent) }, LayoutParams(-1, -2))
         }
         if (model.hasBeautify && !model.beautifying) {
-            controls.addView(strengthRow(model, events), LayoutParams(-1, -2))
-            val faces = when (model.beautifyFaceCount) {
-                0 -> context.getString(R.string.beautify_no_face)
-                1 -> context.getString(R.string.beautify_one_face)
-                else -> context.getString(R.string.beautify_faces, model.beautifyFaceCount)
-            }
             controls.addView(
-                label("$faces · ${context.getString(R.string.beautify_privacy)}", 10).apply {
+                label(context.getString(R.string.beautify_privacy), 10).apply {
                     gravity = Gravity.CENTER
                     setTextColor(CameraPalette.muted)
                 },
@@ -885,34 +900,6 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 .apply { isEnabled = !model.saving && !model.beautifying },
             LayoutParams(-1, -2)
         )
-    }
-
-    private fun strengthRow(model: SessionViewModel, events: Events): LinearLayout {
-        val row = LinearLayout(context).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            contentDescription = context.getString(R.string.beautify_strength)
-        }
-        val options = listOf(
-            R.string.beautify_natural to 0.55f,
-            R.string.beautify_balanced to 0.75f,
-            R.string.beautify_strong to 0.95f
-        )
-        for ((index, option) in options.withIndex()) {
-            val selected = kotlin.math.abs(model.beautifyStrength - option.second) < 0.01f
-            row.addView(
-                button(context.getString(option.first), selected) {
-                    events.beautifyStrength(option.second)
-                }.apply {
-                    textSize = 12f
-                    isEnabled = !model.saving && !model.beautifying
-                },
-                LayoutParams(0, -2, 1f).apply {
-                    if (index > 0) leftMargin = dp(4)
-                    if (index < options.lastIndex) rightMargin = dp(4)
-                }
-            )
-        }
-        return row
     }
 
     private fun editPair(model: SessionViewModel, events: Events): LinearLayout = LinearLayout(context).apply {
@@ -2180,13 +2167,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val choose: () -> Unit,
         val enhance: () -> Unit,
         val beautify: () -> Unit,
-        val beautifyStrength: (Float) -> Unit,
         val compare: (Boolean) -> Unit,
         val live: () -> Unit,
         val save: () -> Unit,
         val next: () -> Unit,
         val resume: () -> Unit,
         val cancel: () -> Unit,
+        val closeEnhancement: () -> Unit,
         val reset: () -> Unit,
         val fix: () -> Unit,
         /** T-35: zooms in to the Better frame box in small steps once the guide has lined it up. */
