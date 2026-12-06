@@ -1,0 +1,3769 @@
+diff --git a/crates/brush-app/src/lib.rs b/crates/brush-app/src/lib.rs
+index e743c32..5d8fc8c 100644
+--- a/crates/brush-app/src/lib.rs
++++ b/crates/brush-app/src/lib.rs
+@@ -1,10 +1,9 @@
+ #![recursion_limit = "256"]
+ #![cfg(target_os = "android")]
+ 
+-use brush_ui::UiMode;
+ use brush_ui::app::App;
+ use brush_ui::ui_process::UiProcess;
+-use jni::sys::{JNI_VERSION_1_6, jint};
++use jni::sys::{JNI_FALSE, JNI_TRUE, JNI_VERSION_1_6, jboolean, jint};
+ use std::os::raw::c_void;
+ use std::sync::Arc;
+ 
+@@ -16,11 +15,31 @@ pub extern "system" fn JNI_OnLoad(vm: jni::JavaVM, _: *mut c_void) -> jint {
+     JNI_VERSION_1_6
+ }
+ 
++/// System back: true when Walk In handled it on its own screens.
++#[allow(non_snake_case)]
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_com_splats_app_WalkInActivity_nativeBack(
++    _env: jni::JNIEnv,
++    _class: jni::objects::JClass,
++) -> jboolean {
++    if brush_ui::walk_shell::on_system_back() { JNI_TRUE } else { JNI_FALSE }
++}
++
+ #[unsafe(no_mangle)]
+ fn android_main(app: winit::platform::android::activity::AndroidApp) {
+     let context = Arc::new(UiProcess::new());
+ 
+-    let wgpu_options = brush_ui::create_egui_options();
++    if let Some(folder) = app.internal_data_path() {
++        brush_ui::walk_shell::set_data_dir(folder);
++    }
++    let mut wgpu_options = brush_ui::create_egui_options();
++    if let eframe::egui_wgpu::WgpuSetup::CreateNew(config) = &mut wgpu_options.wgpu_setup {
++        config.instance_descriptor.backends = wgpu::Backends::VULKAN;
++        if android_emulator() {
++            // The Android Emulator intentionally reports no Vulkan conformance version.
++            config.instance_descriptor.flags.insert(wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
++        }
++    }
+     let runtime = tokio::runtime::Builder::new_multi_thread()
+         .enable_all()
+         .build()
+@@ -44,3 +63,13 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
+         .unwrap();
+     });
+ }
++
++fn android_emulator() -> bool {
++    unsafe extern "C" {
++        fn __system_property_get(name: *const std::ffi::c_char, value: *mut std::ffi::c_char) -> std::ffi::c_int;
++    }
++    let mut value = [0 as std::ffi::c_char; 92];
++    // The Android property API writes a NUL-terminated value of at most PROP_VALUE_MAX bytes.
++    let length = unsafe { __system_property_get(c"ro.kernel.qemu".as_ptr(), value.as_mut_ptr()) };
++    length == 1 && value[0] == b'1' as std::ffi::c_char
++}
+diff --git a/crates/brush-prefix-sum/src/shaders/prefix_sum_helpers.wgsl b/crates/brush-prefix-sum/src/shaders/prefix_sum_helpers.wgsl
+index 14b8baf..da8690c 100644
+--- a/crates/brush-prefix-sum/src/shaders/prefix_sum_helpers.wgsl
++++ b/crates/brush-prefix-sum/src/shaders/prefix_sum_helpers.wgsl
+@@ -1,7 +1,8 @@
+ @group(0) @binding(0) var<storage, read> input: array<u32>;
+ @group(0) @binding(1) var<storage, read_write> output: array<u32>;
+ 
+-const THREADS_PER_GROUP: u32 = 512u;
++// WebGPU's default workgroup limit; the Android Emulator allows no more than 256 threads.
++const THREADS_PER_GROUP: u32 = 256u;
+ 
+ var<workgroup> bucket: array<u32, THREADS_PER_GROUP>;
+ 
+diff --git a/crates/brush-render-bwd/src/render_bwd.rs b/crates/brush-render-bwd/src/render_bwd.rs
+index e799d8b..19adafa 100644
+--- a/crates/brush-render-bwd/src/render_bwd.rs
++++ b/crates/brush-render-bwd/src/render_bwd.rs
+@@ -13,7 +13,7 @@ use glam::uvec2;
+ 
+ kernel_source_gen!(ProjectBackwards {}, project_backwards);
+ kernel_source_gen!(
+-    RasterizeBackwards { hard_float, webgpu },
++    RasterizeBackwards { hard_float, webgpu, no_subgroups },
+     rasterize_backwards
+ );
+ 
+@@ -99,13 +99,17 @@ pub(crate) fn render_backward(
+             ));
+ 
+     let webgpu = cfg!(target_family = "wasm");
++    // Some devices (such as the Android Emulator) have no subgroups; the kernel then skips the subgroup reduction.
++    let no_subgroups = !client
++        .properties()
++        .feature_enabled(burn_cubecl::cubecl::Feature::Plane);
+ 
+     // Use checked execution, as the atomic loops are potentially unbounded.
+     tracing::trace_span!("RasterizeBackwards").in_scope(|| {
+         // SAFETY: Kernel checked to have no OOB, bounded loops.
+         unsafe {
+             client.execute_unchecked(
+-                RasterizeBackwards::task(hard_floats, webgpu),
++                RasterizeBackwards::task(hard_floats, webgpu, no_subgroups),
+                 CubeCount::Static(tile_bounds.x * tile_bounds.y, 1, 1),
+                 Bindings::new().with_buffers(vec![
+                     uniforms_buffer.handle.clone().binding(),
+diff --git a/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl b/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
+index 1ed9ca9..681e5c6 100644
+--- a/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
++++ b/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
+@@ -68,7 +68,9 @@ var<workgroup> range_uniform: vec2u;
+ fn main(
+     @builtin(global_invocation_id) global_id: vec3u,
+     @builtin(local_invocation_index) local_idx: u32,
++#ifndef NO_SUBGROUPS
+     @builtin(subgroup_invocation_id) subgroup_invocation_id: u32
++#endif
+ ) {
+     var pix_locs = array<vec2u, PIXELS_PER_THREAD>();
+     var pix_ids = array<u32, PIXELS_PER_THREAD>();
+@@ -199,6 +201,11 @@ fn main(
+                 pix_outs[i].a = next_T;
+             }
+ 
++            #ifdef NO_SUBGROUPS
++                // Without subgroups (such as on the Android Emulator) every thread adds its own gradients.
++                let anyGrad = hasGrad;
++                let doAdd = true;
++            #else
+             #ifdef WEBGPU
+                 let anyGrad = true;
+                 let doAdd = subgroupAny(hasGrad) && subgroup_invocation_id == 0u;
+@@ -206,14 +213,23 @@ fn main(
+                 let anyGrad = subgroupAny(hasGrad);
+                 let doAdd = subgroup_invocation_id == 0u;
+             #endif
++            #endif
+ 
+             // Now do subgroup reduction on thread-accumulated gradients (4x fewer atomics!)
+             if anyGrad {
++            #ifdef NO_SUBGROUPS
++                let sum_xy = v_xy_thread;
++                let sum_conic = v_conic_thread;
++                let sum_rgb = v_rgb_thread;
++                let sum_alpha = v_alpha_thread;
++                let sum_refine = v_refine_thread;
++            #else
+                 let sum_xy = subgroupAdd(v_xy_thread);
+                 let sum_conic = subgroupAdd(v_conic_thread);
+                 let sum_rgb = subgroupAdd(v_rgb_thread);
+                 let sum_alpha = subgroupAdd(v_alpha_thread);
+                 let sum_refine = subgroupAdd(v_refine_thread);
++            #endif
+ 
+                 if doAdd {
+                     let global_gid = load_gid[t];
+diff --git a/crates/brush-render/src/render.rs b/crates/brush-render/src/render.rs
+index 1e215e8..9d2d5e4 100644
+--- a/crates/brush-render/src/render.rs
++++ b/crates/brush-render/src/render.rs
+@@ -296,7 +296,7 @@ pub(crate) fn render_forward(
+             }
+         }
+ 
+-        let cube_dim = CubeDim::new_1d(512);
++        let cube_dim = CubeDim::new_1d(256);
+         let num_vis_map_wg = create_dispatch_buffer(num_intersections.clone(), [256, 1, 1]);
+         let cube_count = CubeCount::Dynamic(num_vis_map_wg.handle.binding());
+ 
+diff --git a/crates/brush-ui/src/app.rs b/crates/brush-ui/src/app.rs
+index fcb94e7..f1540d3 100644
+--- a/crates/brush-ui/src/app.rs
++++ b/crates/brush-ui/src/app.rs
+@@ -1,6 +1,7 @@
+ use crate::UiMode;
+ use crate::panels::AppPane;
+ use crate::ui_process::UiProcess;
++use crate::walk_shell::WalkShell;
+ use crate::{
+     camera_controls::CameraClamping, datasets::DatasetPanel, scene::ScenePanel,
+     settings::SettingsPanel, stats::StatsPanel,
+@@ -74,6 +75,8 @@ pub struct CameraSettings {
+ pub struct App {
+     tree: egui_tiles::Tree<PaneType>,
+     tree_ctx: AppTree,
++    /// Walk In's own screens on Android; Brush's panels sit behind "Stats & dataset".
++    shell: Option<WalkShell>,
+ }
+ 
+ impl App {
+@@ -101,34 +104,51 @@ impl App {
+             .options_mut(|opt| opt.theme_preference = ThemePreference::Dark);
+ 
+         let mut tiles: Tiles<PaneType> = Tiles::default();
+-        let settings_pane = tiles.insert_pane(Box::new(SettingsPanel::new()));
+         let stats_pane =
+             tiles.insert_pane(Box::new(StatsPanel::new(device, state.adapter.get_info())));
+-        let side_pane = tiles.insert_vertical_tile(vec![settings_pane, stats_pane]);
+-
+-        let scene_pane = tiles.insert_pane(Box::new(ScenePanel::new(
+-            state.device.clone(),
+-            state.queue.clone(),
+-            state.renderer.clone(),
+-        )));
+         let dataset_pane = tiles.insert_pane(Box::new(DatasetPanel::new()));
+ 
+-        let right_side = tiles.insert_container(egui_tiles::Linear::new(
+-            egui_tiles::LinearDir::Vertical,
+-            vec![scene_pane, dataset_pane],
+-        ));
++        let android = cfg!(target_os = "android");
++        if android {
++            // An emulator started with -gpu swiftshader runs Vulkan on the CPU.
++            let software = state.adapter.get_info().device_type == wgpu::DeviceType::Cpu;
++            crate::walk_shell::set_software_gpu(software);
++        }
++        let shell = android.then(|| {
++            WalkShell::new(
++                state.device.clone(),
++                state.queue.clone(),
++                state.renderer.clone(),
++                &cc.egui_ctx,
++            )
++        });
+ 
+-        let mut lin = egui_tiles::Linear::new(
+-            egui_tiles::LinearDir::Horizontal,
+-            vec![side_pane, right_side],
+-        );
+-        lin.shares.set_share(side_pane, 0.35);
++        let lin = if android {
++            // The shell draws the scene and its own settings; only stats and the dataset stay here.
++            let tabs = tiles.insert_tab_tile(vec![stats_pane, dataset_pane]);
++            egui_tiles::Linear::new(egui_tiles::LinearDir::Vertical, vec![tabs])
++        } else {
++            let settings_pane = tiles.insert_pane(Box::new(SettingsPanel::new()));
++            let scene_pane = tiles.insert_pane(Box::new(ScenePanel::new(
++                state.device.clone(),
++                state.queue.clone(),
++                state.renderer.clone(),
++            )));
++            let side = tiles.insert_vertical_tile(vec![settings_pane, stats_pane]);
++            let content = tiles.insert_vertical_tile(vec![scene_pane, dataset_pane]);
++            let mut layout = egui_tiles::Linear::new(
++                egui_tiles::LinearDir::Horizontal,
++                vec![side, content],
++            );
++            layout.shares.set_share(side, 0.35);
++            layout
++        };
+         let root_container = tiles.insert_container(lin);
+ 
+         let tree = egui_tiles::Tree::new("brush_tree", root_container, tiles);
+         let tree_ctx = AppTree { process: context };
+ 
+-        Self { tree, tree_ctx }
++        Self { tree, tree_ctx, shell }
+     }
+ 
+     fn receive_messages(&mut self) {
+@@ -139,6 +159,9 @@ impl App {
+         for message in messages {
+             match message {
+                 Ok(message) => {
++                    if let Some(shell) = self.shell.as_mut() {
++                        shell.on_message(&message, self.tree_ctx.process.as_ref());
++                    }
+                     for (_, pane) in self.tree.tiles.iter_mut() {
+                         match pane {
+                             Tile::Pane(pane) => {
+@@ -149,6 +172,9 @@ impl App {
+                     }
+                 }
+                 Err(e) => {
++                    if let Some(shell) = self.shell.as_mut() {
++                        shell.on_error(&e, self.tree_ctx.process.as_ref());
++                    }
+                     for (_, pane) in self.tree.tiles.iter_mut() {
+                         match pane {
+                             Tile::Pane(pane) => {
+@@ -216,6 +242,18 @@ impl eframe::App for App {
+             );
+         }
+ 
++        if let Some(shell) = self.shell.as_mut() {
++            if !shell.wants_details() {
++                egui::CentralPanel::default()
++                    .frame(egui::Frame::NONE)
++                    .show(ctx, |ui| shell.ui(ui, &process));
++                return;
++            }
++            egui::TopBottomPanel::top("walk_details")
++                .frame(egui::Frame::side_top_panel(ctx.style().as_ref()).inner_margin(8.0))
++                .show(ctx, |ui| shell.details_bar(ui));
++        }
++
+         egui::CentralPanel::default()
+             .frame(egui::Frame::central_panel(ctx.style().as_ref()).inner_margin(0.0))
+             .show(ctx, |ui| {
+diff --git a/crates/brush-ui/src/camera_controls.rs b/crates/brush-ui/src/camera_controls.rs
+index 4ed5471..ad82389 100644
+--- a/crates/brush-ui/src/camera_controls.rs
++++ b/crates/brush-ui/src/camera_controls.rs
+@@ -1,7 +1,7 @@
+ use core::f32;
+ 
+ use egui::{Event, Response};
+-use glam::{Affine3A, Quat, Vec2, Vec3};
++use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
+ 
+ use crate::app::CameraSettings;
+ 
+@@ -103,6 +103,22 @@ fn smooth_clamp(val: f32, min: Option<f32>, max: Option<f32>, dt: f32, lambda: f
+     exp_lerp(val, target, dt, lambda)
+ }
+ 
++fn ground_heading(rotation: Quat) -> Vec3 {
++    let forward = rotation * Vec3::Z;
++    let right = rotation * Vec3::X;
++    Vec3::new(forward.x, 0.0, forward.z)
++        .try_normalize()
++        .or_else(|| Vec3::new(right.x, 0.0, right.z).try_normalize().map(|r| r.cross(Vec3::Y)))
++        .unwrap_or(Vec3::Z)
++}
++
++fn walk_rotation(heading: Vec3, pitch: f32) -> Quat {
++    let pitch = pitch.clamp(-80.0_f32.to_radians(), 80.0_f32.to_radians());
++    let right = Vec3::Y.cross(heading).normalize();
++    let forward = heading * pitch.cos() - Vec3::Y * pitch.sin();
++    Quat::from_mat3(&Mat3::from_cols(right, forward.cross(right), forward)).normalize()
++}
++
+ impl CameraController {
+     pub fn new(position: Vec3, rotation: Quat, mut settings: CameraSettings) -> Self {
+         if settings.clamping.min_pitch.is_none() {
+@@ -125,6 +141,30 @@ impl CameraController {
+         }
+     }
+ 
++    pub fn begin_walk(&mut self) {
++        self.stop_movement();
++        let forward = self.rotation * Vec3::Z;
++        let pitch = -forward.y.clamp(-1.0, 1.0).asin();
++        self.rotation = walk_rotation(ground_heading(self.rotation), pitch);
++        self.grid_fade_timer = 0.0;
++    }
++
++    /// First-person step: `look` in points dragged, `movement` as (strafe, forward, rise) in -1..1.
++    pub fn walk(&mut self, look: Vec2, movement: Vec3, seconds: f32) {
++        let heading = Quat::from_rotation_y(-look.x * 0.004) * ground_heading(self.rotation);
++        let right = Vec3::Y.cross(heading).normalize();
++        if look != Vec2::ZERO {
++            let forward = self.rotation * Vec3::Z;
++            let pitch = -forward.y.clamp(-1.0, 1.0).asin() - look.y * 0.004;
++            self.rotation = walk_rotation(heading, pitch);
++        }
++        let ground = Vec2::new(movement.x, movement.y).clamp_length_max(1.0);
++        let speed = self.focus_distance.clamp(0.05, 20.0) * 0.35;
++        // The camera is Y-down, so rising moves along -Y.
++        let rise = -Vec3::Y * movement.z.clamp(-1.0, 1.0) * 0.6;
++        self.position += (right * ground.x + heading * ground.y + rise) * speed * seconds;
++    }
++
+     pub fn tick(&mut self, response: &Response, ui: &egui::Ui) {
+         let delta_time = ui.input(|r| r.predicted_dt);
+ 
+diff --git a/crates/brush-ui/src/lib.rs b/crates/brush-ui/src/lib.rs
+index 82fb576..cc0af31 100644
+--- a/crates/brush-ui/src/lib.rs
++++ b/crates/brush-ui/src/lib.rs
+@@ -10,7 +10,10 @@ mod datasets;
+ mod panels;
+ mod scene;
+ mod settings;
++#[cfg(target_os = "android")]
+ mod stats;
++mod walk_jobs;
++pub mod walk_shell;
+ mod widget_3d;
+ 
+ use eframe::egui_wgpu::WgpuConfiguration;
+diff --git a/crates/brush-ui/src/scene.rs b/crates/brush-ui/src/scene.rs
+index 254f611..5405314 100644
+--- a/crates/brush-ui/src/scene.rs
++++ b/crates/brush-ui/src/scene.rs
+@@ -11,10 +11,21 @@ use brush_render::{
+ };
+ use eframe::egui_wgpu::Renderer;
+ use egui::{Color32, Rect, Slider, collapsing_header::CollapsingState};
+-use glam::{UVec2, Vec3};
++use glam::{UVec2, Vec2, Vec3};
+ use tokio_with_wasm::alias as tokio_wasm;
+ use tracing::trace_span;
+-use web_time::Instant;
++use web_time::{Duration, Instant};
++
++/// Training and streamed loading redraw the view at most this often, leaving the GPU to the work itself.
++const LIVE_REFRESH: Duration = Duration::from_millis(500);
++/// How long after the last camera move the view counts as still and renders at full size again.
++const SETTLE: Duration = Duration::from_millis(180);
++/// Camera moves closer together than this (seconds) are one continuous motion.
++const MOTION_GAP: f32 = 0.25;
++/// Frame gaps while moving: slower than 24 fps renders fewer pixels, faster than 40 fps more.
++const SLOW_FRAME: f32 = 1.0 / 24.0;
++const FAST_FRAME: f32 = 1.0 / 40.0;
++const MIN_MOTION_SCALE: f32 = 0.5;
+ 
+ use crate::{
+     UiMode, app::CameraSettings, burn_texture::BurnTexture, draw_checkerboard, panels::AppPane,
+@@ -88,6 +99,72 @@ fn box_ui<R>(
+         });
+ }
+ 
++/// One frame of first-person input from the Walk In shell.
++#[derive(Default)]
++pub(crate) struct WalkInput {
++    pub walk: bool,
++    pub look: Vec2,
++    /// (strafe, forward, rise), each -1..1.
++    pub movement: Vec3,
++    pub zoom: f32,
++    pub seconds: f32,
++}
++
++#[derive(Default)]
++struct WalkPad {
++    held: Vec2,
++    step: Vec2,
++}
++
++fn walk_pad(ui: &egui::Ui, viewport: Rect) -> WalkPad {
++    let mut pad = WalkPad::default();
++    let position = viewport.right_bottom() - egui::vec2(8.0, 8.0);
++    Area::new(ui.id().with("walk_pad"))
++        .order(egui::Order::Foreground)
++        .pivot(Align2::RIGHT_BOTTOM)
++        .fixed_pos(position)
++        .show(ui.ctx(), |ui| {
++            let frame = Frame::window(ui.style())
++                .fill(Color32::from_black_alpha(210))
++                .inner_margin(5);
++            frame.show(ui, |ui| {
++                let size = egui::vec2(44.0, 40.0);
++                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
++                let mut arrow = |ui: &mut Ui, description, direction: Vec2| {
++                    let button = egui::Button::new("").sense(egui::Sense::click_and_drag());
++                    let response = ui.add_sized(size, button).on_hover_text(description);
++                    let axis = egui::vec2(direction.x, -direction.y);
++                    ui.painter().arrow(
++                        response.rect.center() - axis * 7.5,
++                        axis * 15.0,
++                        egui::Stroke::new(2.0, Color32::WHITE),
++                    );
++                    if response.is_pointer_button_down_on() {
++                        if ui.input(|input| input.pointer.primary_pressed()) {
++                            pad.step += direction;
++                        } else {
++                            pad.held += direction;
++                        }
++                    } else if response.clicked()
++                        && ui.input(|input| input.pointer.primary_pressed() || !input.pointer.primary_released())
++                    {
++                        pad.step += direction;
++                    }
++                };
++                ui.horizontal(|ui| {
++                    ui.add_space(size.x + 4.0);
++                    arrow(ui, "Walk forward", Vec2::Y);
++                });
++                ui.horizontal(|ui| {
++                    arrow(ui, "Step left", -Vec2::X);
++                    arrow(ui, "Walk backward", -Vec2::Y);
++                    arrow(ui, "Step right", Vec2::X);
++                });
++            });
++        });
++    pad
++}
++
+ pub struct ScenePanel {
+     pub(crate) backbuffer: BurnTexture,
+     pub(crate) last_draw: Option<Instant>,
+@@ -101,6 +178,11 @@ pub struct ScenePanel {
+     // Ui state.
+     live_update: bool,
+     paused: bool,
++    walk_start: Option<Camera>,
++    show_walk_arrows: bool,
++    replay: Option<Splats<MainBackend>>,
++    /// Render size relative to the panel; below 1 renders fewer pixels and scales the image up.
++    pub(crate) render_scale: f32,
+     err: Option<ErrorDisplay>,
+     warnings: Vec<ErrorDisplay>,
+ 
+@@ -111,6 +193,13 @@ pub struct ScenePanel {
+ 
+     // Keep track of what was last rendered.
+     last_state: Option<RenderState>,
++    last_render: Option<Instant>,
++    /// New splats from training or a streamed load, drawn at the next [LIVE_REFRESH].
++    splats_stale: bool,
++    /// Extra render scale while the camera moves, lowered when frames come slowly.
++    motion_scale: f32,
++    last_pose: Option<(Vec3, glam::Quat, f64)>,
++    last_move: Option<Instant>,
+ 
+     // 3D widgets for visualization
+     widget_3d: Option<Widget3D>,
+@@ -135,7 +224,16 @@ impl ScenePanel {
+             view_splats: vec![],
+             live_update: true,
+             paused: false,
++            walk_start: None,
++            show_walk_arrows: true,
++            replay: None,
++            render_scale: 1.0,
+             last_state: None,
++            last_render: None,
++            splats_stale: false,
++            motion_scale: 1.0,
++            last_pose: None,
++            last_move: None,
+             frame_count: 0,
+             frame: 0.0,
+             fully_loaded: false,
+@@ -168,10 +266,26 @@ impl ScenePanel {
+             egui::Sense::drag(),
+         );
+ 
+-        if interactive {
+-            process.tick_controls(&response, ui);
++        if interactive && rect.width() >= 1.0 && rect.height() >= 1.0 {
++            if self.walk_start.is_some() && splats.is_some() {
++                self.tick_walk(ui, process, &response);
++            } else {
++                process.tick_controls(&response, ui);
++            }
+         }
+ 
++        self.paint_splats(ui, process, splats, rect);
++        rect
++    }
++
++    /// Renders [splats] from the current camera into [rect] and draws them.
++    fn paint_splats(
++        &mut self,
++        ui: &mut egui::Ui,
++        process: &UiProcess,
++        splats: Option<Splats<MainBackend>>,
++        rect: Rect,
++    ) {
+         // Get camera after modifying the controls.
+         let mut camera = process.current_camera();
+ 
+@@ -180,6 +294,35 @@ impl ScenePanel {
+         camera.position = position;
+         camera.rotation = rotation;
+ 
++        // While the view moves, render fewer pixels when frames come slowly; once it settles, render again at
++        // full size. Walking stays fluid on a weak GPU and the still view stays sharp.
++        let now = Instant::now();
++        let pose = (camera.position, camera.rotation, camera.fov_y);
++        if self.last_pose != Some(pose) {
++            if let Some(previous) = self.last_move {
++                let gap = (now - previous).as_secs_f32();
++                if gap < MOTION_GAP {
++                    if gap > SLOW_FRAME {
++                        self.motion_scale = (self.motion_scale * 0.85).max(MIN_MOTION_SCALE);
++                    } else if gap < FAST_FRAME {
++                        self.motion_scale = (self.motion_scale * 1.05).min(1.0);
++                    }
++                }
++            }
++            self.last_pose = Some(pose);
++            self.last_move = Some(now);
++        }
++        let since_move = self.last_move.map(|t| now - t);
++        let moving = since_move.is_some_and(|d| d < SETTLE);
++        if let Some(d) = since_move.filter(|_| moving) {
++            ui.ctx().request_repaint_after(SETTLE.saturating_sub(d));
++        }
++        let scale = self.render_scale * if moving { self.motion_scale } else { 1.0 };
++        let size = glam::uvec2(
++            (rect.width() * scale).round().max(1.0) as u32,
++            (rect.height() * scale).round().max(1.0) as u32,
++        );
++
+         let settings = process.get_cam_settings();
+ 
+         let focal_y = fov_to_focal(camera.fov_y, size.y) as f32;
+@@ -194,12 +337,19 @@ impl ScenePanel {
+             grid_opacity,
+         };
+ 
+-        let dirty = self.last_state != Some(state.clone());
++        let refresh = self.splats_stale && self.last_render.is_none_or(|t| now - t >= LIVE_REFRESH);
++        let dirty = refresh || self.last_state.as_ref() != Some(&state);
+ 
+         if dirty {
+             self.last_state = Some(state);
++            self.splats_stale = false;
++            self.last_render = Some(now);
+             // Check again next frame, as there might be more to animate.
+             ui.ctx().request_repaint();
++        } else if self.splats_stale
++            && let Some(t) = self.last_render
++        {
++            ui.ctx().request_repaint_after(LIVE_REFRESH.saturating_sub(now - t));
+         }
+ 
+         if let Some(splats) = splats {
+@@ -260,8 +410,97 @@ impl ScenePanel {
+                 );
+             }
+         });
++    }
+ 
+-        rect
++    /// Splats loaded or trained most recently, if any.
++    pub(crate) fn current_splats(&self) -> Option<Splats<MainBackend>> {
++        self.view_splats.last().cloned()
++    }
++
++    /// Shows [splats] (a training snapshot) instead of the current model; None returns to the model.
++    pub(crate) fn set_replay(&mut self, splats: Option<Splats<MainBackend>>) {
++        self.replay = splats;
++        self.last_state = None;
++    }
++
++    pub(crate) fn error_text(&self) -> Option<String> {
++        self.err.as_ref().map(|err| {
++            std::iter::once(err.headline.clone())
++                .chain(err.context.iter().cloned())
++                .collect::<Vec<_>>()
++                .join("\n")
++        })
++    }
++
++    /// The Walk In shell's full-bleed view: the scene fills the whole area and the shell drives the camera.
++    pub(crate) fn shell_view(
++        &mut self,
++        ui: &mut egui::Ui,
++        process: &UiProcess,
++        input: &WalkInput,
++    ) -> egui::Response {
++        while let Ok(err) = self.export_channel.1.try_recv() {
++            self.warnings.push(ErrorDisplay::new(&err));
++        }
++        self.last_draw = Some(Instant::now());
++        let rect = ui.available_rect_before_wrap();
++        let response = ui.allocate_rect(rect, egui::Sense::drag());
++        let splats = self.replay.clone().or_else(|| self.current_splats());
++        if splats.is_some() && rect.width() >= 1.0 && rect.height() >= 1.0 {
++            if input.walk {
++                process.tick_walk(input.look, input.movement, input.seconds, input.zoom);
++                if input.movement != Vec3::ZERO {
++                    ui.ctx().request_repaint();
++                }
++            } else {
++                process.tick_controls(&response, ui);
++            }
++        }
++        self.paint_splats(ui, process, splats, rect);
++        response
++    }
++
++    fn tick_walk(&self, ui: &egui::Ui, process: &UiProcess, view: &egui::Response) {
++        let pad = if self.show_walk_arrows && view.rect.width() >= 158.0 && view.rect.height() >= 108.0 {
++            walk_pad(ui, view.rect)
++        } else {
++            WalkPad::default()
++        };
++        let keyboard = if ui.ctx().wants_keyboard_input() {
++            Vec2::ZERO
++        } else {
++            ui.input(|input| {
++                use egui::Key::*;
++                let held = |a, b| f32::from(u8::from(input.key_down(a) || input.key_down(b)));
++                Vec2::new(held(ArrowRight, D) - held(ArrowLeft, A), held(ArrowUp, W) - held(ArrowDown, S))
++            })
++        };
++
++        let (look, seconds, zoom) = ui.input(|input| {
++            let multi_touch = input.multi_touch();
++            let look = if multi_touch.is_none() && view.dragged() && !view.drag_started() {
++                input.pointer.delta()
++            } else {
++                egui::Vec2::ZERO
++            };
++            let zoom = if view.hovered() || view.dragged() {
++                multi_touch.map_or(input.smooth_scroll_delta.y * 0.001, |touch| {
++                    touch.zoom_delta.max(0.01).ln()
++                })
++            } else {
++                0.0
++            };
++            (Vec2::new(look.x, look.y), input.unstable_dt.min(0.05), zoom)
++        });
++
++        if pad.step != Vec2::ZERO {
++            process.tick_walk(Vec2::ZERO, pad.step.extend(0.0), 0.055, 0.0);
++        }
++        let movement = pad.held + keyboard;
++        process.tick_walk(look, movement.extend(0.0), seconds, zoom);
++        if movement != Vec2::ZERO || pad.step != Vec2::ZERO {
++            ui.ctx().request_repaint();
++        }
+     }
+ 
+     fn controls_box(
+@@ -319,6 +558,28 @@ impl ScenePanel {
+                     ui.set_max_width(180.0);
+                     ui.spacing_mut().item_spacing.y = 6.0;
+ 
++                    if cfg!(target_os = "android") && splats.is_some() {
++                        if ui.selectable_label(self.walk_start.is_some(), "Walk In").clicked() {
++                            if self.walk_start.take().is_none() {
++                                self.walk_start = Some(process.begin_walk());
++                                self.show_walk_arrows = true;
++                            }
++                            ui.ctx().request_repaint();
++                        }
++                        if let Some(start) = &self.walk_start {
++                            ui.label("Drag to look. Hold an arrow to walk.");
++                            if ui.button(if self.show_walk_arrows { "Hide arrows" } else { "Show arrows" }).clicked() {
++                                self.show_walk_arrows = !self.show_walk_arrows;
++                                ui.ctx().request_repaint();
++                            }
++                            if ui.button("Reset view").clicked() {
++                                process.set_cam_transform(start.position, start.rotation);
++                                process.set_cam_fov(start.fov_y);
++                            }
++                        }
++                        ui.separator();
++                    }
++
+                     // Training controls
+                     if process.is_training() {
+                         let label = if self.paused {
+@@ -540,6 +801,10 @@ impl AppPane for ScenePanel {
+             ProcessMessage::NewSource => {
+                 self.live_update = true;
+                 self.err = None;
++                self.walk_start = None;
++                self.replay = None;
++                self.reset_splats();
++                self.fully_loaded = false;
+             }
+             ProcessMessage::StartLoading { training } => {
+                 // If training reset. Otherwise, keep existing splats until new ones are fully loaded.
+@@ -583,17 +848,21 @@ impl AppPane for ScenePanel {
+                     self.fully_loaded = true;
+                 }
+ 
+-                // Mark redraw as dirty if we're live updating.
++                // Redraw now once loaded; partial loads wait for the next live refresh.
+                 if self.live_update {
+-                    self.last_state = None;
++                    if done_loading {
++                        self.last_state = None;
++                    } else {
++                        self.splats_stale = true;
++                    }
+                 }
+             }
+             ProcessMessage::TrainStep { splats, .. } => {
+                 let splats = *splats.clone();
+                 self.view_splats = vec![splats];
+-                // Mark redraw as dirty if we're live updating.
++                // Training steps redraw at most every LIVE_REFRESH, so the preview does not slow training.
+                 if self.live_update {
+-                    self.last_state = None;
++                    self.splats_stale = true;
+                 }
+             }
+             ProcessMessage::Warning { error } => {
+diff --git a/crates/brush-ui/src/stats.rs b/crates/brush-ui/src/stats.rs
+index 3324651..a672839 100644
+--- a/crates/brush-ui/src/stats.rs
++++ b/crates/brush-ui/src/stats.rs
+@@ -111,7 +111,7 @@ impl AppPane for StatsPanel {
+     }
+ 
+     fn ui(&mut self, ui: &mut egui::Ui, process: &UiProcess) {
+-        ui.vertical(|ui| {
++        egui::ScrollArea::vertical().show(ui, |ui| {
+             // Model Stats
+             ui.heading("Model Stats");
+             ui.separator();
+diff --git a/crates/brush-ui/src/ui_process.rs b/crates/brush-ui/src/ui_process.rs
+index b7ea107..ae8dfff 100644
+--- a/crates/brush-ui/src/ui_process.rs
++++ b/crates/brush-ui/src/ui_process.rs
+@@ -72,6 +72,37 @@ impl UiProcess {
+         self.write().controls.tick(response, ui);
+     }
+ 
++    pub fn begin_walk(&self) -> Camera {
++        self.write().controls.begin_walk();
++        self.current_camera()
++    }
++
++    pub fn tick_walk(&self, look: glam::Vec2, movement: Vec3, seconds: f32, zoom: f32) {
++        let mut inner = self.write();
++        inner.controls.walk(look, movement, seconds);
++        if zoom != 0.0 {
++            inner.camera.fov_y = (inner.camera.fov_y.to_degrees() * (-zoom as f64).exp())
++                .clamp(10.0, 140.0)
++                .to_radians();
++        }
++    }
++
++    /// Ends the running load or training; its stream stops once nobody receives it.
++    pub fn stop_process(&self) {
++        let mut inner = self.write();
++        inner.running_process = None;
++        inner.is_training = false;
++        inner.is_loading = false;
++    }
++
++    pub fn burn_device(&self) -> Option<WgpuDevice> {
++        self.read().cur_device_ctx.as_ref().map(|ctx| ctx.device.clone())
++    }
++
++    pub fn focus_distance(&self) -> f32 {
++        self.read().controls.focus_distance
++    }
++
+     pub fn model_local_to_world(&self) -> glam::Affine3A {
+         self.read().controls.model_local_to_world
+     }
+diff --git a/crates/brush-ui/src/walk_jobs.rs b/crates/brush-ui/src/walk_jobs.rs
+new file mode 100644
+index 0000000..1399995
+--- /dev/null
++++ b/crates/brush-ui/src/walk_jobs.rs
+@@ -0,0 +1,314 @@
++//! Walk In storage: every scan is one folder under `<app files>/walkin/jobs/<id>/`.
++//!
++//! - `job.txt`: name, status and progress as `key=value` lines, rewritten atomically.
++//! - `dataset.zip`: the imported COLMAP dataset, kept so a scan can be trained again.
++//! - `model.ply`: the newest model; training refreshes it at every snapshot and at the last step.
++//! - `snapshots/step_NNNNN.ply`: the model at chosen steps, for replaying blurry to sharp.
++//! - `view.txt`: where the camera starts, in the model's own coordinates (the dataset's photo, or a framing).
++//!
++//! Only this process writes these files, so no locking is needed.
++
++use std::fs;
++use std::io;
++use std::path::{Path, PathBuf};
++use std::time::{SystemTime, UNIX_EPOCH};
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) enum JobStatus {
++    Training,
++    Stopped,
++    Done,
++    Failed,
++}
++
++impl JobStatus {
++    fn key(self) -> &'static str {
++        match self {
++            Self::Training => "training",
++            Self::Stopped => "stopped",
++            Self::Done => "done",
++            Self::Failed => "failed",
++        }
++    }
++
++    fn parse(value: &str) -> Self {
++        match value {
++            "training" => Self::Training,
++            "done" => Self::Done,
++            "failed" => Self::Failed,
++            _ => Self::Stopped,
++        }
++    }
++}
++
++/// Training length the user picks for a new scan.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) enum Quality {
++    Quick,
++    Standard,
++    Fine,
++}
++
++impl Quality {
++    pub(crate) const ALL: [Self; 3] = [Self::Quick, Self::Standard, Self::Fine];
++
++    pub(crate) fn steps(self) -> u32 {
++        match self {
++            Self::Quick => 600,
++            Self::Standard => 2_500,
++            Self::Fine => 6_000,
++        }
++    }
++
++    pub(crate) fn max_splats(self) -> u32 {
++        match self {
++            Self::Quick => 60_000,
++            Self::Standard => 100_000,
++            Self::Fine => 150_000,
++        }
++    }
++
++    pub(crate) fn label(self) -> &'static str {
++        match self {
++            Self::Quick => "Quick",
++            Self::Standard => "Standard",
++            Self::Fine => "Fine",
++        }
++    }
++
++    pub(crate) fn hint(self) -> &'static str {
++        match self {
++            Self::Quick => "600 steps · a few minutes",
++            Self::Standard => "2,500 steps · sharper",
++            Self::Fine => "6,000 steps · sharpest, slowest",
++        }
++    }
++}
++
++#[derive(Clone, Debug)]
++pub(crate) struct Job {
++    pub id: String,
++    pub dir: PathBuf,
++    pub name: String,
++    /// Seconds since the Unix epoch.
++    pub created: u64,
++    pub status: JobStatus,
++    pub step: u32,
++    pub total: u32,
++    pub splats: u32,
++    pub train_seconds: u32,
++    pub error: String,
++}
++
++impl Job {
++    pub(crate) fn model(&self) -> PathBuf {
++        self.dir.join("model.ply")
++    }
++
++    pub(crate) fn dataset(&self) -> PathBuf {
++        self.dir.join("dataset.zip")
++    }
++
++    pub(crate) fn has_model(&self) -> bool {
++        self.model().is_file()
++    }
++
++    pub(crate) fn has_dataset(&self) -> bool {
++        self.dataset().is_file()
++    }
++
++    pub(crate) fn view_path(&self) -> PathBuf {
++        self.dir.join("view.txt")
++    }
++
++    pub(crate) fn snapshot_dir(&self) -> PathBuf {
++        self.dir.join("snapshots")
++    }
++
++    pub(crate) fn snapshot_path(&self, step: u32) -> PathBuf {
++        self.snapshot_dir().join(format!("step_{step:05}.ply"))
++    }
++
++    /// Saved snapshots as (step, path), earliest first.
++    pub(crate) fn snapshots(&self) -> Vec<(u32, PathBuf)> {
++        let mut found: Vec<(u32, PathBuf)> = fs::read_dir(self.snapshot_dir())
++            .into_iter()
++            .flatten()
++            .flatten()
++            .filter_map(|entry| {
++                let name = entry.file_name().to_string_lossy().into_owned();
++                let step = name.strip_prefix("step_")?.strip_suffix(".ply")?.parse().ok()?;
++                Some((step, entry.path()))
++            })
++            .collect();
++        found.sort_by_key(|(step, _)| *step);
++        found
++    }
++
++    pub(crate) fn progress(&self) -> f32 {
++        if self.total == 0 {
++            0.0
++        } else {
++            (self.step as f32 / self.total as f32).clamp(0.0, 1.0)
++        }
++    }
++
++    pub(crate) fn save(&self) -> io::Result<()> {
++        let text = format!(
++            "name={}\ncreated={}\nstatus={}\nstep={}\ntotal={}\nsplats={}\nseconds={}\nerror={}\n",
++            one_line(&self.name),
++            self.created,
++            self.status.key(),
++            self.step,
++            self.total,
++            self.splats,
++            self.train_seconds,
++            one_line(&self.error),
++        );
++        write_atomic(&self.dir.join("job.txt"), text.as_bytes())
++    }
++
++    fn load(dir: &Path) -> Option<Self> {
++        let text = fs::read_to_string(dir.join("job.txt")).ok()?;
++        let value = |key: &str| {
++            text.lines()
++                .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
++                .unwrap_or("")
++                .to_owned()
++        };
++        let number = |key: &str| value(key).parse::<u64>().unwrap_or(0);
++        Some(Self {
++            id: dir.file_name()?.to_string_lossy().into_owned(),
++            dir: dir.to_owned(),
++            name: value("name"),
++            created: number("created"),
++            status: JobStatus::parse(&value("status")),
++            step: number("step") as u32,
++            total: number("total") as u32,
++            splats: number("splats") as u32,
++            train_seconds: number("seconds") as u32,
++            error: value("error"),
++        })
++    }
++}
++
++fn one_line(text: &str) -> String {
++    text.replace(['\n', '\r'], " ")
++}
++
++/// Writes through a temporary file and a rename, so a reader never sees half a file.
++pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
++    let temp = path.with_extension("part");
++    fs::write(&temp, data)?;
++    fs::rename(&temp, path)
++}
++
++pub(crate) fn now_seconds() -> u64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map(|d| d.as_secs())
++        .unwrap_or(0)
++}
++
++/// Steps at which training keeps a snapshot: dense early, where the model changes fastest.
++pub(crate) fn snapshot_steps(total: u32) -> Vec<u32> {
++    const FRACTIONS: [f32; 10] = [0.02, 0.05, 0.09, 0.15, 0.23, 0.33, 0.46, 0.62, 0.8, 1.0];
++    let mut steps: Vec<u32> = FRACTIONS
++        .iter()
++        .map(|f| ((total as f32 * f).round() as u32).clamp(5, total.max(5)))
++        .collect();
++    steps.dedup();
++    steps
++}
++
++pub(crate) struct JobStore {
++    root: PathBuf,
++    pub jobs: Vec<Job>,
++}
++
++impl JobStore {
++    /// Opens `<data>/walkin/jobs`.
++    pub(crate) fn open(data: &Path) -> Self {
++        let root = data.join("walkin").join("jobs");
++        let _ = fs::create_dir_all(&root);
++        let mut store = Self { root, jobs: vec![] };
++        store.reload();
++        // A job still marked as training lost its process: training never outlives the screen.
++        for job in &mut store.jobs {
++            if job.status == JobStatus::Training {
++                job.status = JobStatus::Stopped;
++                let _ = job.save();
++            }
++        }
++        store
++    }
++
++    fn reload(&mut self) {
++        self.jobs = fs::read_dir(&self.root)
++            .into_iter()
++            .flatten()
++            .flatten()
++            .filter(|entry| entry.path().is_dir())
++            .filter_map(|entry| Job::load(&entry.path()))
++            .collect();
++        self.jobs.sort_by(|a, b| b.created.cmp(&a.created).then(b.id.cmp(&a.id)));
++    }
++
++    /// A new, empty job folder; it is listed once saved.
++    pub(crate) fn create(&mut self, name: &str) -> Job {
++        let mut stamp = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .map(|d| d.as_millis())
++            .unwrap_or(0);
++        while self.root.join(stamp.to_string()).exists() {
++            stamp += 1;
++        }
++        let id = stamp.to_string();
++        let dir = self.root.join(&id);
++        let _ = fs::create_dir_all(&dir);
++        Job {
++            id,
++            dir,
++            name: name.to_owned(),
++            created: now_seconds(),
++            status: JobStatus::Stopped,
++            step: 0,
++            total: 0,
++            splats: 0,
++            train_seconds: 0,
++            error: String::new(),
++        }
++    }
++
++    /// Next default name, "Scan 1", "Scan 2", ...
++    pub(crate) fn next_name(&self) -> String {
++        let used = self
++            .jobs
++            .iter()
++            .filter_map(|job| job.name.strip_prefix("Scan ")?.parse::<u32>().ok())
++            .max()
++            .unwrap_or(0);
++        format!("Scan {}", used + 1)
++    }
++
++    pub(crate) fn get(&self, id: &str) -> Option<&Job> {
++        self.jobs.iter().find(|job| job.id == id)
++    }
++
++    /// Saves [job] and puts it in the list in place of its older copy.
++    pub(crate) fn put(&mut self, job: &Job) {
++        let _ = job.save();
++        if let Some(slot) = self.jobs.iter_mut().find(|j| j.id == job.id) {
++            *slot = job.clone();
++        } else {
++            self.jobs.insert(0, job.clone());
++        }
++    }
++
++    pub(crate) fn remove(&mut self, id: &str) {
++        if let Some(job) = self.get(id) {
++            let _ = fs::remove_dir_all(&job.dir);
++        }
++        self.jobs.retain(|job| job.id != id);
++    }
++}
+diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
+new file mode 100644
+index 0000000..0237f9b
+--- /dev/null
++++ b/crates/brush-ui/src/walk_shell.rs
+@@ -0,0 +1,2354 @@
++//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
++//!
++//! The shell lives in the Brush process because training only advances while this UI drains its
++//! messages. Brush's own panels stay reachable under "Stats & dataset".
++
++#![allow(float_literal_f32_fallback)]
++
++use crate::panels::AppPane;
++use crate::scene::{ScenePanel, WalkInput};
++use crate::ui_process::UiProcess;
++use crate::walk_jobs::{Job, JobStatus, JobStore, Quality, now_seconds, snapshot_steps, write_atomic};
++use brush_process::{config::ProcessArgs, message::ProcessMessage};
++use brush_render::{MainBackend, bounding_box::BoundingBox, camera::Camera, gaussian_splats::Splats};
++use brush_vfs::DataSource;
++use eframe::egui_wgpu::Renderer;
++use egui::epaint::mutex::RwLock as EguiRwLock;
++use egui::{
++    Align, Align2, Color32, CornerRadius, Event, FontId, Frame, Id, Layout, Margin, Mesh, Order,
++    Painter, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TouchPhase, Ui, pos2,
++    vec2,
++};
++use glam::{Affine3A, Quat, Vec2, Vec3};
++use std::collections::HashMap;
++use std::f32::consts::TAU;
++use std::path::PathBuf;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, OnceLock};
++use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
++use tokio_with_wasm::alias as tokio_wasm;
++use web_time::{Duration, Instant};
++
++static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
++static EGUI_CTX: OnceLock<egui::Context> = OnceLock::new();
++static HANDLES_BACK: AtomicBool = AtomicBool::new(false);
++static BACK_PENDING: AtomicBool = AtomicBool::new(false);
++static SOFTWARE_GPU: AtomicBool = AtomicBool::new(false);
++
++/// Set when Vulkan runs on the CPU (SwiftShader, as in an emulator started with `-gpu swiftshader`).
++/// A training step takes seconds there and Burn's convolution backward pass fails, so Walk In trains small.
++pub fn set_software_gpu(software: bool) {
++    SOFTWARE_GPU.store(software, Ordering::SeqCst);
++}
++
++/// The app's private files directory; Walk In keeps its scans under `walkin/`.
++pub fn set_data_dir(path: PathBuf) {
++    let _ = DATA_DIR.set(path);
++}
++
++/// The Activity's back handler asks first; true means Walk In handled it.
++pub fn on_system_back() -> bool {
++    if !HANDLES_BACK.load(Ordering::SeqCst) {
++        return false;
++    }
++    BACK_PENDING.store(true, Ordering::SeqCst);
++    if let Some(ctx) = EGUI_CTX.get() {
++        ctx.request_repaint();
++    }
++    true
++}
++
++// ---------------------------------------------------------------------------------------------
++// Look
++
++const BG: Color32 = Color32::from_rgb(10, 12, 17);
++const CARD: Color32 = Color32::from_rgb(21, 25, 34);
++const CARD_EDGE: Color32 = Color32::from_rgb(40, 46, 60);
++const TEXT: Color32 = Color32::from_rgb(242, 244, 248);
++const MUTED: Color32 = Color32::from_rgb(140, 149, 168);
++const CYAN: Color32 = Color32::from_rgb(79, 209, 255);
++const VIOLET: Color32 = Color32::from_rgb(139, 108, 255);
++const PINK: Color32 = Color32::from_rgb(255, 111, 181);
++const AMBER: Color32 = Color32::from_rgb(255, 194, 102);
++const DANGER: Color32 = Color32::from_rgb(255, 104, 104);
++const SPECTRUM: [Color32; 4] = [CYAN, VIOLET, PINK, AMBER];
++
++fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
++    let t = t.clamp(0.0, 1.0);
++    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
++    Color32::from_rgba_premultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
++}
++
++/// The colour ring of the composition guide, as a loop: cyan, violet, pink, amber.
++fn spectrum(t: f32) -> Color32 {
++    let t = t.rem_euclid(1.0) * 4.0;
++    let i = t.floor() as usize % 4;
++    mix(SPECTRUM[i], SPECTRUM[(i + 1) % 4], t.fract())
++}
++
++fn radius(r: f32) -> CornerRadius {
++    CornerRadius::same(r.clamp(0.0, 255.0) as u8)
++}
++
++fn ring(p: &Painter, c: Pos2, r: f32, width: f32, phase: f32, a: f32) {
++    const N: usize = 72;
++    for i in 0..N {
++        let t0 = i as f32 / N as f32;
++        let t1 = (i + 1) as f32 / N as f32;
++        let p0 = c + egui::Vec2::angled(t0 * TAU) * r;
++        let p1 = c + egui::Vec2::angled(t1 * TAU) * r;
++        p.line_segment([p0, p1], Stroke::new(width, spectrum(t0 + phase).gamma_multiply(a)));
++    }
++}
++
++fn glow(p: &Painter, c: Pos2, r: f32, color: Color32) {
++    for k in 0..4 {
++        let f = 1.0 + k as f32 * 0.4;
++        p.circle_filled(c, r * f, color.gamma_multiply(0.2 / (k as f32 + 1.0)));
++    }
++}
++
++/// A capsule filled to [fill] with a slice of the spectrum; [phase] slides the colours.
++fn gradient_bar(p: &Painter, rect: Rect, fill: f32, phase: f32, a: f32, track: bool) {
++    let h = rect.height();
++    let r = h / 2.0;
++    if track {
++        p.rect_filled(rect, radius(r), Color32::from_white_alpha((26.0 * a) as u8));
++    }
++    let fill = fill.clamp(0.0, 1.0);
++    if fill <= 0.0 {
++        return;
++    }
++    // One mesh with round ends, so the colours run on without seams.
++    let x0 = rect.left();
++    let x1 = x0 + h + (rect.width() - h).max(0.0) * fill;
++    let cy = rect.center().y;
++    let mut mesh = Mesh::default();
++    const SEGMENTS: u32 = 48;
++    for i in 0..=SEGMENTS {
++        let x = x0 + (x1 - x0) * i as f32 / SEGMENTS as f32;
++        let inset = if x < x0 + r {
++            x0 + r - x
++        } else if x > x1 - r {
++            x - (x1 - r)
++        } else {
++            0.0
++        };
++        let half = (r * r - inset * inset).max(0.0).sqrt();
++        let color = spectrum(phase + 0.55 * (x - x0) / rect.width().max(1.0)).gamma_multiply(a);
++        mesh.colored_vertex(pos2(x, cy - half), color);
++        mesh.colored_vertex(pos2(x, cy + half), color);
++        if i > 0 {
++            let b = i * 2;
++            mesh.add_triangle(b - 2, b - 1, b);
++            mesh.add_triangle(b - 1, b, b + 1);
++        }
++    }
++    p.add(Shape::mesh(mesh));
++}
++
++fn next_random(state: &mut u64) -> f32 {
++    *state = state
++        .wrapping_mul(6_364_136_223_846_793_005)
++        .wrapping_add(1_442_695_040_888_963_407);
++    ((*state >> 33) as f32) / (1u64 << 31) as f32
++}
++
++fn seed_of(text: &str) -> u64 {
++    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x1000_0000_01b3))
++}
++
++/// A soft cluster of coloured splats, unique to each scan, standing in for a thumbnail.
++fn splat_art(p: &Painter, rect: Rect, seed: u64, count: usize, a: f32) {
++    let p = p.with_clip_rect(rect.intersect(p.clip_rect()));
++    p.rect_filled(rect, radius(14.0), mix(BG, CARD, 0.7));
++    let mut rng = seed;
++    let base = next_random(&mut rng);
++    for _ in 0..count {
++        let c = pos2(
++            rect.left() + rect.width() * (0.1 + 0.8 * next_random(&mut rng)),
++            rect.top() + rect.height() * (0.1 + 0.8 * next_random(&mut rng)),
++        );
++        let r = rect.height().min(rect.width()) * (0.05 + 0.18 * next_random(&mut rng));
++        let color = spectrum(base + 0.45 * next_random(&mut rng));
++        p.circle_filled(c, r, color.gamma_multiply(0.16 * a));
++        p.circle_filled(c, r * 0.55, color.gamma_multiply(0.32 * a));
++        p.circle_filled(c, r * 0.2, color.gamma_multiply(0.7 * a));
++    }
++}
++
++fn text_galley(ui: &Ui, text: &str, size: f32, color: Color32) -> Arc<egui::Galley> {
++    ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(size), color)
++}
++
++fn draw_text(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) -> Rect {
++    p.text(pos, align, text, FontId::proportional(size), color)
++}
++
++// Icons, drawn in a box of half-size `s` around `c`.
++
++fn icon_back(p: &Painter, c: Pos2, s: f32, color: Color32) {
++    let stroke = Stroke::new(2.2, color);
++    p.line_segment([c + vec2(s * 0.18, -s * 0.36), c + vec2(-s * 0.18, 0.0)], stroke);
++    p.line_segment([c + vec2(-s * 0.18, 0.0), c + vec2(s * 0.18, s * 0.36)], stroke);
++}
++
++fn icon_gear(p: &Painter, c: Pos2, s: f32, color: Color32) {
++    let r = s * 0.24;
++    p.circle_stroke(c, r, Stroke::new(2.0, color));
++    for i in 0..8 {
++        let d = egui::Vec2::angled(i as f32 * TAU / 8.0);
++        p.line_segment([c + d * r * 1.45, c + d * r * 1.95], Stroke::new(2.4, color));
++    }
++}
++
++fn icon_reset(p: &Painter, c: Pos2, s: f32, color: Color32) {
++    let r = s * 0.38;
++    let stroke = Stroke::new(2.2, color);
++    let start = -0.15 * TAU;
++    let points: Vec<Pos2> = (0..=24)
++        .map(|i| c + egui::Vec2::angled(start + i as f32 / 24.0 * 0.78 * TAU) * r)
++        .collect();
++    p.add(Shape::line(points, stroke));
++    let tip = c + egui::Vec2::angled(start) * r;
++    p.line_segment([tip, tip + vec2(-s * 0.26, -s * 0.04)], stroke);
++    p.line_segment([tip, tip + vec2(-s * 0.02, s * 0.26)], stroke);
++}
++
++fn icon_timeline(p: &Painter, c: Pos2, s: f32, color: Color32) {
++    let stroke = Stroke::new(2.0, color);
++    p.line_segment([c + vec2(-s * 0.45, s * 0.15), c + vec2(s * 0.45, s * 0.15)], stroke);
++    for i in 0..4 {
++        let x = -s * 0.45 + i as f32 * s * 0.3;
++        let h = s * (0.12 + 0.1 * i as f32);
++        p.line_segment([c + vec2(x, s * 0.15), c + vec2(x, s * 0.15 - h)], stroke);
++    }
++    p.circle_filled(c + vec2(s * 0.15, s * 0.15), s * 0.13, color);
++}
++
++fn icon_play(p: &Painter, c: Pos2, s: f32, color: Color32) {
++    let pts = vec![c + vec2(-s * 0.22, -s * 0.32), c + vec2(s * 0.34, 0.0), c + vec2(-s * 0.22, s * 0.32)];
++    p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
++}
++
++fn icon_pause(p: &Painter, c: Pos2, s: f32, color: Color32) {
++    for dx in [-0.16, 0.16] {
++        let r = Rect::from_center_size(c + vec2(s * dx, 0.0), vec2(s * 0.17, s * 0.62));
++        p.rect_filled(r, radius(2.0), color);
++    }
++}
++
++fn icon_more(p: &Painter, c: Pos2, s: f32, color: Color32) {
++    for dx in [-0.32, 0.0, 0.32] {
++        p.circle_filled(c + vec2(s * dx, 0.0), s * 0.08, color);
++    }
++}
++
++fn icon_chevron(p: &Painter, c: Pos2, s: f32, color: Color32, up: bool) {
++    let d = if up { -1.0 } else { 1.0 };
++    let stroke = Stroke::new(2.4, color);
++    p.line_segment([c + vec2(-s * 0.3, -d * s * 0.12), c + vec2(0.0, d * s * 0.2)], stroke);
++    p.line_segment([c + vec2(0.0, d * s * 0.2), c + vec2(s * 0.3, -d * s * 0.12)], stroke);
++}
++
++fn round_button(ui: &mut Ui, d: f32, active: bool, draw: impl FnOnce(&Painter, Pos2, f32, Color32)) -> Response {
++    let (rect, response) = ui.allocate_exact_size(vec2(d, d), Sense::click());
++    let p = ui.painter();
++    let fill = if response.is_pointer_button_down_on() {
++        Color32::from_white_alpha(70)
++    } else if active {
++        VIOLET.gamma_multiply(0.7)
++    } else {
++        Color32::from_black_alpha(150)
++    };
++    p.circle_filled(rect.center(), d / 2.0, fill);
++    p.circle_stroke(rect.center(), d / 2.0 - 0.5, Stroke::new(1.0, Color32::from_white_alpha(46)));
++    draw(p, rect.center(), d / 2.0, TEXT);
++    response
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum PillKind {
++    Primary,
++    Plain,
++    Danger,
++}
++
++fn pill(ui: &mut Ui, text: &str, kind: PillKind, phase: f32) -> Response {
++    let color = if kind == PillKind::Primary { Color32::from_rgb(12, 14, 20) } else { TEXT };
++    let galley = text_galley(ui, text, 15.0, color);
++    let size = vec2(galley.size().x + 36.0, 40.0);
++    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
++    let p = ui.painter();
++    match kind {
++        PillKind::Primary => gradient_bar(p, rect, 1.0, phase, 1.0, false),
++        PillKind::Plain => {
++            p.rect_filled(rect, radius(20.0), Color32::from_white_alpha(22));
++            p.rect_stroke(rect, radius(20.0), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
++        }
++        PillKind::Danger => {
++            p.rect_filled(rect, radius(20.0), DANGER.gamma_multiply(0.85));
++        }
++    }
++    if response.is_pointer_button_down_on() {
++        p.rect_filled(rect, radius(20.0), Color32::from_black_alpha(60));
++    }
++    p.galley(rect.center() - galley.size() / 2.0, galley, color);
++    response
++}
++
++fn toggle(ui: &mut Ui, on: bool) -> Response {
++    let (rect, response) = ui.allocate_exact_size(vec2(46.0, 26.0), Sense::click());
++    let p = ui.painter();
++    if on {
++        gradient_bar(p, rect, 1.0, 0.0, 1.0, false);
++    } else {
++        p.rect_filled(rect, radius(13.0), Color32::from_white_alpha(36));
++    }
++    let x = if on { rect.right() - 13.0 } else { rect.left() + 13.0 };
++    p.circle_filled(pos2(x, rect.center().y), 10.0, TEXT);
++    response
++}
++
++fn section_label(ui: &mut Ui, text: &str) {
++    ui.add_space(6.0);
++    ui.label(RichText::new(text.to_uppercase()).size(11.5).color(MUTED).strong());
++    ui.add_space(4.0);
++}
++
++fn ago(seconds: u64) -> String {
++    let now = now_seconds();
++    let d = now.saturating_sub(seconds);
++    match d {
++        0..=59 => "just now".to_owned(),
++        60..=3599 => format!("{} min ago", d / 60),
++        3600..=86_399 => format!("{} h ago", d / 3600),
++        _ => format!("{} days ago", d / 86_400),
++    }
++}
++
++fn clock(seconds: u32) -> String {
++    format!("{}:{:02}", seconds / 60, seconds % 60)
++}
++
++fn splat_count(n: u32) -> String {
++    if n >= 1000 { format!("{:.1}k splats", n as f32 / 1000.0) } else { format!("{n} splats") }
++}
++
++// ---------------------------------------------------------------------------------------------
++// State
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum Screen {
++    Library,
++    Scene,
++    Details,
++}
++
++enum ShellEvent {
++    Imported { job: Job, model: bool, quality: Quality },
++    ImportFailed { dir: PathBuf, message: Option<String> },
++    ReplayLoaded { id: String, index: usize, splats: Splats<MainBackend> },
++    /// Bounds of a model that has no saved view, to place the camera.
++    Framed { id: String, bounds: BoundingBox },
++    Notice(String),
++}
++
++#[derive(Clone)]
++enum Confirm {
++    Delete(String),
++    StopTraining,
++    SwitchTo(String),
++    Leave,
++}
++
++enum Action {
++    Open(String),
++    Enter,
++    NewScan(Quality),
++    StopTraining,
++    TrainAgain(String),
++    Delete(String),
++    Replay(String),
++    Leave,
++}
++
++struct TrainingRun {
++    id: String,
++    schedule: Vec<u32>,
++    next: usize,
++    last_save: Instant,
++}
++
++#[derive(Clone, Copy, PartialEq)]
++enum Role {
++    Stick,
++    Rise(f32),
++    Look,
++    Ignore,
++}
++
++struct TouchState {
++    role: Role,
++    pos: Pos2,
++}
++
++struct Stick {
++    /// Saved centre as a fraction of the screen, for portrait [0] and landscape [1].
++    centre: [Option<Vec2>; 2],
++    radius: f32,
++    touch: Option<u64>,
++    vector: Vec2,
++    grab: Option<(Instant, Pos2)>,
++    moving: bool,
++    last_tap: Option<Instant>,
++    shown: bool,
++    placed_once: bool,
++}
++
++struct ReplayFrame {
++    step: u32,
++    splats: Option<Splats<MainBackend>>,
++}
++
++struct Timeline {
++    id: String,
++    total: u32,
++    frames: Vec<ReplayFrame>,
++    index: usize,
++    shown: Option<usize>,
++    playing: bool,
++    clock: f32,
++}
++
++struct Fly {
++    started: Instant,
++    from: Vec3,
++    to: Camera,
++}
++
++pub(crate) struct WalkShell {
++    store: Option<JobStore>,
++    scene: ScenePanel,
++    screen: Screen,
++    showing: Option<String>,
++    training: Option<TrainingRun>,
++    paused: bool,
++    live_frames: Vec<(u32, Splats<MainBackend>)>,
++    events: (UnboundedSender<ShellEvent>, UnboundedReceiver<ShellEvent>),
++    actions: Vec<Action>,
++    new_scan: Option<Quality>,
++    /// Folder of the scan being imported, which holds `progress.txt` while a video is read.
++    importing: Option<PathBuf>,
++    menu: Option<String>,
++    confirm: Option<Confirm>,
++    toast: Option<(String, Instant)>,
++    // Scene
++    walk: bool,
++    walk_start: Option<Camera>,
++    pending_walk: bool,
++    /// Waiting for a model's bounds before the first view.
++    framing: bool,
++    fly: Option<Fly>,
++    stick: Stick,
++    touches: HashMap<u64, TouchState>,
++    saw_touch: bool,
++    pointer_down: bool,
++    last_touch: Instant,
++    hud_rects: Vec<Rect>,
++    hud_next: Vec<Rect>,
++    sheet: bool,
++    timeline: Option<Timeline>,
++}
++
++impl WalkShell {
++    pub(crate) fn new(device: wgpu::Device, queue: wgpu::Queue, renderer: Arc<EguiRwLock<Renderer>>, ctx: &egui::Context) -> Self {
++        let _ = EGUI_CTX.set(ctx.clone());
++        // egui drops a press held past 0.8 s as a long press. While a scene renders slowly (a training step, a
++        // weak GPU) the press and release can land in frames a second apart, and the tap would be lost.
++        // Nothing here uses long presses through egui (the joystick reads touches itself), so allow longer taps.
++        ctx.options_mut(|o| o.input_options.max_click_duration = 4.0);
++        let store = DATA_DIR.get().map(|dir| JobStore::open(dir));
++        let mut scene = ScenePanel::new(device, queue, renderer);
++        if SOFTWARE_GPU.load(Ordering::SeqCst) {
++            // A GPU that runs on the CPU renders slowly; fewer pixels keep it usable for testing.
++            scene.render_scale = 0.4;
++        }
++        let mut shell = Self {
++            store,
++            scene,
++            screen: Screen::Library,
++            showing: None,
++            training: None,
++            paused: false,
++            live_frames: vec![],
++            events: unbounded_channel(),
++            actions: vec![],
++            new_scan: None,
++            importing: None,
++            menu: None,
++            confirm: None,
++            toast: None,
++            walk: true,
++            walk_start: None,
++            pending_walk: false,
++            framing: false,
++            fly: None,
++            stick: Stick {
++                centre: [None, None],
++                radius: 58.0,
++                touch: None,
++                vector: Vec2::ZERO,
++                grab: None,
++                moving: false,
++                last_tap: None,
++                shown: true,
++                placed_once: false,
++            },
++            touches: HashMap::new(),
++            saw_touch: false,
++            pointer_down: false,
++            last_touch: Instant::now(),
++            hud_rects: vec![],
++            hud_next: vec![],
++            sheet: false,
++            timeline: None,
++        };
++        shell.load_prefs();
++        shell
++    }
++
++    pub(crate) fn wants_details(&self) -> bool {
++        self.screen == Screen::Details
++    }
++
++    fn jobs(&self) -> &[Job] {
++        self.store.as_ref().map_or(&[], |s| s.jobs.as_slice())
++    }
++
++    fn job(&self, id: &str) -> Option<Job> {
++        self.store.as_ref()?.get(id).cloned()
++    }
++
++    fn put(&mut self, job: &Job) {
++        if let Some(store) = self.store.as_mut() {
++            store.put(job);
++        }
++    }
++
++    fn say(&mut self, text: impl Into<String>) {
++        self.toast = Some((text.into(), Instant::now()));
++    }
++
++    fn prefs_path() -> Option<PathBuf> {
++        DATA_DIR.get().map(|d| d.join("walkin").join("ui.txt"))
++    }
++
++    fn load_prefs(&mut self) {
++        let Some(text) = Self::prefs_path().and_then(|p| std::fs::read_to_string(p).ok()) else { return };
++        for line in text.lines() {
++            let Some((key, value)) = line.split_once('=') else { continue };
++            let pair = || {
++                let (x, y) = value.split_once(',')?;
++                Some(Vec2::new(x.parse().ok()?, y.parse().ok()?))
++            };
++            match key {
++                "stick0" => self.stick.centre[0] = pair(),
++                "stick1" => self.stick.centre[1] = pair(),
++                "radius" => self.stick.radius = value.parse().unwrap_or(58.0f32).clamp(40.0, 80.0),
++                "shown" => self.stick.shown = value != "0",
++                "placed" => self.stick.placed_once = value == "1",
++                _ => {}
++            }
++        }
++    }
++
++    fn save_prefs(&self) {
++        let Some(path) = Self::prefs_path() else { return };
++        let pair = |v: Option<Vec2>| v.map_or(String::new(), |v| format!("{},{}", v.x, v.y));
++        let text = format!(
++            "stick0={}\nstick1={}\nradius={}\nshown={}\nplaced={}\n",
++            pair(self.stick.centre[0]),
++            pair(self.stick.centre[1]),
++            self.stick.radius,
++            u8::from(self.stick.shown),
++            u8::from(self.stick.placed_once),
++        );
++        let _ = write_atomic(&path, text.as_bytes());
++    }
++
++    // -----------------------------------------------------------------------------------------
++    // Process messages
++
++    pub(crate) fn on_message(&mut self, message: &ProcessMessage, process: &UiProcess) {
++        self.scene.on_message(message, process);
++        match message {
++            ProcessMessage::TrainStep { splats, iter, total_elapsed, .. } => {
++                let Some(run) = self.training.as_mut() else { return };
++                let id = run.id.clone();
++                let mut snapshot = false;
++                while run.next < run.schedule.len() && *iter >= run.schedule[run.next] {
++                    run.next += 1;
++                    snapshot = true;
++                }
++                let save_now = snapshot || run.last_save.elapsed() > Duration::from_secs(2);
++                if save_now {
++                    run.last_save = Instant::now();
++                }
++                let Some(mut job) = self.job(&id) else { return };
++                job.step = *iter;
++                job.splats = splats.num_splats();
++                job.train_seconds = total_elapsed.as_secs() as u32;
++                let done = *iter >= job.total;
++                if snapshot {
++                    let splats = (**splats).clone();
++                    self.live_frames.push((*iter, splats.clone()));
++                    self.save_snapshot(&job, *iter, splats, done);
++                }
++                if done {
++                    job.status = JobStatus::Done;
++                    self.training = None;
++                    self.paused = false;
++                    self.say(format!("{} is ready to walk", job.name));
++                }
++                if save_now || done {
++                    self.put(&job);
++                } else if let Some(store) = self.store.as_mut()
++                    && let Some(slot) = store.jobs.iter_mut().find(|j| j.id == id)
++                {
++                    *slot = job;
++                }
++            }
++            ProcessMessage::ViewSplats { splats, progress, .. } if *progress >= 1.0 && self.training.is_none() => {
++                if let Some(id) = self.showing.clone()
++                    && let Some(mut job) = self.job(&id)
++                    && job.splats == 0
++                {
++                    job.splats = splats.num_splats();
++                    self.put(&job);
++                }
++            }
++            _ => {}
++        }
++    }
++
++    pub(crate) fn on_error(&mut self, error: &anyhow::Error, process: &UiProcess) {
++        self.scene.on_error(error, process);
++        if let Some(run) = self.training.take()
++            && let Some(mut job) = self.job(&run.id)
++        {
++            job.status = JobStatus::Failed;
++            job.error = error.to_string();
++            self.put(&job);
++        }
++    }
++
++    fn save_snapshot(&self, job: &Job, step: u32, splats: Splats<MainBackend>, last: bool) {
++        let path = job.snapshot_path(step);
++        let model = job.model();
++        let sender = self.events.0.clone();
++        tokio_wasm::task::spawn(async move {
++            match brush_serde::splat_to_ply(splats).await {
++                Ok(data) => {
++                    if let Some(dir) = path.parent() {
++                        let _ = std::fs::create_dir_all(dir);
++                    }
++                    let _ = write_atomic(&path, &data);
++                    // Brush writes the final model itself; earlier snapshots keep model.ply current.
++                    if !last {
++                        let _ = write_atomic(&model, &data);
++                    }
++                }
++                Err(e) => {
++                    let _ = sender.send(ShellEvent::Notice(format!("Could not save a snapshot: {e}")));
++                }
++            }
++        });
++    }
++
++    // -----------------------------------------------------------------------------------------
++    // Starting, opening and stopping
++
++    fn train_args(job: &Job) -> ProcessArgs {
++        let mut args = ProcessArgs::default();
++        let software = SOFTWARE_GPU.load(Ordering::SeqCst);
++        let total = if software { job.total.max(10) } else { job.total.max(100) };
++        let quality = Quality::ALL.into_iter().find(|q| q.steps() == total).unwrap_or(Quality::Quick);
++        args.train_config.total_steps = total;
++        args.train_config.max_splats = quality.max_splats();
++        args.train_config.growth_stop_iter = total * 3 / 4;
++        args.model_config.sh_degree = 0;
++        args.load_config.max_resolution = 640;
++        if software {
++            // SSIM's convolution fails on a CPU Vulkan: train on the L1 loss alone, small, which is enough
++            // to test the app.
++            args.train_config.ssim_weight = 0.0;
++            args.load_config.max_resolution = 160;
++            args.train_config.max_splats = 20_000;
++        }
++        args.process_config.export_path = job.dir.to_string_lossy().into_owned();
++        args.process_config.export_name = "model.ply".to_owned();
++        args.process_config.export_every = 1_000_000;
++        args
++    }
++
++    fn start_training(&mut self, process: &UiProcess, id: &str) {
++        let Some(mut job) = self.job(id) else { return };
++        if !job.has_dataset() {
++            self.say("This scan has no dataset to train on");
++            return;
++        }
++        let _ = std::fs::remove_dir_all(job.snapshot_dir());
++        let _ = std::fs::create_dir_all(job.snapshot_dir());
++        if SOFTWARE_GPU.load(Ordering::SeqCst) {
++            // A step takes about twenty seconds on a CPU Vulkan: keep test runs short.
++            job.total = job.total.min(40);
++        }
++        job.status = JobStatus::Training;
++        job.step = 0;
++        job.splats = 0;
++        job.train_seconds = 0;
++        job.error.clear();
++        self.put(&job);
++        let (sender, receiver) = tokio::sync::oneshot::channel();
++        process.start_new_process(DataSource::Path(job.dataset().to_string_lossy().into_owned()), receiver);
++        let _ = sender.send(Self::train_args(&job));
++        self.training = Some(TrainingRun {
++            id: job.id.clone(),
++            schedule: snapshot_steps(job.total),
++            next: 0,
++            last_save: Instant::now(),
++        });
++        self.paused = false;
++        self.live_frames.clear();
++        self.show(id);
++    }
++
++    fn open_model(&mut self, process: &UiProcess, id: &str) {
++        let Some(job) = self.job(id) else { return };
++        if !job.has_model() {
++            self.say("This scan has no model yet");
++            return;
++        }
++        let (sender, receiver) = tokio::sync::oneshot::channel();
++        process.start_new_process(DataSource::Path(job.model().to_string_lossy().into_owned()), receiver);
++        let _ = sender.send(ProcessArgs::default());
++        self.live_frames.clear();
++        self.show(id);
++    }
++
++    fn show(&mut self, id: &str) {
++        self.showing = Some(id.to_owned());
++        self.scene.set_replay(None);
++        self.timeline = None;
++        self.walk_start = None;
++        self.fly = None;
++        self.pending_walk = true;
++        self.framing = false;
++        self.walk = true;
++        self.screen = Screen::Scene;
++        self.last_touch = Instant::now();
++    }
++
++    fn stop_training(&mut self, process: &UiProcess) {
++        if let Some(run) = self.training.take() {
++            process.stop_process();
++            if let Some(mut job) = self.job(&run.id) {
++                job.status = JobStatus::Stopped;
++                self.put(&job);
++            }
++            self.paused = false;
++            self.say("Training stopped · progress kept");
++        }
++    }
++
++    fn import(&mut self, quality: Quality) {
++        let Some(store) = self.store.as_mut() else {
++            self.say("Storage is unavailable");
++            return;
++        };
++        let name = store.next_name();
++        let job = store.create(&name);
++        self.importing = Some(job.dir.clone());
++        let sender = self.events.0.clone();
++        let dir = job.dir.clone();
++        tokio_wasm::task::spawn(async move {
++            use tokio::io::AsyncReadExt;
++            let result: Result<bool, Option<String>> = async {
++                let mut reader = rrfd::pick_file().await.map_err(|_| None)?;
++                let incoming = dir.join("incoming.part");
++                let mut head = [0u8; 12];
++                let mut read = 0;
++                while read < head.len() {
++                    let n = reader.read(&mut head[read..]).await.map_err(|e| Some(e.to_string()))?;
++                    if n == 0 {
++                        break;
++                    }
++                    read += n;
++                }
++                let mut file = tokio::fs::File::create(&incoming).await.map_err(|e| Some(e.to_string()))?;
++                tokio::io::AsyncWriteExt::write_all(&mut file, &head[..read]).await.map_err(|e| Some(e.to_string()))?;
++                tokio::io::copy(&mut reader, &mut file).await.map_err(|e| Some(e.to_string()))?;
++                tokio::io::AsyncWriteExt::flush(&mut file).await.map_err(|e| Some(e.to_string()))?;
++                drop(file);
++                let head = &head[..read];
++                if head.starts_with(b"ply") {
++                    std::fs::rename(&incoming, dir.join("model.ply")).map_err(|e| Some(e.to_string()))?;
++                    return Ok(true);
++                }
++                // MP4 and MOV files open with a box whose type sits at bytes 4..8.
++                let video = head.len() >= 8 && matches!(&head[4..8], b"ftyp" | b"moov" | b"mdat" | b"wide" | b"free");
++                if !video {
++                    return Err(Some("Choose a video from your camera".to_owned()));
++                }
++                let source = dir.join("video.mp4");
++                std::fs::rename(&incoming, &source).map_err(|e| Some(e.to_string()))?;
++                let built = Self::build_from_video(source.clone(), dir.clone()).await;
++                let _ = std::fs::remove_file(&source);
++                built.map_err(Some)?;
++                Ok(false)
++            }
++            .await;
++            let event = match result {
++                Ok(model) => ShellEvent::Imported { job, model, quality },
++                Err(message) => ShellEvent::ImportFailed { dir, message },
++            };
++            let _ = sender.send(event);
++            if let Some(ctx) = EGUI_CTX.get() {
++                ctx.request_repaint();
++            }
++        });
++    }
++
++    /// Finds the camera along [video] and writes `dataset.zip` into [dir], on the phone.
++    async fn build_from_video(video: PathBuf, dir: PathBuf) -> Result<(), String> {
++        #[cfg(target_os = "android")]
++        {
++            let video = video.to_string_lossy().into_owned();
++            let dir = dir.to_string_lossy().into_owned();
++            tokio::task::spawn_blocking(move || rrfd::android::build_video_dataset(&video, &dir))
++                .await
++                .map_err(|e| e.to_string())?
++        }
++        #[cfg(not(target_os = "android"))]
++        {
++            let _ = (video, dir);
++            Err("Videos are read by the Android app".to_owned())
++        }
++    }
++
++    fn open_timeline(&mut self, process: &UiProcess) {
++        let Some(id) = self.showing.clone() else { return };
++        let Some(job) = self.job(&id) else { return };
++        let live = self.training.as_ref().is_some_and(|run| run.id == id) || !self.live_frames.is_empty();
++        let frames: Vec<ReplayFrame> = if live {
++            self.live_frames.iter().map(|(step, s)| ReplayFrame { step: *step, splats: Some(s.clone()) }).collect()
++        } else {
++            job.snapshots().iter().map(|(step, _)| ReplayFrame { step: *step, splats: None }).collect()
++        };
++        if frames.is_empty() {
++            self.say("No snapshots yet · they appear as training runs");
++            return;
++        }
++        if !live && let Some(device) = process.burn_device() {
++            let sender = self.events.0.clone();
++            let paths = job.snapshots();
++            let id = id.clone();
++            tokio_wasm::task::spawn(async move {
++                for (index, (_, path)) in paths.into_iter().enumerate() {
++                    let Ok(file) = tokio::fs::File::open(&path).await else { continue };
++                    let reader = tokio::io::BufReader::new(file);
++                    if let Ok(message) = brush_serde::load_splat_from_ply(reader, None, device.clone()).await {
++                        let _ = sender.send(ShellEvent::ReplayLoaded { id: id.clone(), index, splats: message.splats });
++                        if let Some(ctx) = EGUI_CTX.get() {
++                            ctx.request_repaint();
++                        }
++                    }
++                }
++            });
++        }
++        self.timeline = Some(Timeline {
++            id,
++            total: job.total.max(frames.last().map_or(0, |f| f.step)),
++            frames,
++            index: 0,
++            shown: None,
++            playing: true,
++            clock: 0.0,
++        });
++    }
++
++    fn close_timeline(&mut self) {
++        self.timeline = None;
++        self.scene.set_replay(None);
++    }
++
++    fn reset_view(&mut self, process: &UiProcess) {
++        if let Some(start) = &self.walk_start {
++            process.set_cam_transform(start.position, start.rotation);
++            process.set_cam_fov(start.fov_y);
++        }
++        let mut settings = process.get_cam_settings();
++        settings.splat_scale = None;
++        process.set_cam_settings(&settings);
++        self.fly = None;
++        self.say("View reset");
++    }
++
++    fn handle_events(&mut self, process: &UiProcess) {
++        while let Ok(event) = self.events.1.try_recv() {
++            match event {
++                ShellEvent::Imported { mut job, model, quality } => {
++                    self.importing = None;
++                    let id = job.id.clone();
++                    job.created = now_seconds();
++                    job.total = if model { 0 } else { quality.steps() };
++                    job.status = if model { JobStatus::Done } else { JobStatus::Stopped };
++                    self.put(&job);
++                    if model {
++                        self.open_model(process, &id);
++                    } else {
++                        if self.training.is_some() {
++                            self.stop_training(process);
++                        }
++                        self.start_training(process, &id);
++                    }
++                }
++                ShellEvent::ImportFailed { dir, message } => {
++                    self.importing = None;
++                    let _ = std::fs::remove_dir_all(dir);
++                    if let Some(message) = message {
++                        self.say(message);
++                    }
++                }
++                ShellEvent::ReplayLoaded { id, index, splats } => {
++                    if let Some(timeline) = self.timeline.as_mut()
++                        && timeline.id == id
++                        && let Some(frame) = timeline.frames.get_mut(index)
++                    {
++                        frame.splats = Some(splats);
++                        timeline.shown = None;
++                    }
++                }
++                ShellEvent::Framed { id, bounds } => {
++                    self.framing = false;
++                    if self.showing.as_deref() == Some(id.as_str())
++                        && let Some(job) = self.job(&id)
++                    {
++                        // Stand back from the middle of the model, far enough to see most of it.
++                        let distance = (bounds.median_size() * 1.2).max(0.2);
++                        let centre = process.model_local_to_world().transform_point3(bounds.center);
++                        process.set_cam_transform(centre - Vec3::Z * distance, Quat::IDENTITY);
++                        process.set_cam_focus_distance(distance);
++                        Self::save_view(&job, process);
++                    }
++                }
++                ShellEvent::Notice(text) => self.say(text),
++            }
++        }
++    }
++
++    fn apply_actions(&mut self, process: &UiProcess) {
++        for action in std::mem::take(&mut self.actions) {
++            match action {
++                Action::Open(id) => {
++                    let training_other = self.training.as_ref().is_some_and(|run| run.id != id);
++                    if self.training.as_ref().is_some_and(|run| run.id == id) || self.showing.as_deref() == Some(id.as_str()) {
++                        self.screen = Screen::Scene;
++                    } else if training_other {
++                        self.confirm = Some(Confirm::SwitchTo(id));
++                    } else {
++                        self.open_model(process, &id);
++                    }
++                }
++                Action::Enter => self.screen = Screen::Scene,
++                Action::NewScan(quality) => {
++                    self.new_scan = None;
++                    self.import(quality);
++                }
++                Action::StopTraining => self.stop_training(process),
++                Action::TrainAgain(id) => {
++                    if self.training.is_some() {
++                        self.stop_training(process);
++                    }
++                    self.start_training(process, &id);
++                }
++                Action::Delete(id) => {
++                    if self.training.as_ref().is_some_and(|run| run.id == id) {
++                        self.stop_training(process);
++                    }
++                    if self.showing.as_deref() == Some(id.as_str()) {
++                        process.stop_process();
++                        self.showing = None;
++                        self.timeline = None;
++                    }
++                    if let Some(store) = self.store.as_mut() {
++                        store.remove(&id);
++                    }
++                    self.say("Scan deleted");
++                }
++                Action::Replay(id) => {
++                    if self.showing.as_deref() != Some(id.as_str()) {
++                        if self.training.is_some() {
++                            self.confirm = Some(Confirm::SwitchTo(id));
++                            continue;
++                        }
++                        self.open_model(process, &id);
++                    }
++                    self.screen = Screen::Scene;
++                    self.open_timeline(process);
++                }
++                Action::Leave => {
++                    self.stop_training(process);
++                    HANDLES_BACK.store(false, Ordering::SeqCst);
++                    #[cfg(target_os = "android")]
++                    rrfd::android::finish_activity();
++                }
++            }
++        }
++    }
++
++    fn back(&mut self) {
++        if self.menu.take().is_some() || self.confirm.take().is_some() || self.new_scan.take().is_some() {
++            return;
++        }
++        if self.sheet {
++            self.sheet = false;
++        } else if self.timeline.is_some() {
++            self.close_timeline();
++        } else if self.screen == Screen::Details {
++            self.screen = Screen::Scene;
++        } else if self.screen == Screen::Scene {
++            self.screen = Screen::Library;
++        } else if self.training.is_some() {
++            self.confirm = Some(Confirm::Leave);
++        }
++    }
++
++    // -----------------------------------------------------------------------------------------
++    // Frame
++
++    pub(crate) fn ui(&mut self, ui: &mut Ui, process: &UiProcess) {
++        self.handle_events(process);
++        if BACK_PENDING.swap(false, Ordering::SeqCst) {
++            self.back();
++        }
++        // Dialogs first: one opened by a tap in this frame shows next frame, so that same tap cannot close it.
++        self.modals(ui.ctx());
++        match self.screen {
++            Screen::Library | Screen::Details => self.library(ui),
++            Screen::Scene => self.scene_screen(ui, process),
++        }
++        self.draw_toast(ui.ctx());
++        self.apply_actions(process);
++        let handles = self.screen != Screen::Library
++            || self.training.is_some()
++            || self.sheet
++            || self.timeline.is_some()
++            || self.menu.is_some()
++            || self.confirm.is_some()
++            || self.new_scan.is_some();
++        HANDLES_BACK.store(handles, Ordering::SeqCst);
++    }
++
++    /// Thin bar above Brush's own panels, back to the scene.
++    pub(crate) fn details_bar(&mut self, ui: &mut Ui) {
++        self.handle_events_quiet();
++        if BACK_PENDING.swap(false, Ordering::SeqCst) {
++            self.screen = Screen::Scene;
++        }
++        ui.horizontal(|ui| {
++            if round_button(ui, 38.0, false, icon_back).clicked() {
++                self.screen = Screen::Scene;
++            }
++            ui.label(RichText::new("Stats & dataset").size(16.0).color(TEXT).strong());
++        });
++        HANDLES_BACK.store(true, Ordering::SeqCst);
++    }
++
++    fn handle_events_quiet(&mut self) {
++        // Imports and replays finish on the next full frame; nothing to do here.
++    }
++
++    // -----------------------------------------------------------------------------------------
++    // Library
++
++    fn backdrop(&self, p: &Painter, rect: Rect, time: f32) {
++        p.rect_filled(rect, CornerRadius::ZERO, BG);
++        let mut rng = 0x5eed_u64;
++        for _ in 0..42 {
++            let bx = next_random(&mut rng);
++            let by = next_random(&mut rng);
++            let speed = 0.01 + 0.02 * next_random(&mut rng);
++            let phase = next_random(&mut rng) * TAU;
++            let x = rect.left() + rect.width() * (bx + 0.03 * (time * speed * 6.0 + phase).sin()).rem_euclid(1.0);
++            let y = rect.top() + rect.height() * (by - time * speed * 0.2).rem_euclid(1.0);
++            let r = 1.5 + 4.5 * next_random(&mut rng);
++            let color = spectrum(next_random(&mut rng));
++            p.circle_filled(pos2(x, y), r * 2.4, color.gamma_multiply(0.05));
++            p.circle_filled(pos2(x, y), r, color.gamma_multiply(0.22));
++        }
++    }
++
++    fn library(&mut self, ui: &mut Ui) {
++        let rect = ui.max_rect();
++        let time = ui.input(|i| i.time) as f32;
++        self.backdrop(ui.painter(), rect, time);
++        ui.ctx().request_repaint_after(Duration::from_millis(50));
++        let landscape = rect.width() > rect.height() * 1.15;
++        let margin = if landscape { 28 } else { 18 };
++        egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
++            Frame::new().inner_margin(Margin::symmetric(margin, 18)).show(ui, |ui| {
++                self.library_header(ui, time);
++                ui.add_space(16.0);
++                if landscape {
++                    ui.columns(2, |cols| {
++                        let (left, right) = cols.split_at_mut(1);
++                        self.showing_card(&mut left[0], time);
++                        self.training_card(&mut left[0], time);
++                        if self.showing.is_none() && self.training.is_none() {
++                            self.empty_card(&mut left[0], time);
++                        }
++                        self.library_list(&mut right[0]);
++                    });
++                } else {
++                    self.showing_card(ui, time);
++                    self.training_card(ui, time);
++                    if self.showing.is_none() && self.training.is_none() && self.jobs().is_empty() {
++                        self.empty_card(ui, time);
++                    }
++                    self.library_list(ui);
++                }
++                ui.add_space(28.0);
++            });
++        });
++    }
++
++    fn library_header(&mut self, ui: &mut Ui, time: f32) {
++        ui.horizontal(|ui| {
++            ui.vertical(|ui| {
++                ui.label(RichText::new("Walk In").size(30.0).strong().color(TEXT));
++                let (line, _) = ui.allocate_exact_size(vec2(64.0, 4.0), Sense::hover());
++                gradient_bar(ui.painter(), line, 1.0, time * 0.05, 1.0, false);
++                ui.add_space(4.0);
++                ui.label(RichText::new("Scan a space, then step inside it.").size(13.5).color(MUTED));
++            });
++            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++                if pill(ui, "+  New scan", PillKind::Primary, time * 0.05).clicked() {
++                    self.new_scan = Some(Quality::Standard);
++                }
++            });
++        });
++    }
++
++    fn showing_card(&mut self, ui: &mut Ui, time: f32) {
++        let Some(id) = self.showing.clone() else { return };
++        let Some(job) = self.job(&id) else { return };
++        let live = self.training.as_ref().is_some_and(|run| run.id == id);
++        section_label(ui, "Now showing");
++        let w = ui.available_width();
++        let (rect, response) = ui.allocate_exact_size(vec2(w, 164.0), Sense::click());
++        let p = ui.painter();
++        splat_art(p, rect, seed_of(&job.id), 26, 1.0);
++        p.rect_filled(rect, radius(18.0), Color32::from_black_alpha(70));
++        p.rect_stroke(rect, radius(18.0), Stroke::new(1.5, spectrum(time * 0.05).gamma_multiply(0.8)), StrokeKind::Inside);
++        let chip = if live { "LIVE · TRAINING" } else { "IN THE VIEWER" };
++        let chip_rect = Rect::from_min_size(rect.min + vec2(16.0, 16.0), vec2(text_galley(ui, chip, 11.0, TEXT).size().x + 20.0, 22.0));
++        p.rect_filled(chip_rect, radius(11.0), Color32::from_black_alpha(150));
++        p.circle_filled(chip_rect.left_center() + vec2(9.0, 0.0), 3.0, if live { PINK } else { CYAN });
++        draw_text(p, chip_rect.left_center() + vec2(16.0, 0.0), Align2::LEFT_CENTER, chip, 11.0, TEXT);
++        draw_text(p, rect.left_bottom() + vec2(16.0, -46.0), Align2::LEFT_BOTTOM, &job.name, 24.0, TEXT);
++        let meta = if live {
++            format!("Step {} of {}", job.step, job.total)
++        } else {
++            format!("{} · {}", splat_count(job.splats), ago(job.created))
++        };
++        draw_text(p, rect.left_bottom() + vec2(16.0, -22.0), Align2::LEFT_BOTTOM, &meta, 13.0, MUTED);
++        let enter = Rect::from_min_size(rect.right_bottom() - vec2(112.0, 54.0), vec2(96.0, 38.0));
++        gradient_bar(p, enter, 1.0, time * 0.05, 1.0, false);
++        draw_text(p, enter.center(), Align2::CENTER_CENTER, "Enter  ›", 15.0, Color32::from_rgb(12, 14, 20));
++        if response.clicked() {
++            self.actions.push(Action::Enter);
++        }
++        ui.add_space(14.0);
++    }
++
++    fn training_card(&mut self, ui: &mut Ui, time: f32) {
++        let Some(run) = self.training.as_ref() else { return };
++        let Some(job) = self.job(&run.id) else { return };
++        section_label(ui, "Training");
++        let w = ui.available_width();
++        let (rect, response) = ui.allocate_exact_size(vec2(w, 132.0), Sense::click());
++        let p = ui.painter();
++        p.rect_filled(rect, radius(18.0), CARD);
++        p.rect_stroke(rect, radius(18.0), Stroke::new(1.0, CARD_EDGE), StrokeKind::Inside);
++        let art = Rect::from_min_size(rect.min + vec2(14.0, 14.0), vec2(52.0, 52.0));
++        splat_art(p, art, seed_of(&job.id), (6.0 + 20.0 * job.progress()) as usize, 0.4 + 0.6 * job.progress());
++        draw_text(p, art.right_top() + vec2(12.0, 6.0), Align2::LEFT_TOP, &job.name, 17.0, TEXT);
++        let status = if self.paused { "Paused" } else if job.step == 0 { "Preparing dataset…" } else { "Learning the space" };
++        draw_text(p, art.right_top() + vec2(12.0, 30.0), Align2::LEFT_TOP, status, 12.5, MUTED);
++        let bar = Rect::from_min_size(pos2(rect.left() + 14.0, rect.top() + 80.0), vec2(rect.width() - 28.0, 8.0));
++        gradient_bar(p, bar, job.progress().max(0.02), time * 0.12, 1.0, true);
++        let left = if job.step > 0 && job.train_seconds > 0 {
++            let per = job.train_seconds as f32 / job.step as f32;
++            format!(" · about {} left", clock((per * job.total.saturating_sub(job.step) as f32) as u32))
++        } else {
++            String::new()
++        };
++        draw_text(
++            p,
++            pos2(rect.left() + 14.0, rect.top() + 104.0),
++            Align2::LEFT_CENTER,
++            &format!("Step {} / {} · {}{left}", job.step, job.total, clock(job.train_seconds)),
++            12.5,
++            MUTED,
++        );
++        let stop = Rect::from_min_size(pos2(rect.right() - 76.0, rect.top() + 16.0), vec2(62.0, 30.0));
++        let stop_response = ui.interact(stop, ui.id().with("stop_training"), Sense::click());
++        let p = ui.painter();
++        p.rect_filled(stop, radius(15.0), Color32::from_white_alpha(if stop_response.is_pointer_button_down_on() { 50 } else { 20 }));
++        draw_text(p, stop.center(), Align2::CENTER_CENTER, "Stop", 13.0, DANGER);
++        if stop_response.clicked() {
++            self.confirm = Some(Confirm::StopTraining);
++        } else if response.clicked() {
++            let id = run.id.clone();
++            self.actions.push(Action::Open(id));
++        }
++        ui.add_space(14.0);
++    }
++
++    fn empty_card(&mut self, ui: &mut Ui, time: f32) {
++        let w = ui.available_width();
++        let (rect, _) = ui.allocate_exact_size(vec2(w, 190.0), Sense::hover());
++        let p = ui.painter();
++        p.rect_filled(rect, radius(18.0), CARD.gamma_multiply(0.8));
++        let c = rect.center_top() + vec2(0.0, 60.0);
++        ring(p, c, 30.0, 3.0, time * 0.05, 1.0);
++        glow(p, c, 10.0, VIOLET);
++        draw_text(p, c + vec2(0.0, 52.0), Align2::CENTER_CENTER, "No scans yet", 17.0, TEXT);
++        draw_text(
++            p,
++            c + vec2(0.0, 76.0),
++            Align2::CENTER_CENTER,
++            "Import a video of the room from your camera.",
++            12.5,
++            MUTED,
++        );
++        ui.add_space(14.0);
++    }
++
++    fn library_list(&mut self, ui: &mut Ui) {
++        let training = self.training.as_ref().map(|run| run.id.clone());
++        let jobs: Vec<Job> = self.jobs().iter().filter(|j| Some(&j.id) != training.as_ref()).cloned().collect();
++        if jobs.is_empty() {
++            return;
++        }
++        section_label(ui, &format!("Library · {}", jobs.len()));
++        for job in jobs {
++            self.job_row(ui, &job);
++        }
++    }
++
++    fn job_row(&mut self, ui: &mut Ui, job: &Job) {
++        let showing = self.showing.as_deref() == Some(job.id.as_str());
++        let w = ui.available_width();
++        let (rect, response) = ui.allocate_exact_size(vec2(w, 80.0), Sense::click());
++        let more_rect = Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), vec2(40.0, 40.0));
++        let more = ui.interact(more_rect, ui.id().with(("more", &job.id)), Sense::click());
++        let p = ui.painter();
++        let fill = if response.is_pointer_button_down_on() { mix(CARD, Color32::WHITE, 0.06) } else { CARD };
++        p.rect_filled(rect, radius(16.0), fill);
++        let edge = if showing { Stroke::new(1.5, VIOLET) } else { Stroke::new(1.0, CARD_EDGE) };
++        p.rect_stroke(rect, radius(16.0), edge, StrokeKind::Inside);
++        let art = Rect::from_min_size(rect.min + vec2(11.0, 11.0), vec2(58.0, 58.0));
++        splat_art(p, art, seed_of(&job.id), 16, if job.has_model() { 1.0 } else { 0.35 });
++        let x = art.right() + 13.0;
++        let name_rect = draw_text(p, pos2(x, rect.top() + 22.0), Align2::LEFT_CENTER, &job.name, 16.0, TEXT);
++        let (chip, color) = match job.status {
++            JobStatus::Done => ("Ready".to_owned(), CYAN),
++            JobStatus::Stopped if job.total > 0 => (format!("Stopped {}/{}", job.step, job.total), AMBER),
++            JobStatus::Stopped => ("Model".to_owned(), CYAN),
++            JobStatus::Failed => ("Failed".to_owned(), DANGER),
++            JobStatus::Training => ("Training".to_owned(), VIOLET),
++        };
++        let chip_galley = text_galley(ui, &chip, 11.0, color);
++        let chip_rect = Rect::from_min_size(pos2(name_rect.right() + 8.0, rect.top() + 13.0), chip_galley.size() + vec2(14.0, 6.0));
++        if chip_rect.right() < more_rect.left() - 4.0 {
++            p.rect_filled(chip_rect, radius(9.0), color.gamma_multiply(0.16));
++            p.galley(chip_rect.min + vec2(7.0, 3.0), chip_galley, color);
++        }
++        let mut meta = vec![ago(job.created)];
++        if job.splats > 0 {
++            meta.push(splat_count(job.splats));
++        }
++        if job.total > 0 {
++            meta.push(format!("{} steps", job.total));
++        }
++        draw_text(p, pos2(x, rect.top() + 47.0), Align2::LEFT_CENTER, &meta.join(" · "), 12.5, MUTED);
++        if !job.error.is_empty() && job.status == JobStatus::Failed {
++            let short: String = job.error.chars().take(42).collect();
++            draw_text(p, pos2(x, rect.top() + 65.0), Align2::LEFT_CENTER, &short, 11.0, DANGER.gamma_multiply(0.8));
++        }
++        icon_more(p, more_rect.center(), 18.0, MUTED);
++        if more.clicked() {
++            self.menu = Some(job.id.clone());
++        } else if response.clicked() {
++            if job.has_model() {
++                self.actions.push(Action::Open(job.id.clone()));
++            } else {
++                self.menu = Some(job.id.clone());
++            }
++        }
++        ui.add_space(10.0);
++    }
++
++    // -----------------------------------------------------------------------------------------
++    // Modals
++
++    fn modal_frame() -> Frame {
++        Frame::new()
++            .fill(CARD)
++            .stroke(Stroke::new(1.0, CARD_EDGE))
++            .corner_radius(radius(22.0))
++            .inner_margin(Margin::same(20))
++    }
++
++    fn modals(&mut self, ctx: &egui::Context) {
++        let width = (ctx.screen_rect().width() - 48.0).clamp(240.0, 380.0);
++        let time = ctx.input(|i| i.time) as f32;
++
++        if let Some(quality) = self.new_scan {
++            let mut choice = quality;
++            let mut close = false;
++            let modal = egui::Modal::new(Id::new("walk_new")).frame(Self::modal_frame()).show(ctx, |ui| {
++                ui.set_width(width);
++                ui.label(RichText::new("New scan").size(21.0).strong().color(TEXT));
++                ui.add_space(4.0);
++                ui.label(
++                    RichText::new("Pick a video of the room from your camera. The phone finds the camera path and trains a model you can walk into.")
++                        .size(13.0)
++                        .color(MUTED),
++                );
++                ui.add_space(14.0);
++                section_label(ui, "Training");
++                for q in Quality::ALL {
++                    let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
++                    let p = ui.painter();
++                    let selected = q == choice;
++                    p.rect_filled(rect, radius(14.0), if selected { VIOLET.gamma_multiply(0.22) } else { Color32::from_white_alpha(10) });
++                    if selected {
++                        p.rect_stroke(rect, radius(14.0), Stroke::new(1.5, VIOLET), StrokeKind::Inside);
++                    }
++                    draw_text(p, rect.left_center() + vec2(14.0, -9.0), Align2::LEFT_CENTER, q.label(), 15.0, TEXT);
++                    draw_text(p, rect.left_center() + vec2(14.0, 11.0), Align2::LEFT_CENTER, q.hint(), 12.0, MUTED);
++                    if selected {
++                        p.circle_filled(rect.right_center() - vec2(20.0, 0.0), 6.0, VIOLET);
++                    }
++                    if response.clicked() {
++                        choice = q;
++                    }
++                    ui.add_space(6.0);
++                }
++                ui.add_space(10.0);
++                ui.horizontal(|ui| {
++                    if pill(ui, "Choose file", PillKind::Primary, time * 0.05).clicked() {
++                        self.actions.push(Action::NewScan(choice));
++                    }
++                    if pill(ui, "Cancel", PillKind::Plain, 0.0).clicked() {
++                        close = true;
++                    }
++                });
++            });
++            if close || modal.should_close() {
++                self.new_scan = None;
++            } else if self.new_scan.is_some() {
++                self.new_scan = Some(choice);
++            }
++        }
++
++        if let Some(dir) = &self.importing {
++            // While a video is read, its stage and fraction are in progress.txt.
++            let progress = std::fs::read_to_string(dir.join("progress.txt")).ok().and_then(|text| {
++                let mut lines = text.lines();
++                let label = lines.next()?.to_owned();
++                let fraction = lines.next()?.trim().parse::<f32>().ok()?;
++                Some((label, fraction.clamp(0.0, 1.0)))
++            });
++            egui::Modal::new(Id::new("walk_importing")).frame(Self::modal_frame()).show(ctx, |ui| {
++                ui.set_width(width * 0.8);
++                ui.horizontal(|ui| {
++                    ui.spinner();
++                    let title = if progress.is_some() { "Reading your video…" } else { "Importing your file…" };
++                    ui.label(RichText::new(title).size(15.0).color(TEXT));
++                });
++                if let Some((label, fraction)) = &progress {
++                    ui.add_space(10.0);
++                    ui.label(RichText::new(label).size(12.5).color(MUTED));
++                    ui.add_space(6.0);
++                    ui.add(egui::ProgressBar::new(*fraction).show_percentage());
++                    ui.add_space(4.0);
++                    ui.label(RichText::new("Camera poses are found on this phone; a long video takes a few minutes.").size(11.5).color(MUTED));
++                }
++            });
++            ctx.request_repaint_after(Duration::from_millis(500));
++        }
++
++        if let Some(id) = self.menu.clone() {
++            let Some(job) = self.job(&id) else {
++                self.menu = None;
++                return;
++            };
++            let training_this = self.training.as_ref().is_some_and(|run| run.id == id);
++            let mut close = false;
++            let modal = egui::Modal::new(Id::new("walk_menu")).frame(Self::modal_frame()).show(ctx, |ui| {
++                ui.set_width(width);
++                ui.label(RichText::new(&job.name).size(19.0).strong().color(TEXT));
++                ui.label(RichText::new(format!("Created {}", ago(job.created))).size(12.5).color(MUTED));
++                ui.add_space(12.0);
++                let row = |ui: &mut Ui, text: &str, color: Color32| {
++                    let (rect, response) = ui.allocate_exact_size(vec2(width, 46.0), Sense::click());
++                    let p = ui.painter();
++                    if response.is_pointer_button_down_on() {
++                        p.rect_filled(rect, radius(12.0), Color32::from_white_alpha(16));
++                    }
++                    draw_text(p, rect.left_center() + vec2(8.0, 0.0), Align2::LEFT_CENTER, text, 15.5, color);
++                    response.clicked()
++                };
++                if (job.has_model() || training_this) && row(ui, "Walk in", TEXT) {
++                    self.actions.push(Action::Open(id.clone()));
++                    close = true;
++                }
++                if (!job.snapshots().is_empty() || training_this) && row(ui, "Replay training", TEXT) {
++                    self.actions.push(Action::Replay(id.clone()));
++                    close = true;
++                }
++                if job.has_dataset() && !training_this && row(ui, "Train again", TEXT) {
++                    self.actions.push(Action::TrainAgain(id.clone()));
++                    close = true;
++                }
++                if row(ui, "Delete", DANGER) {
++                    self.confirm = Some(Confirm::Delete(id.clone()));
++                    close = true;
++                }
++            });
++            if close || modal.should_close() {
++                self.menu = None;
++            }
++        }
++
++        if let Some(confirm) = self.confirm.clone() {
++            let (title, body, yes, danger) = match &confirm {
++                Confirm::Delete(id) => (
++                    format!("Delete {}?", self.job(id).map_or_else(String::new, |j| j.name)),
++                    "Its model, snapshots and dataset are removed from this phone.".to_owned(),
++                    "Delete",
++                    true,
++                ),
++                Confirm::StopTraining => (
++                    "Stop training?".to_owned(),
++                    "The model so far is kept, and you can train it again later.".to_owned(),
++                    "Stop",
++                    true,
++                ),
++                Confirm::SwitchTo(_) => (
++                    "Stop training to open this scan?".to_owned(),
++                    "Only one scan can be loaded at a time. The training model so far is kept.".to_owned(),
++                    "Stop and open",
++                    false,
++                ),
++                Confirm::Leave => (
++                    "Leave Walk In?".to_owned(),
++                    "Training runs only while Walk In is open. The model so far is kept.".to_owned(),
++                    "Stop and leave",
++                    true,
++                ),
++            };
++            let mut answer = None;
++            let modal = egui::Modal::new(Id::new("walk_confirm")).frame(Self::modal_frame()).show(ctx, |ui| {
++                ui.set_width(width);
++                ui.label(RichText::new(title).size(19.0).strong().color(TEXT));
++                ui.add_space(6.0);
++                ui.label(RichText::new(body).size(13.5).color(MUTED));
++                ui.add_space(16.0);
++                ui.horizontal(|ui| {
++                    let kind = if danger { PillKind::Danger } else { PillKind::Primary };
++                    if pill(ui, yes, kind, time * 0.05).clicked() {
++                        answer = Some(true);
++                    }
++                    if pill(ui, "Cancel", PillKind::Plain, 0.0).clicked() {
++                        answer = Some(false);
++                    }
++                });
++            });
++            if answer.is_some() || modal.should_close() {
++                self.confirm = None;
++            }
++            if answer == Some(true) {
++                match confirm {
++                    Confirm::Delete(id) => self.actions.push(Action::Delete(id)),
++                    Confirm::StopTraining => self.actions.push(Action::StopTraining),
++                    Confirm::SwitchTo(id) => {
++                        self.actions.push(Action::StopTraining);
++                        self.actions.push(Action::Open(id));
++                    }
++                    Confirm::Leave => self.actions.push(Action::Leave),
++                }
++            }
++        }
++    }
++
++    fn draw_toast(&mut self, ctx: &egui::Context) {
++        let Some((text, at)) = self.toast.clone() else { return };
++        let age = at.elapsed().as_secs_f32();
++        // Longer messages, such as why a video could not be read, stay up long enough to read.
++        let life = (1.0 + text.chars().count() as f32 / 14.0).clamp(2.6, 8.0);
++        if age > life {
++            self.toast = None;
++            return;
++        }
++        let a = if age > life - 0.5 { (life - age) / 0.5 } else { 1.0 };
++        let screen = ctx.screen_rect();
++        egui::Area::new(Id::new("walk_toast"))
++            .order(Order::Tooltip)
++            .pivot(Align2::CENTER_BOTTOM)
++            .fixed_pos(pos2(screen.center().x, screen.bottom() - 150.0))
++            .interactable(false)
++            .show(ctx, |ui| {
++                ui.multiply_opacity(a);
++                Frame::new()
++                    .fill(Color32::from_black_alpha(215))
++                    .corner_radius(radius(18.0))
++                    .inner_margin(Margin::symmetric(16, 9))
++                    .show(ui, |ui| {
++                        ui.label(RichText::new(text).size(13.5).color(TEXT));
++                    });
++            });
++        ctx.request_repaint();
++    }
++
++    // -----------------------------------------------------------------------------------------
++    // Scene
++
++    fn orientation(screen: Rect) -> usize {
++        usize::from(screen.width() > screen.height())
++    }
++
++    fn stick_centre(&self, screen: Rect) -> Pos2 {
++        let r = self.stick.radius;
++        match self.stick.centre[Self::orientation(screen)] {
++            Some(f) => pos2(screen.left() + f.x * screen.width(), screen.top() + f.y * screen.height()),
++            None if Self::orientation(screen) == 0 => pos2(screen.left() + 26.0 + r, screen.bottom() - 34.0 - r),
++            None => pos2(screen.left() + 44.0 + r, screen.bottom() - 30.0 - r),
++        }
++    }
++
++    fn place_stick(&mut self, pos: Pos2, screen: Rect) {
++        let r = self.stick.radius + 10.0;
++        let x = pos.x.clamp(screen.left() + r, screen.right() - r);
++        let y = pos.y.clamp(screen.top() + 130.0 + r, screen.bottom() - r);
++        self.stick.centre[Self::orientation(screen)] =
++            Some(Vec2::new((x - screen.left()) / screen.width(), (y - screen.top()) / screen.height()));
++    }
++
++    fn rise_buttons(&self, screen: Rect) -> [(Pos2, f32); 2] {
++        let c = self.stick_centre(screen);
++        let side = if c.x < screen.center().x { 1.0 } else { -1.0 };
++        let x = c.x + side * (self.stick.radius + 36.0);
++        [(pos2(x, c.y - 25.0), 1.0), (pos2(x, c.y + 25.0), -1.0)]
++    }
++
++    fn stick_active(&self) -> bool {
++        // The settings sheet covers the bottom of the screen in portrait and its controls take the touches.
++        self.walk && self.stick.shown && self.walk_start.is_some() && self.timeline.is_none() && !self.sheet
++    }
++
++    fn role_at(&self, pos: Pos2, screen: Rect) -> Role {
++        if self.stick_active() {
++            if pos.distance(self.stick_centre(screen)) <= self.stick.radius * 1.3 {
++                return Role::Stick;
++            }
++            for (c, v) in self.rise_buttons(screen) {
++                if pos.distance(c) <= 26.0 {
++                    return Role::Rise(v);
++                }
++            }
++        }
++        if self.hud_rects.iter().any(|r| r.contains(pos)) || self.sheet {
++            return Role::Ignore;
++        }
++        Role::Look
++    }
++
++    /// Reads every finger: one may steer the stick while another looks around; two looking fingers pinch to zoom.
++    fn read_touches(&mut self, ctx: &egui::Context, screen: Rect, now: Instant) -> (Vec2, f32, bool) {
++        let mut raw: Vec<(u64, TouchPhase, Pos2)> = vec![];
++        ctx.input(|input| {
++            for event in &input.events {
++                if let Event::Touch { id, phase, pos, .. } = event {
++                    raw.push((id.0, *phase, *pos));
++                }
++            }
++        });
++        if !raw.is_empty() {
++            self.saw_touch = true;
++        }
++        if !self.saw_touch {
++            // Mouse fallback: one pointer, same roles.
++            let (pressed, down, pos) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.interact_pos()));
++            const MOUSE: u64 = u64::MAX;
++            if let Some(pos) = pos {
++                if pressed {
++                    raw.push((MOUSE, TouchPhase::Start, pos));
++                } else if down && self.pointer_down {
++                    raw.push((MOUSE, TouchPhase::Move, pos));
++                }
++            }
++            if !down && self.pointer_down {
++                raw.push((MOUSE, TouchPhase::End, pos.unwrap_or_default()));
++            }
++            self.pointer_down = down;
++        }
++
++        let any = !raw.is_empty();
++        // Touches are timed by the frame that reads them, so on slow frames two quick taps land a frame apart.
++        // Allow one frame more, counted only when the last frame was busy rather than waiting for input.
++        let frame = if ctx.requested_repaint_last_pass() { ctx.input(|i| i.unstable_dt).min(2.0) } else { 0.0 };
++        let double_tap = Duration::from_millis(320) + Duration::from_secs_f32(frame);
++        let mut moved: HashMap<u64, (Pos2, Pos2)> = HashMap::new();
++        for (id, phase, pos) in raw {
++            match phase {
++                TouchPhase::Start => {
++                    let role = self.role_at(pos, screen);
++                    if role == Role::Stick {
++                        if self.stick.last_tap.is_some_and(|t| now - t < double_tap) {
++                            self.stick.centre[Self::orientation(screen)] = None;
++                            self.save_prefs();
++                            self.say("Joystick back in place");
++                        }
++                        self.stick.last_tap = Some(now);
++                        self.stick.touch = Some(id);
++                        self.stick.grab = Some((now, pos));
++                    }
++                    if role != Role::Stick || self.stick.touch == Some(id) {
++                        self.touches.insert(id, TouchState { role, pos });
++                    }
++                }
++                TouchPhase::Move => {
++                    let Some(touch) = self.touches.get_mut(&id) else { continue };
++                    match touch.role {
++                        Role::Look => {
++                            moved.entry(id).or_insert((touch.pos, pos)).1 = pos;
++                        }
++                        Role::Stick => {
++                            if self.stick.moving {
++                                touch.pos = pos;
++                                self.place_stick(pos, screen);
++                                continue;
++                            }
++                            if self.stick.grab.is_some_and(|(_, g)| g.distance(pos) > 8.0) {
++                                self.stick.grab = None;
++                            }
++                        }
++                        _ => {}
++                    }
++                    touch.pos = pos;
++                }
++                TouchPhase::End | TouchPhase::Cancel => {
++                    if let Some(touch) = self.touches.remove(&id)
++                        && touch.role == Role::Stick
++                    {
++                        self.stick.touch = None;
++                        self.stick.vector = Vec2::ZERO;
++                        self.stick.grab = None;
++                        if self.stick.moving {
++                            self.stick.moving = false;
++                            self.stick.placed_once = true;
++                            self.save_prefs();
++                        }
++                    }
++                }
++            }
++        }
++
++        // Hold the ring still for a moment to pick the joystick up and move it.
++        if let Some((t0, _)) = self.stick.grab
++            && self.stick.touch.is_some()
++            && !self.stick.moving
++            && now - t0 > Duration::from_millis(600)
++        {
++            self.stick.moving = true;
++            self.stick.grab = None;
++            self.stick.vector = Vec2::ZERO;
++        }
++        if let Some(id) = self.stick.touch
++            && !self.stick.moving
++            && let Some(touch) = self.touches.get(&id)
++        {
++            let d = touch.pos - self.stick_centre(screen);
++            let v = Vec2::new(d.x, d.y) / self.stick.radius;
++            self.stick.vector = if self.stick.grab.is_some() { Vec2::ZERO } else { v.clamp_length_max(1.0) };
++        }
++
++        let looking: Vec<u64> = self.touches.iter().filter(|(_, t)| t.role == Role::Look).map(|(id, _)| *id).collect();
++        let mut look = Vec2::ZERO;
++        let mut zoom = 0.0;
++        if looking.len() >= 2 {
++            let (a, b) = (looking[0], looking[1]);
++            let now_pos = |id: u64| self.touches[&id].pos;
++            let before = |id: u64| moved.get(&id).map_or(now_pos(id), |m| m.0);
++            let d0 = before(a).distance(before(b));
++            let d1 = now_pos(a).distance(now_pos(b));
++            if d0 > 1.0 && d1 > 1.0 {
++                zoom = (d1 / d0).ln();
++            }
++        } else {
++            for (from, to) in moved.values() {
++                look += Vec2::new(to.x - from.x, to.y - from.y);
++            }
++        }
++        (look, zoom, any)
++    }
++
++    fn rise(&self) -> f32 {
++        self.touches.values().filter_map(|t| if let Role::Rise(v) = t.role { Some(v) } else { None }).sum()
++    }
++
++    /// Keeps the current camera as the job's starting view, in the model's own coordinates: a model loaded
++    /// from a .ply can sit under a different transform than it had while training.
++    fn save_view(job: &Job, process: &UiProcess) {
++        let camera = process.current_camera();
++        let local = process.model_local_to_world().inverse() * Affine3A::from_rotation_translation(camera.rotation, camera.position);
++        let (_, rotation, position) = local.to_scale_rotation_translation();
++        let text = format!(
++            "{} {} {} {} {} {} {} {} {}\n",
++            position.x,
++            position.y,
++            position.z,
++            rotation.x,
++            rotation.y,
++            rotation.z,
++            rotation.w,
++            camera.fov_y,
++            process.focus_distance()
++        );
++        let _ = write_atomic(&job.view_path(), text.as_bytes());
++    }
++
++    /// Moves the camera to the job's saved starting view; false if it has none.
++    fn restore_view(job: &Job, process: &UiProcess) -> bool {
++        let Ok(text) = std::fs::read_to_string(job.view_path()) else { return false };
++        let v: Vec<f64> = text.split_whitespace().filter_map(|s| s.parse().ok()).collect();
++        if v.len() != 9 || v.iter().any(|x| !x.is_finite()) {
++            return false;
++        }
++        let rotation = Quat::from_xyzw(v[3] as f32, v[4] as f32, v[5] as f32, v[6] as f32).normalize();
++        let local = Affine3A::from_rotation_translation(rotation, Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32));
++        let (_, rotation, position) = (process.model_local_to_world() * local).to_scale_rotation_translation();
++        process.set_cam_transform(position, rotation);
++        process.set_cam_fov(v[7].clamp(10f64.to_radians(), 140f64.to_radians()));
++        process.set_cam_focus_distance(v[8] as f32);
++        true
++    }
++
++    /// Finds the bounds of the shown model off the UI thread; the camera is placed when they arrive.
++    fn frame_model(&mut self, job: &Job) {
++        if self.framing {
++            return;
++        }
++        let Some(splats) = self.scene.current_splats() else { return };
++        if splats.num_splats() == 0 {
++            return;
++        }
++        self.framing = true;
++        let sender = self.events.0.clone();
++        let id = job.id.clone();
++        tokio_wasm::task::spawn(async move {
++            let bounds = splats.get_bounds(0.9).await;
++            let _ = sender.send(ShellEvent::Framed { id, bounds });
++            if let Some(ctx) = EGUI_CTX.get() {
++                ctx.request_repaint();
++            }
++        });
++    }
++
++    fn start_walk(&mut self, process: &UiProcess, now: Instant) {
++        if let Some(job) = self.showing.clone().and_then(|id| self.job(&id)) {
++            if self.training.as_ref().is_some_and(|run| run.id == job.id) {
++                // Training starts at one of the dataset's photos: keep that view for when the model is opened.
++                Self::save_view(&job, process);
++            } else if !Self::restore_view(&job, process) {
++                // A model without a saved view (an imported .ply): frame it once its bounds are known.
++                self.frame_model(&job);
++                return;
++            }
++        }
++        let start = process.begin_walk();
++        let forward = start.rotation * Vec3::Z;
++        let distance = process.focus_distance().clamp(0.2, 10.0);
++        // Fly in from behind and above (the camera is Y-down), then hand over.
++        let from = start.position - forward * distance * 0.9 - Vec3::Y * distance * 0.3;
++        self.fly = Some(Fly { started: now, from, to: start.clone() });
++        process.set_cam_transform(from, start.rotation);
++        self.walk_start = Some(start);
++        self.pending_walk = false;
++    }
++
++    fn update_fly(&mut self, process: &UiProcess, now: Instant) -> bool {
++        let Some(fly) = &self.fly else { return false };
++        let t = ((now - fly.started).as_secs_f32() / 1.4).clamp(0.0, 1.0);
++        let e = 1.0 - (1.0 - t).powi(3);
++        process.set_cam_transform(fly.from.lerp(fly.to.position, e), fly.to.rotation);
++        if t >= 1.0 {
++            self.fly = None;
++        }
++        true
++    }
++
++    fn scene_screen(&mut self, ui: &mut Ui, process: &UiProcess) {
++        let ctx = ui.ctx().clone();
++        let screen = ui.max_rect();
++        let now = Instant::now();
++        let dt = ctx.input(|i| i.stable_dt).min(0.05);
++        self.hud_rects = std::mem::take(&mut self.hud_next);
++
++        let (look, zoom, touched) = self.read_touches(&ctx, screen, now);
++        if touched {
++            self.last_touch = now;
++            if let Some(fly) = self.fly.take() {
++                process.set_cam_transform(fly.to.position, fly.to.rotation);
++            }
++        }
++        if self.pending_walk && self.scene.current_splats().is_some() && !process.is_loading() {
++            self.start_walk(process, now);
++        }
++        let flying = self.update_fly(process, now);
++        self.advance_timeline(dt);
++
++        let stick = if self.stick_active() && !self.stick.moving { self.stick.vector } else { Vec2::ZERO };
++        let walk_ready = self.walk && self.walk_start.is_some() && !flying;
++        let input = WalkInput {
++            walk: walk_ready || flying,
++            look: if walk_ready { look } else { Vec2::ZERO },
++            movement: if walk_ready { Vec3::new(stick.x, -stick.y, self.rise()) } else { Vec3::ZERO },
++            zoom: if walk_ready { zoom } else { 0.0 },
++            seconds: dt,
++        };
++        self.scene.shell_view(ui, process, &input);
++
++        let a = self.hud_alpha(now);
++        if let Some(error) = self.scene.error_text() {
++            self.error_card(&ctx, screen, &error);
++        } else if self.scene.current_splats().is_none() {
++            self.loading_card(&ctx, screen, process);
++        }
++        self.top_bar(&ctx, screen, a, process);
++        if self.stick_active() {
++            self.draw_stick(&ctx, screen, a, now);
++        }
++        if !self.sheet {
++            self.corner_buttons(&ctx, screen, a, process);
++        }
++        if self.timeline.is_some() {
++            self.timeline_panel(&ctx, screen);
++        }
++        if self.sheet {
++            self.sheet_panel(&ctx, screen, process);
++        }
++        if flying || self.stick.touch.is_some() || !self.touches.is_empty() || self.timeline.as_ref().is_some_and(|t| t.playing) {
++            ctx.request_repaint();
++        } else if a < 1.0 && a > 0.36 {
++            ctx.request_repaint_after(Duration::from_millis(30));
++        }
++    }
++
++    fn hud_alpha(&self, now: Instant) -> f32 {
++        if self.sheet || self.timeline.is_some() || self.stick.moving {
++            return 1.0;
++        }
++        let idle = (now - self.last_touch).as_secs_f32();
++        if idle < 3.0 { 1.0 } else { (1.0 - (idle - 3.0) / 0.8).max(0.35) }
++    }
++
++    fn loading_card(&self, ctx: &egui::Context, screen: Rect, process: &UiProcess) {
++        let training = self.training.as_ref().is_some_and(|run| Some(&run.id) == self.showing.as_ref());
++        let text = if training { "Preparing the dataset…" } else if process.is_loading() { "Loading the model…" } else { "Nothing loaded yet" };
++        let time = ctx.input(|i| i.time) as f32;
++        let p = ctx.layer_painter(egui::LayerId::new(Order::Middle, Id::new("walk_loading")));
++        let c = screen.center();
++        ring(&p, c, 34.0, 3.0, time * 0.25, 1.0);
++        glow(&p, c, 10.0, VIOLET);
++        draw_text(&p, c + vec2(0.0, 62.0), Align2::CENTER_CENTER, text, 15.0, TEXT);
++        ctx.request_repaint_after(Duration::from_millis(30));
++    }
++
++    fn error_card(&mut self, ctx: &egui::Context, screen: Rect, error: &str) {
++        egui::Area::new(Id::new("walk_error")).order(Order::Middle).pivot(Align2::CENTER_CENTER).fixed_pos(screen.center()).show(ctx, |ui| {
++            Self::modal_frame().show(ui, |ui| {
++                ui.set_max_width((screen.width() - 60.0).min(380.0));
++                ui.label(RichText::new("This scan could not be loaded").size(17.0).strong().color(TEXT));
++                ui.add_space(6.0);
++                ui.label(RichText::new(error).size(12.5).color(MUTED));
++                ui.add_space(12.0);
++                if pill(ui, "Back to library", PillKind::Plain, 0.0).clicked() {
++                    self.screen = Screen::Library;
++                }
++            });
++        });
++    }
++
++    fn top_bar(&mut self, ctx: &egui::Context, screen: Rect, a: f32, process: &UiProcess) {
++        let job = self.showing.clone().and_then(|id| self.job(&id));
++        let live = job.as_ref().is_some_and(|j| self.training.as_ref().is_some_and(|run| run.id == j.id));
++        let time = ctx.input(|i| i.time) as f32;
++        let response = egui::Area::new(Id::new("walk_top")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
++            ui.multiply_opacity(a.max(0.55));
++            let shade = Rect::from_min_size(screen.min, vec2(screen.width(), if screen.width() > screen.height() { 92.0 } else { 140.0 }));
++            let mut mesh = Mesh::default();
++            mesh.colored_vertex(shade.left_top(), Color32::from_black_alpha(190));
++            mesh.colored_vertex(shade.right_top(), Color32::from_black_alpha(190));
++            mesh.colored_vertex(shade.left_bottom(), Color32::TRANSPARENT);
++            mesh.colored_vertex(shade.right_bottom(), Color32::TRANSPARENT);
++            mesh.add_triangle(0, 1, 2);
++            mesh.add_triangle(1, 2, 3);
++            ui.painter().add(Shape::mesh(mesh));
++            Frame::new().inner_margin(Margin { left: 12, right: 12, top: 10, bottom: 8 }).show(ui, |ui| {
++                ui.set_width(screen.width() - 24.0);
++                let landscape = screen.width() > screen.height();
++                let mut picked = None;
++                // Right side first, so the title gets what is left and truncates instead of overlapping.
++                let row = vec2(ui.available_width(), 46.0);
++                ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
++                    // In landscape the settings sheet covers the right side, its own Done button included.
++                    if !(landscape && self.sheet) {
++                        if round_button(ui, 42.0, self.sheet, icon_gear).clicked() {
++                            self.sheet = !self.sheet;
++                        }
++                        if landscape {
++                            ui.add_space(6.0);
++                            picked = segmented(ui, self.walk, "Walk", "Orbit");
++                        }
++                    }
++                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
++                        if round_button(ui, 42.0, false, icon_back).clicked() {
++                            self.screen = Screen::Library;
++                        }
++                        ui.add_space(4.0);
++                        ui.vertical(|ui| {
++                            let name = job.as_ref().map_or("Walk In", |j| j.name.as_str());
++                            ui.add(egui::Label::new(RichText::new(name).size(17.0).strong().color(TEXT)).truncate());
++                            let sub = if let Some(t) = &self.timeline {
++                                format!("Replay · step {} of {}", t.frames.get(t.index).map_or(0, |f| f.step), t.total)
++                            } else if live {
++                                let j = job.as_ref().expect("live job");
++                                format!("{} · step {} of {}", if self.paused { "Paused" } else { "Training" }, j.step, j.total)
++                            } else if self.walk {
++                                "Stick to walk · drag to look · pinch to zoom".to_owned()
++                            } else {
++                                "Drag to orbit · pinch to zoom".to_owned()
++                            };
++                            ui.add(egui::Label::new(RichText::new(sub).size(12.0).color(MUTED)).truncate());
++                        });
++                    });
++                });
++                if !landscape {
++                    // Portrait is narrow: the mode switch gets its own row under the title.
++                    ui.add_space(6.0);
++                    ui.horizontal(|ui| {
++                        ui.add_space(50.0);
++                        picked = segmented(ui, self.walk, "Walk", "Orbit");
++                    });
++                }
++                if let Some(walk) = picked {
++                    if walk && !self.walk && self.scene.current_splats().is_some() {
++                        if self.walk_start.is_none() {
++                            self.walk_start = Some(process.begin_walk());
++                        } else {
++                            process.begin_walk();
++                        }
++                    }
++                    self.walk = walk;
++                }
++                if live && let Some(j) = &job {
++                    ui.add_space(6.0);
++                    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
++                    gradient_bar(ui.painter(), bar, j.progress().max(0.01), time * 0.12, 1.0, true);
++                }
++            });
++        });
++        self.hud_next.push(Rect::from_min_size(screen.min, vec2(screen.width(), response.response.rect.height())));
++    }
++
++    fn draw_stick(&mut self, ctx: &egui::Context, screen: Rect, a: f32, now: Instant) {
++        let time = ctx.input(|i| i.time) as f32;
++        let p = ctx.layer_painter(egui::LayerId::new(Order::Foreground, Id::new("walk_stick")));
++        let c = self.stick_centre(screen);
++        let r = self.stick.radius;
++        let held = self.stick.touch.is_some();
++        let a = if held { 1.0 } else { a };
++        p.circle_filled(c, r, Color32::from_black_alpha((120.0 * a) as u8));
++        ring(&p, c, r, if held { 3.5 } else { 2.5 }, time * 0.06, a);
++        p.circle_stroke(c, r * 0.55, Stroke::new(1.0, Color32::from_white_alpha((34.0 * a) as u8)));
++        if self.stick.moving {
++            let pulse = 1.12 + 0.06 * (time * 6.0).sin();
++            ring(&p, c, r * pulse, 2.0, -time * 0.3, 0.9);
++            draw_text(&p, c - vec2(0.0, r + 22.0), Align2::CENTER_BOTTOM, "Drag to place · double-tap resets", 12.0, TEXT);
++        } else {
++            let knob = c + egui::Vec2::new(self.stick.vector.x, self.stick.vector.y) * r * 0.62;
++            if held {
++                glow(&p, knob, r * 0.3, spectrum(time * 0.06));
++            }
++            p.circle_filled(knob, r * 0.38, Color32::from_white_alpha((230.0 * a) as u8));
++            p.circle_filled(knob, r * 0.1, spectrum(time * 0.06).gamma_multiply(a));
++            if !self.stick.placed_once && !held {
++                draw_text(&p, c + vec2(0.0, -r - 12.0), Align2::CENTER_BOTTOM, "Hold the ring to move it", 11.5, MUTED.gamma_multiply(a));
++            }
++        }
++        for (pos, v) in self.rise_buttons(screen) {
++            let active = self.touches.values().any(|t| t.role == Role::Rise(v));
++            p.circle_filled(pos, 21.0, if active { VIOLET.gamma_multiply(0.8) } else { Color32::from_black_alpha((140.0 * a) as u8) });
++            p.circle_stroke(pos, 21.0, Stroke::new(1.0, Color32::from_white_alpha((46.0 * a) as u8)));
++            icon_chevron(&p, pos, 21.0, TEXT.gamma_multiply(a), v > 0.0);
++        }
++        let _ = now;
++    }
++
++    fn corner_buttons(&mut self, ctx: &egui::Context, screen: Rect, a: f32, process: &UiProcess) {
++        let has_frames = self.showing.as_ref().is_some_and(|id| {
++            !self.live_frames.is_empty() || self.job(id).is_some_and(|j| !j.snapshots().is_empty())
++        });
++        let response = egui::Area::new(Id::new("walk_corner"))
++            .order(Order::Foreground)
++            .pivot(Align2::RIGHT_BOTTOM)
++            .fixed_pos(screen.right_bottom() - vec2(18.0, 30.0))
++            .show(ctx, |ui| {
++                ui.multiply_opacity(a);
++                ui.vertical(|ui| {
++                    ui.spacing_mut().item_spacing.y = 12.0;
++                    if has_frames && round_button(ui, 50.0, self.timeline.is_some(), icon_timeline).clicked() {
++                        if self.timeline.is_some() {
++                            self.close_timeline();
++                        } else {
++                            self.open_timeline(process);
++                        }
++                    }
++                    if round_button(ui, 50.0, false, icon_reset).clicked() {
++                        self.reset_view(process);
++                    }
++                });
++            });
++        self.hud_next.push(response.response.rect.expand(6.0));
++    }
++
++    fn advance_timeline(&mut self, dt: f32) {
++        // Live training adds frames while the replay is open.
++        if let Some(t) = self.timeline.as_mut()
++            && self.training.as_ref().is_some_and(|run| run.id == t.id)
++        {
++            for (step, splats) in self.live_frames.iter().skip(t.frames.len()) {
++                t.frames.push(ReplayFrame { step: *step, splats: Some(splats.clone()) });
++            }
++        }
++        let Some(t) = self.timeline.as_mut() else { return };
++        if t.playing {
++            t.clock += dt;
++            if t.clock > 0.7 {
++                if t.index + 1 < t.frames.len() {
++                    if t.frames[t.index + 1].splats.is_some() {
++                        t.index += 1;
++                        t.clock = 0.0;
++                    }
++                } else {
++                    t.playing = false;
++                }
++            }
++        }
++        if t.shown != Some(t.index)
++            && let Some(splats) = t.frames.get(t.index).and_then(|f| f.splats.clone())
++        {
++            t.shown = Some(t.index);
++            self.scene.set_replay(Some(splats));
++        }
++    }
++
++    fn timeline_panel(&mut self, ctx: &egui::Context, screen: Rect) {
++        let width = (screen.width() - 28.0).min(560.0);
++        let time = ctx.input(|i| i.time) as f32;
++        let mut close = false;
++        let response = egui::Area::new(Id::new("walk_timeline"))
++            .order(Order::Foreground)
++            .pivot(Align2::CENTER_TOP)
++            .fixed_pos(pos2(screen.center().x, screen.top() + if screen.width() > screen.height() { 84.0 } else { 128.0 }))
++            .show(ctx, |ui| {
++                Frame::new()
++                    .fill(Color32::from_black_alpha(185))
++                    .stroke(Stroke::new(1.0, Color32::from_white_alpha(30)))
++                    .corner_radius(radius(20.0))
++                    .inner_margin(Margin::symmetric(14, 12))
++                    .show(ui, |ui| {
++                        let Some(t) = self.timeline.as_mut() else { return };
++                        ui.set_width(width - 28.0);
++                        let n = t.frames.len();
++                        let loaded = t.frames.iter().filter(|f| f.splats.is_some()).count();
++                        ui.horizontal(|ui| {
++                            ui.label(RichText::new("Training replay").size(14.5).strong().color(TEXT));
++                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++                                let step = t.frames.get(t.index).map_or(0, |f| f.step);
++                                ui.label(RichText::new(format!("step {step} / {}", t.total)).size(12.5).color(MUTED));
++                            });
++                        });
++                        ui.add_space(4.0);
++                        let (track, scrub) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click_and_drag());
++                        let p = ui.painter();
++                        let x_of = |i: usize| {
++                            if n <= 1 { track.center().x } else { track.left() + 10.0 + (track.width() - 20.0) * i as f32 / (n - 1) as f32 }
++                        };
++                        let y = track.center().y;
++                        p.line_segment([pos2(x_of(0), y), pos2(x_of(n.saturating_sub(1)), y)], Stroke::new(3.0, Color32::from_white_alpha(40)));
++                        let done = Rect::from_min_max(pos2(x_of(0) - 3.0, y - 3.0), pos2(x_of(t.index) + 3.0, y + 3.0));
++                        gradient_bar(p, done, 1.0, time * 0.05, 1.0, false);
++                        for i in 0..n {
++                            let c = pos2(x_of(i), y);
++                            let color = spectrum(i as f32 / n.max(2) as f32 * 0.75);
++                            if t.frames[i].splats.is_some() {
++                                p.circle_filled(c, 5.0, color);
++                            } else {
++                                p.circle_stroke(c, 5.0, Stroke::new(1.5, MUTED));
++                            }
++                        }
++                        let knob = pos2(x_of(t.index), y);
++                        glow(p, knob, 7.0, spectrum(time * 0.05));
++                        p.circle_filled(knob, 9.0, TEXT);
++                        if (scrub.dragged() || scrub.clicked())
++                            && let Some(pos) = scrub.interact_pointer_pos()
++                            && n > 0
++                        {
++                            let i = (0..n).min_by(|a, b| (x_of(*a) - pos.x).abs().total_cmp(&(x_of(*b) - pos.x).abs())).unwrap_or(0);
++                            t.index = i;
++                            t.playing = false;
++                        }
++                        ui.horizontal(|ui| {
++                            let playing = t.playing;
++                            let draw = if playing { icon_pause } else { icon_play };
++                            if round_button(ui, 38.0, playing, draw).clicked() {
++                                if !t.playing && t.index + 1 >= n {
++                                    t.index = 0;
++                                }
++                                t.playing = !t.playing;
++                                t.clock = 0.0;
++                            }
++                            let hint = if loaded < n { format!("Loading snapshots {loaded}/{n}…") } else { "Blurry to sharp, as it trained".to_owned() };
++                            ui.label(RichText::new(hint).size(12.0).color(MUTED));
++                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++                                if pill(ui, "Done", PillKind::Plain, 0.0).clicked() {
++                                    close = true;
++                                }
++                            });
++                        });
++                    });
++            });
++        self.hud_next.push(response.response.rect);
++        if close {
++            self.close_timeline();
++        }
++    }
++
++    fn sheet_panel(&mut self, ctx: &egui::Context, screen: Rect, process: &UiProcess) {
++        let landscape = screen.width() > screen.height();
++        let (pivot, pos, width, max_height, corners) = if landscape {
++            (Align2::RIGHT_TOP, screen.right_top(), 340.0f32.min(screen.width() * 0.5), screen.height(), CornerRadius { nw: 22, ne: 0, sw: 22, se: 0 })
++        } else {
++            (Align2::CENTER_BOTTOM, screen.center_bottom(), screen.width(), screen.height() * 0.62, CornerRadius { nw: 24, ne: 24, sw: 0, se: 0 })
++        };
++        let live = self.training.as_ref().is_some_and(|run| Some(&run.id) == self.showing.as_ref());
++        let response = egui::Area::new(Id::new("walk_sheet")).order(Order::Foreground).pivot(pivot).fixed_pos(pos).show(ctx, |ui| {
++            Frame::new()
++                .fill(Color32::from_rgba_premultiplied(18, 21, 29, 245))
++                .stroke(Stroke::new(1.0, CARD_EDGE))
++                .corner_radius(corners)
++                .inner_margin(Margin::symmetric(18, 14))
++                .show(ui, |ui| {
++                    ui.set_width(width - 36.0);
++                    ui.set_max_height(max_height - 28.0);
++                    if !landscape {
++                        let (handle, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
++                        ui.painter().rect_filled(Rect::from_center_size(handle.center(), vec2(40.0, 4.0)), radius(2.0), Color32::from_white_alpha(60));
++                    }
++                    ui.horizontal(|ui| {
++                        ui.label(RichText::new("View & controls").size(17.0).strong().color(TEXT));
++                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++                            if pill(ui, "Done", PillKind::Plain, 0.0).clicked() {
++                                self.sheet = false;
++                            }
++                        });
++                    });
++                    egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
++                        // Leave room for the scroll bar, so it never covers the values on the right.
++                        ui.set_max_width(ui.available_width() - 14.0);
++                        ui.style_mut().visuals.selection.bg_fill = VIOLET;
++                        ui.style_mut().spacing.slider_width = (ui.available_width() - 70.0).max(120.0);
++                        section_label(ui, "View");
++                        let start_fov = self.walk_start.as_ref().map_or(60f64.to_radians(), |c| c.fov_y);
++                        let mut fov = process.current_camera().fov_y.to_degrees() as f32;
++                        if slider_row(ui, "Field of view", &mut fov, 10.0..=140.0, |v| format!("{v:.0}°"), false) {
++                            process.set_cam_fov(fov.to_radians() as f64);
++                        }
++                        if reset_link(ui, "Reset field of view") {
++                            process.set_cam_fov(start_fov);
++                        }
++                        let mut settings = process.get_cam_settings();
++                        let mut scale = settings.splat_scale.unwrap_or(1.0);
++                        if slider_row(ui, "Splat size", &mut scale, 0.05..=2.0, |v| format!("{v:.2}×"), true) {
++                            settings.splat_scale = Some(scale);
++                            process.set_cam_settings(&settings);
++                        }
++                        if reset_link(ui, "Reset splat size") {
++                            settings.splat_scale = None;
++                            process.set_cam_settings(&settings);
++                        }
++                        ui.add_space(6.0);
++                        ui.horizontal(|ui| {
++                            ui.label(RichText::new("Background").size(14.0).color(TEXT));
++                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++                                for (color, value) in [(Color32::WHITE, 1.0f32), (Color32::from_gray(110), 0.43), (Color32::BLACK, 0.0)] {
++                                    let (rect, response) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
++                                    let current = settings.background.map_or(0.0, |b| b.x);
++                                    ui.painter().circle_filled(rect.center(), 12.0, color);
++                                    let edge = if (current - value).abs() < 0.05 { Stroke::new(2.0, VIOLET) } else { Stroke::new(1.0, Color32::from_white_alpha(60)) };
++                                    ui.painter().circle_stroke(rect.center(), 14.0, edge);
++                                    if response.clicked() {
++                                        settings.background = Some(Vec3::splat(value));
++                                        process.set_cam_settings(&settings);
++                                    }
++                                }
++                            });
++                        });
++                        ui.add_space(4.0);
++                        ui.horizontal(|ui| {
++                            ui.label(RichText::new("Grid").size(14.0).color(TEXT));
++                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++                                let on = settings.grid_enabled.unwrap_or(false);
++                                if toggle(ui, on).clicked() {
++                                    settings.grid_enabled = Some(!on);
++                                    process.set_cam_settings(&settings);
++                                }
++                            });
++                        });
++
++                        section_label(ui, "Joystick");
++                        ui.horizontal(|ui| {
++                            ui.label(RichText::new("Show joystick").size(14.0).color(TEXT));
++                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++                                if toggle(ui, self.stick.shown).clicked() {
++                                    self.stick.shown = !self.stick.shown;
++                                    self.save_prefs();
++                                }
++                            });
++                        });
++                        let mut size = self.stick.radius;
++                        if slider_row(ui, "Size", &mut size, 40.0..=80.0, |v| format!("{v:.0}"), false) {
++                            self.stick.radius = size;
++                            self.save_prefs();
++                        }
++                        ui.label(RichText::new("Hold the ring to drag it anywhere. Double-tap it to put it back.").size(12.0).color(MUTED));
++                        if reset_link(ui, "Put the joystick back") {
++                            self.stick.centre = [None, None];
++                            self.save_prefs();
++                        }
++
++                        if live {
++                            section_label(ui, "Training");
++                            ui.horizontal(|ui| {
++                                let label = if self.paused { "Resume" } else { "Pause" };
++                                if pill(ui, label, PillKind::Plain, 0.0).clicked() {
++                                    self.paused = !self.paused;
++                                    process.set_train_paused(self.paused);
++                                }
++                                if pill(ui, "Stop", PillKind::Danger, 0.0).clicked() {
++                                    self.confirm = Some(Confirm::StopTraining);
++                                }
++                            });
++                        }
++
++                        section_label(ui, "Model");
++                        ui.horizontal_wrapped(|ui| {
++                            if let Some(splats) = self.scene.current_splats()
++                                && pill(ui, "Export .ply", PillKind::Plain, 0.0).clicked()
++                            {
++                                let sender = self.events.0.clone();
++                                tokio_wasm::task::spawn(async move {
++                                    let result = async {
++                                        let data = brush_serde::splat_to_ply(splats).await?;
++                                        rrfd::save_file("walk-in.ply", data).await?;
++                                        anyhow::Ok(())
++                                    }
++                                    .await;
++                                    if let Err(e) = result {
++                                        let _ = sender.send(ShellEvent::Notice(format!("Export failed: {e}")));
++                                    }
++                                });
++                            }
++                            if pill(ui, "Stats & dataset", PillKind::Plain, 0.0).clicked() {
++                                self.sheet = false;
++                                self.screen = Screen::Details;
++                            }
++                        });
++                        ui.add_space(10.0);
++                    });
++                });
++        });
++        let rect = response.response.rect;
++        self.hud_next.push(rect);
++        // Tapping the scene outside the sheet closes it.
++        let tapped_outside = ctx.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p) && p.y > screen.top() + 70.0));
++        if tapped_outside {
++            self.sheet = false;
++        }
++    }
++}
++
++
++/// Two-option switch; Some(true) when the left option was chosen this frame.
++fn segmented(ui: &mut Ui, left_on: bool, left: &str, right: &str) -> Option<bool> {
++    let (rect, response) = ui.allocate_exact_size(vec2(128.0, 36.0), Sense::click());
++    let p = ui.painter();
++    p.rect_filled(rect, radius(18.0), Color32::from_black_alpha(150));
++    p.rect_stroke(rect, radius(18.0), Stroke::new(1.0, Color32::from_white_alpha(40)), StrokeKind::Inside);
++    let half = Rect::from_min_size(if left_on { rect.min } else { rect.center_top() }, vec2(rect.width() / 2.0, rect.height())).shrink(3.0);
++    gradient_bar(p, half, 1.0, if left_on { 0.0 } else { 0.5 }, 0.9, false);
++    let dark = Color32::from_rgb(12, 14, 20);
++    draw_text(p, pos2(rect.left() + rect.width() * 0.25, rect.center().y), Align2::CENTER_CENTER, left, 13.5, if left_on { dark } else { TEXT });
++    draw_text(p, pos2(rect.left() + rect.width() * 0.75, rect.center().y), Align2::CENTER_CENTER, right, 13.5, if left_on { TEXT } else { dark });
++    if response.clicked()
++        && let Some(pos) = response.interact_pointer_pos()
++    {
++        return Some(pos.x < rect.center().x);
++    }
++    None
++}
++
++fn slider_row(
++    ui: &mut Ui,
++    label: &str,
++    value: &mut f32,
++    range: std::ops::RangeInclusive<f32>,
++    format: impl Fn(f32) -> String,
++    log: bool,
++) -> bool {
++    ui.horizontal(|ui| {
++        ui.label(RichText::new(label).size(14.0).color(TEXT));
++        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
++            ui.label(RichText::new(format(*value)).size(13.0).color(MUTED));
++        });
++    });
++    ui.add(egui::Slider::new(value, range).show_value(false).logarithmic(log)).changed()
++}
++
++fn reset_link(ui: &mut Ui, text: &str) -> bool {
++    let galley = text_galley(ui, text, 12.5, CYAN);
++    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(24.0, 12.0), Sense::click());
++    let p = ui.painter();
++    icon_reset(p, rect.left_center() + vec2(8.0, 0.0), 8.0, CYAN);
++    p.galley(rect.left_center() + vec2(20.0, -galley.size().y / 2.0), galley, CYAN);
++    ui.add_space(4.0);
++    response.clicked()
++}
+diff --git a/crates/rrfd/Cargo.toml b/crates/rrfd/Cargo.toml
+index 67eab51..66329f7 100644
+--- a/crates/rrfd/Cargo.toml
++++ b/crates/rrfd/Cargo.toml
+@@ -10,9 +10,11 @@ thiserror.workspace = true
+ 
+ [target.'cfg(not(target_family = "wasm"))'.dependencies]
+ tokio = { workspace = true, features = ["fs", "sync", "io-util"] }
++
++[target.'cfg(all(not(target_family = "wasm"), not(target_os = "android")))'.dependencies]
+ rfd = "0.15"
+ 
+-[target.'cfg(target_family = "android")'.dependencies]
++[target.'cfg(target_os = "android")'.dependencies]
+ jni = "0.21.1"
+ lazy_static = "1.5.0"
+ 
+diff --git a/crates/rrfd/src/android.rs b/crates/rrfd/src/android.rs
+index 30494db..a046977 100644
+--- a/crates/rrfd/src/android.rs
++++ b/crates/rrfd/src/android.rs
+@@ -1,9 +1,8 @@
+ use jni::JNIEnv;
+-use jni::objects::{GlobalRef, JClass, JStaticMethodID};
+-use jni::signature::Primitive;
++use jni::objects::{GlobalRef, JClass, JObject, JValue};
+ use jni::sys::jint;
+ use lazy_static::lazy_static;
+-use std::os::fd::FromRawFd;
++use std::os::fd::{FromRawFd, OwnedFd};
+ use std::sync::Arc;
+ use std::sync::RwLock;
+ use tokio::fs::File;
+@@ -12,7 +11,6 @@ use tokio::sync::mpsc::Sender;
+ lazy_static! {
+     static ref VM: RwLock<Option<Arc<jni::JavaVM>>> = RwLock::new(None);
+     static ref CHANNEL: RwLock<Option<Sender<Option<File>>>> = RwLock::new(None);
+-    static ref START_FILE_PICKER: RwLock<Option<JStaticMethodID>> = RwLock::new(None);
+     static ref FILE_PICKER_CLASS: RwLock<Option<GlobalRef>> = RwLock::new(None);
+ }
+ 
+@@ -20,80 +18,88 @@ lazy_static! {
+ pub fn jni_initialize(vm: Arc<jni::JavaVM>) {
+     let mut env = vm.get_env().expect("Cannot get reference to the JNIEnv");
+     let class = env.find_class("com/splats/app/FilePicker").unwrap();
+-    let method = env
+-        .get_static_method_id(&class, "startFilePicker", "()V")
+-        .unwrap();
+-    *FILE_PICKER_CLASS
+-        .write()
+-        .expect("Failed to write JNI data.") = Some(env.new_global_ref(class).unwrap());
+-    *START_FILE_PICKER
+-        .write()
+-        .expect("Failed to write JNI data.") = Some(method);
++    *FILE_PICKER_CLASS.write().unwrap() = Some(env.new_global_ref(class).unwrap());
+     *VM.write().unwrap() = Some(vm);
+ }
+ 
+-#[allow(unused)]
+-pub(crate) async fn pick_file() -> std::io::Result<File> {
+-    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+-    {
+-        let channel = CHANNEL.write();
+-        if let Ok(mut channel) = channel {
+-            *channel = Some(sender);
+-        } else {
+-            return Err(std::io::Error::new(
+-                std::io::ErrorKind::Other,
+-                "Failed to initialize file picker channel",
+-            ));
++/// Closes the hosting activity, through `FilePicker.finishActivity()`.
++pub fn finish_activity() {
++    let finish = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        env.call_static_method(class, "finishActivity", "()V", &[])?;
++        Ok(())
++    };
++    // Without the bridge there is nothing to close; the system back button still works.
++    let _ = finish();
++}
++
++/// Turns the video at [video] into `dataset.zip` in [out_dir], through `FilePicker.buildVideoDataset`.
++/// Blocks for as long as that takes (minutes for a long video): call it off the async runtime.
++pub fn build_video_dataset(video: &str, out_dir: &str) -> Result<(), String> {
++    let build = || -> jni::errors::Result<Option<String>> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        let video = JObject::from(env.new_string(video)?);
++        let out_dir = JObject::from(env.new_string(out_dir)?);
++        let result = env
++            .call_static_method(
++                class,
++                "buildVideoDataset",
++                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
++                &[JValue::Object(&video), JValue::Object(&out_dir)],
++            )?
++            .l()?;
++        if result.is_null() {
++            return Ok(None);
+         }
++        let text = jni::objects::JString::from(result);
++        let message: String = env.get_string(&text)?.into();
++        Ok(Some(message))
++    };
++    match build() {
++        Ok(None) => Ok(()),
++        Ok(Some(message)) => Err(message),
++        Err(err) => Err(err.to_string()),
+     }
++}
+ 
+-    // Call method. Be sure this is scoped so we drop all guards before waiting.
+-    {
+-        let java_vm = VM
+-            .read()
+-            .unwrap()
+-            .clone()
+-            .expect("Failed to initialize Java VM");
+-        let mut env = java_vm.attach_current_thread().map_err(|e| {
+-            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
+-        })?;
+-
+-        let class = FILE_PICKER_CLASS
+-            .read()
+-            .expect("Failed to initialize FilePicker class");
+-        let method = START_FILE_PICKER
+-            .read()
+-            .expect("Failed to initialize FilePicker method");
++pub(crate) async fn pick_file() -> std::io::Result<File> {
++    pick_document(None).await
++}
+ 
+-        // SAFETY: This is safe as long as we cached the method in the right way, and
+-        // this matches the Java side. Not much more we can do here.
+-        let _ = unsafe {
+-            env.call_static_method_unchecked(
+-                class.as_ref().expect("Failed to get class reference"),
+-                method.as_ref().expect("Failed to get method reference"),
+-                jni::signature::ReturnType::Primitive(Primitive::Void),
+-                &[],
+-            )
++pub(crate) async fn pick_document(save_name: Option<&str>) -> std::io::Result<File> {
++    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
++    {
++        let mut channel = CHANNEL.write().unwrap();
++        if channel.is_some() {
++            return Err(std::io::Error::other("A document picker is already open"));
+         }
+-        .map_err(|e| {
+-            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
+-        })?;
++        *channel = Some(sender);
+     }
+-    let file = receiver.recv().await.ok_or_else(|| {
+-        std::io::Error::new(
+-            std::io::ErrorKind::Other,
+-            "Failed to receive file picker result",
+-        )
+-    });
+-
+-    match file {
+-        Ok(Some(file)) => Ok(file),
+-        Ok(None) => Err(std::io::Error::new(
+-            std::io::ErrorKind::NotFound,
+-            "No file selected",
+-        )),
+-        Err(e) => Err(e),
++    let launch = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        let filename = match save_name {
++            Some(name) => JObject::from(env.new_string(name)?),
++            None => JObject::null(),
++        };
++        env.call_static_method(class, "startDocumentPicker", "(Ljava/lang/String;)V", &[JValue::Object(&filename)])?;
++        Ok(())
++    };
++    if let Err(err) = launch() {
++        CHANNEL.write().unwrap().take();
++        return Err(std::io::Error::other(err));
+     }
++    receiver.recv().await.flatten().ok_or_else(|| {
++        std::io::Error::new(std::io::ErrorKind::NotFound, "No document selected")
++    })
+ }
+ 
+ #[unsafe(no_mangle)]
+@@ -105,17 +111,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
+     let file = if fd < 0 {
+         None
+     } else {
+-        // Convert the raw file descriptor into a Rust File
+-        // SAFETY: Pray that JNI gets us a valid file. It will be open
+-        // when passed to us.
+-        Some(unsafe { tokio::fs::File::from_raw_fd(fd) })
++        // Android transfers ownership of the descriptor to this callback.
++        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
++        Some(File::from_std(std::fs::File::from(owned)))
+     };
+-
+-    // Channel can be gone before the callback if other parts of pick_file fail.
+-    if let Ok(ch) = CHANNEL.read() {
+-        if let Some(ch) = ch.as_ref() {
+-            ch.try_send(file)
+-                .expect("Failed to send file picking result");
+-        }
++    if let Some(sender) = CHANNEL.write().unwrap().take() {
++        let _ = sender.try_send(file);
+     }
+ }
+diff --git a/crates/rrfd/src/lib.rs b/crates/rrfd/src/lib.rs
+index 00a067f..d7f85b2 100644
+--- a/crates/rrfd/src/lib.rs
++++ b/crates/rrfd/src/lib.rs
+@@ -55,6 +55,11 @@ pub async fn pick_directory() -> Result<PathBuf, PickFileError> {
+         Ok(dir.path().to_path_buf())
+     }
+ 
++    #[cfg(target_os = "android")]
++    {
++        Err(PickFileError::NoDirectorySelected)
++    }
++
+     #[cfg(target_family = "wasm")]
+     {
+         wasm::pick_directory().await
+@@ -63,7 +68,6 @@ pub async fn pick_directory() -> Result<PathBuf, PickFileError> {
+ 
+ /// Saves data to a file and returns the filename the data was saved too.
+ ///
+-/// Nb: Does not work on Android currently.
+ pub async fn save_file(default_name: &str, data: Vec<u8>) -> Result<(), PickFileError> {
+     #[cfg(all(not(target_os = "android"), not(target_family = "wasm")))]
+     {
+@@ -85,8 +89,10 @@ pub async fn save_file(default_name: &str, data: Vec<u8>) -> Result<(), PickFile
+ 
+     #[cfg(target_os = "android")]
+     {
+-        let _ = default_name;
+-        let _ = data;
+-        panic!("No saving on Android yet.")
++        use tokio::io::AsyncWriteExt;
++        let mut file = android::pick_document(Some(default_name)).await?;
++        file.write_all(&data).await?;
++        file.flush().await?;
++        Ok(())
+     }
+ }

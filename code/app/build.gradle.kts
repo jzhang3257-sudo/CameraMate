@@ -94,8 +94,13 @@ android {
         }
     }
     androidResources { noCompress += "onnx" }
+    sourceSets["main"].assets.srcDir(rootProject.file("licenses"))
     // Compress the large ONNX Runtime native library in the sideloaded APK; it is extracted at install time.
-    packaging { jniLibs { useLegacyPackaging = true } }
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+        // JavaCPP's jars carry GraalVM native-image configuration, which Android does not use.
+        resources { excludes += "META-INF/native-image/**" }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -142,6 +147,22 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    // Match the GameActivity bridge compiled into Brush's android-activity dependency.
+    implementation("androidx.games:games-activity:2.0.2")
+    // Walk In finds camera poses in imported videos with OpenCV's SIFT and pose solvers. Same release as the 360°
+    // blend's SDK above; 4.14.0 is built for 16 KB pages, including its libc++_shared.
+    implementation("org.opencv:opencv:$openCvVersion")
+    // FFmpeg decodes camera videos the device's decoders refuse, such as 10-bit HDR HEVC from an iPhone on the
+    // emulator. Only JavaCV's frame grabber is used, so its other bindings are left out.
+    val javacpp = "1.5.14"
+    implementation("org.bytedeco:javacv:$javacpp") { isTransitive = false }
+    implementation("org.bytedeco:javacpp:$javacpp")
+    implementation("org.bytedeco:ffmpeg:8.1.2-$javacpp")
+    for (platform in listOf("android-arm64", "android-x86_64")) {
+        implementation("org.bytedeco:javacpp:$javacpp:$platform")
+        implementation("org.bytedeco:ffmpeg:8.1.2-$javacpp:$platform")
+    }
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.1")
     implementation("androidx.room:room-runtime:$roomVersion")
