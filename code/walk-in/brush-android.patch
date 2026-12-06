@@ -1342,10 +1342,10 @@ index 0000000..b8910f0
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..efeb5b0
+index 0000000..1558ffe
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,3026 @@
+@@ -0,0 +1,3045 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -2037,6 +2037,8 @@ index 0000000..efeb5b0
 +    /// The pivot was found from what was in the middle of the screen, not saved with the scan: Orbit looks again
 +    /// each time it is entered.
 +    pivot_fallback: bool,
++    /// How far from its pivot Orbit puts the camera, for the scan with this id: set the first time Orbit aims.
++    orbit_distance: Option<(String, f32)>,
 +    /// Waiting for a model's middle, for a scan without a saved pivot.
 +    centring: bool,
 +    /// The training scan whose starting points are being searched for a floor.
@@ -2095,6 +2097,7 @@ index 0000000..efeb5b0
 +            pivot: None,
 +            aim_pending: false,
 +            pivot_fallback: false,
++            orbit_distance: None,
 +            centring: false,
 +            levelling: None,
 +            custom_steps: Quality::CUSTOM_START,
@@ -3785,7 +3788,22 @@ index 0000000..efeb5b0
 +        self.aim_pending = false;
 +        let pivot = process.model_local_to_world().transform_point3(local);
 +        let camera = process.current_camera();
-+        let distance = camera.position.distance(pivot);
++        // The video's camera stood close to what it filmed, so from where it stood the object fills the screen.
++        // The first time Orbit aims at a scan it steps back along the line of sight until it is this many times as
++        // far from the pivot, which brings the whole object and some of what is around it into view. Later aims
++        // step back to that distance again, or keep the camera where it is when it is farther, so switching
++        // between Walk and Orbit never keeps moving it away.
++        const ORBIT_BACK_OFF: f32 = 1.6;
++        let id = self.showing.clone().unwrap_or_default();
++        let here = camera.position.distance(pivot);
++        let distance = match &self.orbit_distance {
++            Some((orbit_id, distance)) if *orbit_id == id => distance.max(here),
++            _ => {
++                let distance = here * ORBIT_BACK_OFF;
++                self.orbit_distance = Some((id, distance));
++                distance
++            }
++        };
 +        // Turn only as far as needed to face the pivot, keeping the camera's own roll: the model's up is the
 +        // video's first frame, not gravity, so levelling to it would tilt the view.
 +        let Some(towards) = (pivot - camera.position).try_normalize() else { return };
@@ -3798,6 +3816,7 @@ index 0000000..efeb5b0
 +        process.set_cam_focus_distance(distance);
 +        let mut to = camera.clone();
 +        to.rotation = rotation;
++        to.position = pivot - towards * distance;
 +        self.fly = Some(Fly { started: now, from: camera.position, from_rotation: camera.rotation, to });
 +    }
 +
