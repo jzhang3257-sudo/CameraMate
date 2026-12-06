@@ -13,12 +13,12 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.widget.AppCompatButton
 import androidx.lifecycle.LifecycleCoroutineScope
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.domain.model.EnhancementRules
@@ -196,7 +196,8 @@ class PhotoComparison(private val host: FrameLayout, private val scope: Lifecycl
 }
 
 /** The held preview is transient and never updates the selected style used for export. */
-private class HoldOriginalButton(context: Context, private val onHold: (Boolean) -> Unit) : Button(context) {
+private class HoldOriginalButton(context: Context, private val onHold: (Boolean) -> Unit) :
+    AppCompatButton(context, null, android.R.attr.buttonStyle) {
     private var pointerId = -1
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
