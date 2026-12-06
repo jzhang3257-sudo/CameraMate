@@ -81,6 +81,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 - CS407_Pixel10 emulator, API 37, x86_64, virtual-scene back camera; JDK 21 builds (T-18 to T-21). Its camera reports an 88° × 104° field of view, but its pictures span about 52° × 66°, so 360° stitch quality cannot be judged on it.
 - vivo iQOO Z1 (V1986A, from the shots' EXIF) for 360° capture, stitching and saving (T-18, T-19, T-21), 2026-11-16 to 2026-11-18.
 - Samsung Galaxy S24 Ultra (SM-S928U1, from the shots' EXIF): one 360° set taken with an app build from before T-22, re-stitched on the emulator (T-22), 2026-11-19.
+- Samsung Galaxy S24 Ultra (SM-S928U1, Snapdragon 8 Gen 3, Adreno, Android 17), over USB: camera, Score, Back and Walk In training and viewing (T-36, T-37, T-38), 2026-12-05.
 - OnePlus 13R for historical prototype testing before the import (see [code/README.md](../code/README.md#validation-and-limits)).
 
 ## Known Issues
@@ -91,6 +92,8 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 - `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` fails in local runs ("Can't reach photo enhancement"); it needs network access.
 - `detekt` and `ktlintCheck` report pre-existing issues in older files.
 - Once, the main camera switched to the front camera after the controls panel was opened; not reproduced (T-18 log).
+- Walk In: Train again keeps the scan's step count, and stopping it replaces the finished model with the partial one (T-37 phone log).
+- Walk In: while the view is dragged, frames alternate between about 8 ms and 33 ms apart (T-37 phone log).
 
 ## Verification Log by Task
 
@@ -111,6 +114,16 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 
 Newest first. These are the detailed records behind the tables above.
+
+### T-37 Walk In on the S24 Ultra — 2026-12-05
+
+Assisted by Anthropic Claude. Build from `main` at f52a57d, installed over USB; steps driven and measured with adb (screenshots, logcat, `dumpsys`). Branch `fix/T-37-walkin-second-scan` for the fix below.
+
+- **Camera.** Score took 0.75 to 1.0 s on the device (37 views). The Better frame box, the colour ring and the turn words appeared; after lining up, the view zoomed to 1.8× and scored again. The system log shows seven touch vibrations from CameraMate during one Score. Back from Your photo left the thumbnail beside the gallery button, and Back on the camera asked "Leave without saving?".
+- **Video to scan.** A 151 MB room video filmed on the phone gave 170 placed frames (960 × 540) and 7,915 starting points.
+- **Training.** Standard (2,500 steps) took 150 s and gave 12.2k splats; battery 36.0 to 38.7 °C, thermal status 2. Fine (6,000 steps) took 640 s and gave 26.9k splats, which stopped growing at step 4,500; battery up to 41.0 °C, thermal status 3. Quick (600 steps) took 40 s. No crash or ANR.
+- **Viewing.** Dragging for 3 s gave about 44 fps on the Standard scan and 31 fps on the Fine scan, with no dropped frames (SurfaceFlinger timestats). Fine is sharper at the starting view than Standard, but both are still soft.
+- **Second scan.** In the same Walk In session, a second New scan failed with "Cannot allocate new PointerPointer": JavaCPP refuses allocations once the process passes four times the Java heap (1,024 MB here), and the process held 1,082 MB after one training. `VideoDataset` now turns that limit off. With the fix, two Quick scans in a row both trained, the second starting with the process at 2.3 GB.
 
 ### T-36 app polish — 2026-12-05
 
