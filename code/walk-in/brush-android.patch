@@ -301,7 +301,7 @@ index fcb94e7..f1540d3 100644
              .frame(egui::Frame::central_panel(ctx.style().as_ref()).inner_margin(0.0))
              .show(ctx, |ui| {
 diff --git a/crates/brush-ui/src/camera_controls.rs b/crates/brush-ui/src/camera_controls.rs
-index 4ed5471..ad82389 100644
+index 4ed5471..eb8ef12 100644
 --- a/crates/brush-ui/src/camera_controls.rs
 +++ b/crates/brush-ui/src/camera_controls.rs
 @@ -1,7 +1,7 @@
@@ -366,6 +366,20 @@ index 4ed5471..ad82389 100644
 +
      pub fn tick(&mut self, response: &Response, ui: &egui::Ui) {
          let delta_time = ui.input(|r| r.predicted_dt);
+ 
+@@ -367,10 +407,10 @@ impl CameraController {
+         // Handle pinch-to-zoom from multi-touch
+         let mut zoom_delta = 0.0;
+         if let Some(multi_touch) = multi_touch {
+-            // Convert zoom factor to distance change - try reversing the direction
++            // Spreading the fingers twice as far apart halves the distance to the pivot, and pinching back undoes it.
+             let zoom_factor = multi_touch.zoom_delta;
+-            if zoom_factor != 1.0 {
+-                zoom_delta = (zoom_factor - 1.0) * self.focus_distance * 2.0;
++            if zoom_factor != 1.0 && zoom_factor > 0.0 {
++                zoom_delta = self.focus_distance - self.focus_distance / zoom_factor;
+             }
+         }
  
 diff --git a/crates/brush-ui/src/lib.rs b/crates/brush-ui/src/lib.rs
 index 82fb576..cc0af31 100644
@@ -791,7 +805,7 @@ index 3324651..a672839 100644
              ui.heading("Model Stats");
              ui.separator();
 diff --git a/crates/brush-ui/src/ui_process.rs b/crates/brush-ui/src/ui_process.rs
-index b7ea107..ae8dfff 100644
+index b7ea107..8efa9da 100644
 --- a/crates/brush-ui/src/ui_process.rs
 +++ b/crates/brush-ui/src/ui_process.rs
 @@ -72,6 +72,37 @@ impl UiProcess {
@@ -832,12 +846,26 @@ index b7ea107..ae8dfff 100644
      pub fn model_local_to_world(&self) -> glam::Affine3A {
          self.read().controls.model_local_to_world
      }
+@@ -151,6 +182,13 @@ impl UiProcess {
+         inner.repaint();
+     }
+ 
++    /// Places the model in the world by rotation alone, for an up direction found from the training cameras.
++    pub fn set_model_rotation(&self, rotation: Quat) {
++        let mut inner = self.write();
++        inner.controls.model_local_to_world = Affine3A::from_quat(rotation);
++        inner.repaint();
++    }
++
+     pub fn set_model_up(&self, up_axis: Vec3) {
+         let mut inner = self.write();
+         inner.controls.model_local_to_world = Affine3A::from_rotation_translation(
 diff --git a/crates/brush-ui/src/walk_jobs.rs b/crates/brush-ui/src/walk_jobs.rs
 new file mode 100644
-index 0000000..6b46386
+index 0000000..b73926c
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_jobs.rs
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,426 @@
 +//! Walk In storage: every scan is one folder under `<app files>/walkin/jobs/<id>/`.
 +//!
 +//! - `job.txt`: name, status and progress as `key=value` lines, rewritten atomically.
@@ -889,25 +917,46 @@ index 0000000..6b46386
 +    Quick,
 +    Standard,
 +    Fine,
++    /// Any number of steps from the slider, between [`Quality::MIN_STEPS`] and [`Quality::MAX_STEPS`].
++    Custom(u32),
 +}
 +
 +impl Quality {
 +    pub(crate) const ALL: [Self; 3] = [Self::Quick, Self::Standard, Self::Fine];
++    pub(crate) const MIN_STEPS: u32 = 100;
++    pub(crate) const MAX_STEPS: u32 = 30_000;
++    /// Where the slider starts the first time Custom is picked.
++    pub(crate) const CUSTOM_START: u32 = 10_000;
++
++    /// The preset with this many steps, or Custom.
++    pub(crate) fn from_steps(steps: u32) -> Self {
++        Self::ALL.into_iter().find(|q| q.steps() == steps).unwrap_or(Self::Custom(steps))
++    }
 +
 +    pub(crate) fn steps(self) -> u32 {
 +        match self {
 +            Self::Quick => 600,
 +            Self::Standard => 2_500,
 +            Self::Fine => 6_000,
++            Self::Custom(steps) => steps.clamp(Self::MIN_STEPS, Self::MAX_STEPS),
 +        }
 +    }
 +
++    /// Splats the model may grow to. Custom follows the presets and keeps growing more slowly past Fine, so a long
++    /// run gets more detail without running out of memory on the phone.
 +    pub(crate) fn max_splats(self) -> u32 {
-+        match self {
-+            Self::Quick => 60_000,
-+            Self::Standard => 100_000,
-+            Self::Fine => 150_000,
++        const POINTS: [(f32, f32); 4] = [(600.0, 60_000.0), (2_500.0, 100_000.0), (6_000.0, 150_000.0), (30_000.0, 250_000.0)];
++        let steps = self.steps() as f32;
++        if steps <= POINTS[0].0 {
++            return POINTS[0].1 as u32;
 +        }
++        for pair in POINTS.windows(2) {
++            let ((s0, n0), (s1, n1)) = (pair[0], pair[1]);
++            if steps <= s1 {
++                return (n0 + (n1 - n0) * (steps - s0) / (s1 - s0)).round() as u32;
++            }
++        }
++        POINTS[3].1 as u32
 +    }
 +
 +    pub(crate) fn label(self) -> &'static str {
@@ -915,16 +964,37 @@ index 0000000..6b46386
 +            Self::Quick => "Quick",
 +            Self::Standard => "Standard",
 +            Self::Fine => "Fine",
++            Self::Custom(_) => "Custom",
 +        }
 +    }
 +
-+    pub(crate) fn hint(self) -> &'static str {
++    pub(crate) fn hint(self) -> String {
 +        match self {
-+            Self::Quick => "600 steps · a few minutes",
-+            Self::Standard => "2,500 steps · sharper",
-+            Self::Fine => "6,000 steps · sharpest, slowest",
++            Self::Quick => "600 steps · a few minutes".to_owned(),
++            Self::Standard => "2,500 steps · sharper".to_owned(),
++            Self::Fine => "6,000 steps · sharpest, slowest".to_owned(),
++            Self::Custom(_) => format!("{} steps · up to {}k splats", group_digits(self.steps()), self.max_splats() / 1_000),
 +        }
 +    }
++}
++
++fn read_vector(path: &Path) -> Option<[f32; 3]> {
++    let text = fs::read_to_string(path).ok()?;
++    let v: Vec<f32> = text.split_whitespace().filter_map(|s| s.parse().ok()).collect();
++    (v.len() == 3 && v.iter().all(|x| x.is_finite())).then(|| [v[0], v[1], v[2]])
++}
++
++/// 12500 as "12,500".
++pub(crate) fn group_digits(value: u32) -> String {
++    let digits = value.to_string();
++    let mut out = String::new();
++    for (i, c) in digits.chars().enumerate() {
++        if i > 0 && (digits.len() - i) % 3 == 0 {
++            out.push(',');
++        }
++        out.push(c);
++    }
++    out
 +}
 +
 +#[derive(Clone, Debug)]
@@ -961,6 +1031,25 @@ index 0000000..6b46386
 +
 +    pub(crate) fn view_path(&self) -> PathBuf {
 +        self.dir.join("view.txt")
++    }
++
++    /// The point the video's camera kept aiming at, in the model's own coordinates: Orbit turns around it.
++    pub(crate) fn pivot_path(&self) -> PathBuf {
++        self.dir.join("pivot.txt")
++    }
++
++    pub(crate) fn pivot(&self) -> Option<[f32; 3]> {
++        read_vector(&self.pivot_path())
++    }
++
++    /// Which way is up in the model's own coordinates, found from the training cameras: the model's axes are the
++    /// video's first frame, which is rarely level.
++    pub(crate) fn up_path(&self) -> PathBuf {
++        self.dir.join("up.txt")
++    }
++
++    pub(crate) fn up(&self) -> Option<[f32; 3]> {
++        read_vector(&self.up_path())
 +    }
 +
 +    pub(crate) fn snapshot_dir(&self) -> PathBuf {
@@ -1205,10 +1294,10 @@ index 0000000..6b46386
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..a00ab5f
+index 0000000..67b484c
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,2578 @@
+@@ -0,0 +1,2794 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -1219,7 +1308,7 @@ index 0000000..a00ab5f
 +use crate::panels::AppPane;
 +use crate::scene::{ScenePanel, WalkInput};
 +use crate::ui_process::UiProcess;
-+use crate::walk_jobs::{Job, JobStatus, JobStore, Quality, now_seconds, snapshot_steps, write_atomic};
++use crate::walk_jobs::{Job, JobStatus, JobStore, Quality, group_digits, now_seconds, snapshot_steps, write_atomic};
 +use brush_process::{config::ProcessArgs, message::ProcessMessage};
 +use brush_render::{MainBackend, bounding_box::BoundingBox, camera::Camera, gaussian_splats::Splats};
 +use brush_vfs::DataSource;
@@ -1230,7 +1319,7 @@ index 0000000..a00ab5f
 +    Painter, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, StrokeKind, TouchPhase, Ui, pos2,
 +    vec2,
 +};
-+use glam::{Affine3A, Quat, Vec2, Vec3};
++use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 +use std::collections::HashMap;
 +use std::f32::consts::TAU;
 +use std::path::PathBuf;
@@ -1403,6 +1492,73 @@ index 0000000..a00ab5f
 +    ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(size), color)
 +}
 +
++/// The point closest to every camera's line of sight, given each camera as (position, forward): for a video that
++/// walks around something, the thing it was filmed around. None when the lines are nearly parallel (a video that only
++/// walks forward), or the point is behind most cameras.
++/// Up in the training cameras' coordinates, from each camera as (position, up). A video filmed walking around something
++/// keeps the phone at about one height, so its path lies in a level plane and up is that plane's normal; a path along
++/// a line has no such plane, and the cameras' own up, averaged, is used. None for too few cameras.
++fn level_up(cameras: impl Iterator<Item = (Vec3, Vec3)>) -> Option<Vec3> {
++    let cameras: Vec<(Vec3, Vec3)> = cameras.collect();
++    if cameras.len() < 3 {
++        return None;
++    }
++    let n = cameras.len() as f32;
++    let mean_up = cameras.iter().map(|(_, up)| *up).sum::<Vec3>().try_normalize()?;
++    let centre = cameras.iter().map(|(p, _)| *p).sum::<Vec3>() / n;
++    let mut spread = Mat3::ZERO;
++    for (p, _) in &cameras {
++        let d = *p - centre;
++        spread += Mat3::from_cols(d * d.x, d * d.y, d * d.z);
++    }
++    // The direction the path varies least along, by power iteration on the inverse spread.
++    let scale = spread.x_axis.x + spread.y_axis.y + spread.z_axis.z;
++    if scale <= 0.0 {
++        return Some(mean_up);
++    }
++    let shifted = spread + Mat3::IDENTITY * (scale * 1e-4);
++    let inverse = shifted.inverse();
++    let mut normal = mean_up;
++    for _ in 0..50 {
++        normal = (inverse * normal).try_normalize()?;
++    }
++    let least = normal.dot(shifted * normal);
++    let next = {
++        // The second-smallest spread, across the normal: a planar path spreads well in two directions.
++        let across = normal.any_orthonormal_pair();
++        let m = [across.0, across.1].map(|a| [a.dot(shifted * across.0), a.dot(shifted * across.1)]);
++        let (a, b, d) = (m[0][0], m[0][1], m[1][1]);
++        (a + d) / 2.0 - (((a - d) / 2.0).powi(2) + b * b).sqrt()
++    };
++    if next < 4.0 * least {
++        return Some(mean_up);
++    }
++    Some(if normal.dot(mean_up) < 0.0 { -normal } else { normal })
++}
++
++fn aim_point(cameras: &[(Vec3, Vec3)]) -> Option<Vec3> {
++    if cameras.len() < 3 {
++        return None;
++    }
++    let mut a = Mat3::ZERO;
++    let mut b = Vec3::ZERO;
++    for (position, forward) in cameras {
++        let d = forward.try_normalize()?;
++        // Projects onto the plane across this line of sight: distance from the line is |m (p - position)|.
++        let m = Mat3::IDENTITY - Mat3::from_cols(d * d.x, d * d.y, d * d.z);
++        a += m;
++        b += m * *position;
++    }
++    let n = cameras.len() as f32;
++    // A ray bundle that is nearly parallel leaves one direction of `a` near zero.
++    if a.determinant() < 1e-2 * n * n * n {
++        return None;
++    }
++    let point = a.inverse() * b;
++    let ahead = cameras.iter().filter(|(position, forward)| (point - *position).dot(*forward) > 0.0).count();
++    (point.is_finite() && ahead as f32 >= 0.6 * n).then_some(point)
++}
++
 +fn draw_text(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, color: Color32) -> Rect {
 +    p.text(pos, align, text, FontId::proportional(size), color)
 +}
@@ -1573,6 +1729,8 @@ index 0000000..a00ab5f
 +    ReplayLoaded { id: String, index: usize, splats: Splats<MainBackend> },
 +    /// Bounds of a model that has no saved view, to place the camera.
 +    Framed { id: String, bounds: BoundingBox },
++    /// Middle of a model with no saved pivot, in its own coordinates, for Orbit to turn around.
++    Centred { id: String, centre: Vec3 },
 +    Notice(String),
 +}
 +
@@ -1646,6 +1804,7 @@ index 0000000..a00ab5f
 +struct Fly {
 +    started: Instant,
 +    from: Vec3,
++    from_rotation: Quat,
 +    to: Camera,
 +}
 +
@@ -1681,6 +1840,14 @@ index 0000000..a00ab5f
 +    pending_walk: bool,
 +    /// Waiting for a model's bounds before the first view.
 +    framing: bool,
++    /// The point Orbit turns around for the scan with this id, in the model's own coordinates.
++    pivot: Option<(String, Vec3)>,
++    /// Orbit should turn to its pivot once the camera is free (a fly-in ended, a pivot arrived).
++    aim_pending: bool,
++    /// Waiting for a model's middle, for a scan without a saved pivot.
++    centring: bool,
++    /// Steps the Custom slider is at.
++    custom_steps: u32,
 +    fly: Option<Fly>,
 +    stick: Stick,
 +    touches: HashMap<u64, TouchState>,
@@ -1730,6 +1897,10 @@ index 0000000..a00ab5f
 +            walk_start: None,
 +            pending_walk: false,
 +            framing: false,
++            pivot: None,
++            aim_pending: false,
++            centring: false,
++            custom_steps: Quality::CUSTOM_START,
 +            fly: None,
 +            stick: Stick {
 +                centre: [None, None],
@@ -1820,6 +1991,33 @@ index 0000000..a00ab5f
 +    pub(crate) fn on_message(&mut self, message: &ProcessMessage, process: &UiProcess) {
 +        self.scene.on_message(message, process);
 +        match message {
++            ProcessMessage::Dataset { dataset } => {
++                let Some(id) = self.training.as_ref().map(|run| run.id.clone()) else { return };
++                let views = dataset.train.views.as_slice();
++                if let Some(up) = level_up(views.iter().map(|v| (v.camera.position, v.camera.rotation * Vec3::NEG_Y)))
++                    && let Some(job) = self.job(&id)
++                {
++                    let _ = write_atomic(&job.up_path(), format!("{} {} {}
++", up.x, up.y, up.z).as_bytes());
++                    process.set_model_rotation(Quat::from_rotation_arc(up, Vec3::NEG_Y));
++                    // Training shows the first photo: keep the camera on it in the levelled model.
++                    if let Some(view) = views.first() {
++                        process.focus_view(view);
++                    }
++                }
++                let cameras: Vec<(Vec3, Vec3)> =
++                    views.iter().map(|view| (view.camera.position, view.camera.rotation * Vec3::Z)).collect();
++                if let Some(pivot) = aim_point(&cameras)
++                    && let Some(job) = self.job(&id)
++                {
++                    let _ = write_atomic(&job.pivot_path(), format!("{} {} {}
++", pivot.x, pivot.y, pivot.z).as_bytes());
++                    self.pivot = Some((id, pivot));
++                    if !self.walk {
++                        self.aim_pending = true;
++                    }
++                }
++            }
 +            ProcessMessage::TrainStep { splats, iter, total_elapsed, .. } => {
 +                let Some(run) = self.training.as_mut() else { return };
 +                let id = run.id.clone();
@@ -1922,7 +2120,7 @@ index 0000000..a00ab5f
 +        let mut args = ProcessArgs::default();
 +        let software = SOFTWARE_GPU.load(Ordering::SeqCst);
 +        let total = if software { job.total.max(10) } else { job.total.max(100) };
-+        let quality = Quality::ALL.into_iter().find(|q| q.steps() == total).unwrap_or(Quality::Quick);
++        let quality = Quality::from_steps(total);
 +        args.train_config.total_steps = total;
 +        args.train_config.max_splats = quality.max_splats();
 +        args.train_config.growth_stop_iter = total * 3 / 4;
@@ -1992,6 +2190,7 @@ index 0000000..a00ab5f
 +        self.scene.set_replay(None);
 +        self.timeline = None;
 +        self.walk_start = None;
++        self.aim_pending = false;
 +        self.fly = None;
 +        self.pending_walk = true;
 +        self.framing = false;
@@ -2174,6 +2373,7 @@ index 0000000..a00ab5f
 +        settings.splat_scale = None;
 +        process.set_cam_settings(&settings);
 +        self.fly = None;
++        self.aim_pending = !self.walk;
 +        self.say("View reset");
 +    }
 +
@@ -2210,6 +2410,13 @@ index 0000000..a00ab5f
 +                    {
 +                        frame.splats = Some(splats);
 +                        timeline.shown = None;
++                    }
++                }
++                ShellEvent::Centred { id, centre } => {
++                    self.centring = false;
++                    if self.showing.as_deref() == Some(id.as_str()) {
++                        self.pivot = Some((id, centre));
++                        self.aim_pending = !self.walk;
 +                    }
 +                }
 +                ShellEvent::Framed { id, bounds } => {
@@ -2608,27 +2815,51 @@ index 0000000..a00ab5f
 +            .inner_margin(Margin::same(20))
 +    }
 +
-+    /// The three training lengths, as a list to pick one from.
-+    fn quality_list(ui: &mut Ui, width: f32, choice: &mut Quality) {
++    /// The three training lengths and Custom, as a list to pick one from; Custom shows a slider for its steps.
++    fn quality_list(ui: &mut Ui, width: f32, choice: &mut Quality, custom: &mut u32) {
 +        section_label(ui, "Training");
-+        for q in Quality::ALL {
-+            let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
-+            let p = ui.painter();
-+            let selected = q == *choice;
-+            p.rect_filled(rect, radius(14.0), if selected { VIOLET.gamma_multiply(0.22) } else { Color32::from_white_alpha(10) });
-+            if selected {
-+                p.rect_stroke(rect, radius(14.0), Stroke::new(1.5, VIOLET), StrokeKind::Inside);
++        // Four choices and a slider are taller than a phone held sideways: let them scroll there.
++        let max_height = (ui.ctx().screen_rect().height() - 260.0).max(150.0);
++        egui::ScrollArea::vertical().max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
++            let options = [Quality::Quick, Quality::Standard, Quality::Fine, Quality::Custom(*custom)];
++            for q in options {
++                let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
++                let p = ui.painter();
++                let selected = q == *choice || (matches!(q, Quality::Custom(_)) && matches!(choice, Quality::Custom(_)));
++                p.rect_filled(rect, radius(14.0), if selected { VIOLET.gamma_multiply(0.22) } else { Color32::from_white_alpha(10) });
++                if selected {
++                    p.rect_stroke(rect, radius(14.0), Stroke::new(1.5, VIOLET), StrokeKind::Inside);
++                }
++                draw_text(p, rect.left_center() + vec2(14.0, -9.0), Align2::LEFT_CENTER, q.label(), 15.0, TEXT);
++                draw_text(p, rect.left_center() + vec2(14.0, 11.0), Align2::LEFT_CENTER, &q.hint(), 12.0, MUTED);
++                if selected {
++                    p.circle_filled(rect.right_center() - vec2(20.0, 0.0), 6.0, VIOLET);
++                }
++                if response.clicked() {
++                    *choice = q;
++                }
++                ui.add_space(6.0);
 +            }
-+            draw_text(p, rect.left_center() + vec2(14.0, -9.0), Align2::LEFT_CENTER, q.label(), 15.0, TEXT);
-+            draw_text(p, rect.left_center() + vec2(14.0, 11.0), Align2::LEFT_CENTER, q.hint(), 12.0, MUTED);
-+            if selected {
-+                p.circle_filled(rect.right_center() - vec2(20.0, 0.0), 6.0, VIOLET);
++            if let Quality::Custom(steps) = choice {
++                let mut value = *steps;
++                ui.horizontal(|ui| {
++                    ui.spacing_mut().slider_width = width - 96.0;
++                    let slider = egui::Slider::new(&mut value, Quality::MIN_STEPS..=Quality::MAX_STEPS)
++                        .logarithmic(true)
++                        .show_value(false)
++                        .trailing_fill(true);
++                    ui.add(slider);
++                    ui.label(RichText::new(group_digits(value)).size(13.0).color(TEXT));
++                });
++                // Round to steps that read well: tens below 1,000, hundreds above.
++                let round = if value < 1_000 { 10 } else { 100 };
++                value = ((value + round / 2) / round * round).clamp(Quality::MIN_STEPS, Quality::MAX_STEPS);
++                *steps = value;
++                *custom = value;
++                ui.label(RichText::new("More steps take longer and keep the phone warm; snapshots still save along the way.").size(11.0).color(MUTED));
++                ui.add_space(6.0);
 +            }
-+            if response.clicked() {
-+                *choice = q;
-+            }
-+            ui.add_space(6.0);
-+        }
++        });
 +    }
 +
 +    fn modals(&mut self, ctx: &egui::Context) {
@@ -2637,6 +2868,7 @@ index 0000000..a00ab5f
 +
 +        if let Some(quality) = self.new_scan {
 +            let mut choice = quality;
++            let mut custom = self.custom_steps;
 +            let mut close = false;
 +            let modal = egui::Modal::new(Id::new("walk_new")).frame(Self::modal_frame()).show(ctx, |ui| {
 +                ui.set_width(width);
@@ -2648,7 +2880,7 @@ index 0000000..a00ab5f
 +                        .color(MUTED),
 +                );
 +                ui.add_space(14.0);
-+                Self::quality_list(ui, width, &mut choice);
++                Self::quality_list(ui, width, &mut choice, &mut custom);
 +                ui.add_space(10.0);
 +                ui.horizontal(|ui| {
 +                    if pill(ui, "Choose file", PillKind::Primary, time * 0.05).clicked() {
@@ -2659,6 +2891,7 @@ index 0000000..a00ab5f
 +                    }
 +                });
 +            });
++            self.custom_steps = custom;
 +            if close || modal.should_close() {
 +                self.new_scan = None;
 +            } else if self.new_scan.is_some() {
@@ -2672,6 +2905,7 @@ index 0000000..a00ab5f
 +                return;
 +            };
 +            let mut choice = quality;
++            let mut custom = self.custom_steps;
 +            let mut close = false;
 +            let modal = egui::Modal::new(Id::new("walk_retrain")).frame(Self::modal_frame()).show(ctx, |ui| {
 +                ui.set_width(width);
@@ -2684,7 +2918,7 @@ index 0000000..a00ab5f
 +                };
 +                ui.label(RichText::new(body).size(13.0).color(MUTED));
 +                ui.add_space(14.0);
-+                Self::quality_list(ui, width, &mut choice);
++                Self::quality_list(ui, width, &mut choice, &mut custom);
 +                ui.add_space(10.0);
 +                ui.horizontal(|ui| {
 +                    if pill(ui, "Train", PillKind::Primary, time * 0.05).clicked() {
@@ -2696,6 +2930,7 @@ index 0000000..a00ab5f
 +                    }
 +                });
 +            });
++            self.custom_steps = custom;
 +            if close || modal.should_close() {
 +                self.retrain = None;
 +            } else if self.retrain.is_some() {
@@ -2760,7 +2995,7 @@ index 0000000..a00ab5f
 +                    close = true;
 +                }
 +                if job.has_dataset() && !training_this && row(ui, "Train again", TEXT) {
-+                    let quality = Quality::ALL.into_iter().find(|q| q.steps() == job.total).unwrap_or(Quality::Standard);
++                    let quality = if job.total == 0 { Quality::Standard } else { Quality::from_steps(job.total) };
 +                    self.retrain = Some((id.clone(), quality));
 +                    close = true;
 +                }
@@ -3208,6 +3443,12 @@ index 0000000..a00ab5f
 +
 +    fn start_walk(&mut self, process: &UiProcess, now: Instant) {
 +        if let Some(job) = self.showing.clone().and_then(|id| self.job(&id)) {
++            // Stand the model up the way it was filmed; scans trained before up.txt keep the video's first frame.
++            if let Some([x, y, z]) = job.up()
++                && let Some(up) = Vec3::new(x, y, z).try_normalize()
++            {
++                process.set_model_rotation(Quat::from_rotation_arc(up, Vec3::NEG_Y));
++            }
 +            if self.training.as_ref().is_some_and(|run| run.id == job.id) {
 +                // Training starts at one of the dataset's photos: keep that view for when the model is opened.
 +                Self::save_view(&job, process);
@@ -3222,17 +3463,74 @@ index 0000000..a00ab5f
 +        let distance = process.focus_distance().clamp(0.2, 10.0);
 +        // Fly in from behind and above (the camera is Y-down), then hand over.
 +        let from = start.position - forward * distance * 0.9 - Vec3::Y * distance * 0.3;
-+        self.fly = Some(Fly { started: now, from, to: start.clone() });
++        self.fly = Some(Fly { started: now, from, from_rotation: start.rotation, to: start.clone() });
 +        process.set_cam_transform(from, start.rotation);
 +        self.walk_start = Some(start);
 +        self.pending_walk = false;
++        self.aim_pending = !self.walk;
++    }
++
++    /// The point Orbit turns around for the shown scan, in the model's own coordinates: where the video's camera kept
++    /// aiming, saved when it trained. Scans trained before that, and imported models, use the middle of the model,
++    /// found off the UI thread; None until it arrives.
++    fn orbit_pivot(&mut self) -> Option<Vec3> {
++        let id = self.showing.clone()?;
++        if let Some((pivot_id, pivot)) = &self.pivot
++            && *pivot_id == id
++        {
++            return Some(*pivot);
++        }
++        let job = self.job(&id)?;
++        if let Some([x, y, z]) = job.pivot() {
++            let pivot = Vec3::new(x, y, z);
++            self.pivot = Some((id, pivot));
++            return Some(pivot);
++        }
++        if !self.centring
++            && let Some(splats) = self.scene.current_splats()
++            && splats.num_splats() > 0
++        {
++            self.centring = true;
++            let sender = self.events.0.clone();
++            tokio_wasm::task::spawn(async move {
++                let bounds = splats.get_bounds(0.5).await;
++                let _ = sender.send(ShellEvent::Centred { id, centre: bounds.center });
++                if let Some(ctx) = EGUI_CTX.get() {
++                    ctx.request_repaint();
++                }
++            });
++        }
++        None
++    }
++
++    /// Turns the camera, where it stands, to face the orbit pivot, and makes dragging turn around it and pinching move
++    /// towards it, close enough to see the middle of the model up close.
++    fn aim_orbit(&mut self, process: &UiProcess, now: Instant) {
++        let Some(local) = self.orbit_pivot() else { return };
++        self.aim_pending = false;
++        let pivot = process.model_local_to_world().transform_point3(local);
++        let camera = process.current_camera();
++        let distance = camera.position.distance(pivot);
++        // Turn only as far as needed to face the pivot, keeping the camera's own roll: the model's up is the
++        // video's first frame, not gravity, so levelling to it would tilt the view.
++        let Some(towards) = (pivot - camera.position).try_normalize() else { return };
++        let rotation = (Quat::from_rotation_arc(camera.rotation * Vec3::Z, towards) * camera.rotation).normalize();
++        let mut settings = process.get_cam_settings();
++        // Close enough to look at the middle up close, and never so far the model shrinks to a dot.
++        settings.clamping.min_focus_distance = Some((distance * 0.04).max(0.01));
++        settings.clamping.max_focus_distance = Some(distance * 4.0);
++        process.set_cam_settings(&settings);
++        process.set_cam_focus_distance(distance);
++        let mut to = camera.clone();
++        to.rotation = rotation;
++        self.fly = Some(Fly { started: now, from: camera.position, from_rotation: camera.rotation, to });
 +    }
 +
 +    fn update_fly(&mut self, process: &UiProcess, now: Instant) -> bool {
 +        let Some(fly) = &self.fly else { return false };
 +        let t = ((now - fly.started).as_secs_f32() / 1.4).clamp(0.0, 1.0);
 +        let e = 1.0 - (1.0 - t).powi(3);
-+        process.set_cam_transform(fly.from.lerp(fly.to.position, e), fly.to.rotation);
++        process.set_cam_transform(fly.from.lerp(fly.to.position, e), fly.from_rotation.slerp(fly.to.rotation, e));
 +        if t >= 1.0 {
 +            self.fly = None;
 +        }
@@ -3256,7 +3554,11 @@ index 0000000..a00ab5f
 +        if self.pending_walk && self.scene.current_splats().is_some() && !process.is_loading() {
 +            self.start_walk(process, now);
 +        }
-+        let flying = self.update_fly(process, now);
++        let mut flying = self.update_fly(process, now);
++        if !flying && self.aim_pending && !self.walk && self.scene.current_splats().is_some() {
++            self.aim_orbit(process, now);
++            flying = self.update_fly(process, now);
++        }
 +        self.advance_timeline(dt);
 +
 +        let stick = if self.stick_active() && !self.stick.moving { self.stick.vector } else { Vec2::ZERO };
@@ -3394,6 +3696,9 @@ index 0000000..a00ab5f
 +                    });
 +                }
 +                if let Some(walk) = picked {
++                    if !walk && self.walk {
++                        self.aim_pending = true;
++                    }
 +                    if walk && !self.walk && self.scene.current_splats().is_some() {
 +                        if self.walk_start.is_none() {
 +                            self.walk_start = Some(process.begin_walk());
