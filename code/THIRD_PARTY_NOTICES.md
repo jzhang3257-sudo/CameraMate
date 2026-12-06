@@ -74,10 +74,18 @@ The downloaded reference repositories are development-only and excluded from the
 - CameraMate bundles a modified Android build. The patches in walk-in/ adapt file import and model export and add first-person navigation.
 - The build also backports Vulkan semaphore handling from gfx-rs/wgpu#10677, frees wgpu's cached Vulkan framebuffers and temporary views when a command encoder is reset, and limits CubeCL reduction workgroups to the GPU's reported limits. Both dependencies are available under Apache-2.0.
 
+## COLMAP and its dependencies
+- Built from source by `walk-in/build-colmap.ps1` into `libwalkin_colmap.so`, which places the frames of a Walk In video on the device. The licence texts ship in licenses/walk-in-colmap.txt.
+- COLMAP 4.2.1 (https://github.com/colmap/colmap, bd1fcf654d2dd8fefa1466999c190a246f83f4b9): BSD-3-Clause, copyright ETH Zurich and UNC Chapel Hill. `walk-in/colmap-android.patch` builds it without OpenImageIO, CHOLMOD, Metis and OpenGL; `walk-in/colmap/bitmap_stb.cc` replaces its `sensor/bitmap.cc`. Its bundled VLFeat (BSD-2-Clause, Andrea Vedaldi, Brian Fulkerson and the VLFeat team) provides SIFT.
+- COLMAP's vocabulary tree `vocab_tree_faiss_flickr100K_words32K.bin` from its 3.11.1 release (BSD-3-Clause, as COLMAP), downloaded by the same script into the app's assets for loop detection.
+- Fetched by COLMAP's build: PoseLib (BSD-3-Clause, Viktor Larsson and contributors) and faiss 1.14.1 (MIT, Meta Platforms).
+- Ceres Solver 2.2.0: BSD-3-Clause, Google Inc. glog 0.7.1: BSD-3-Clause, Google Inc. OpenBLAS 0.3.30: BSD-3-Clause, the OpenBLAS project, including its C translation of LAPACK (BSD-3-Clause, the University of Tennessee and others).
+- Eigen 3.4.0: MPL-2.0, used unmodified; its source is at https://gitlab.com/libeigen/eigen/-/tree/3.4.0. Boost 1.87.0 headers: Boost Software License 1.0. SQLite 3.50.4: public domain. stb (904aa67e1e2d1dec92959df63e700b166d5c1022): MIT or public domain, Sean Barrett.
+
 ## OpenCV for Android
 - Artifact: `org.opencv:opencv:4.14.0` from Maven Central, the same release as the 360° blend's SDK.
 - License: Apache-2.0; see licenses/Apache-2.0.txt. Copyright the OpenCV authors.
-- Used unchanged from `com.splats.app.VideoDataset` to place video frames: SIFT features, matching, the essential matrix, PnP and triangulation.
+- Used unchanged from `com.splats.app.VideoDataset` to rotate, scale and save the decoded video frames.
 
 ## JavaCV, JavaCPP and FFmpeg
 - Artifacts: `org.bytedeco:javacv:1.5.14`, `org.bytedeco:javacpp:1.5.14` and `org.bytedeco:ffmpeg:8.1.2-1.5.14` from Maven Central, with their arm64 and x86_64 Android libraries.
