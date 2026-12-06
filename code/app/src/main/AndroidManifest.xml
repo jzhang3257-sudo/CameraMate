@@ -26,6 +26,12 @@
         <activity android:name=".ui.panorama.SphereCaptureActivity" android:exported="false"
             android:screenOrientation="portrait" android:label="@string/sphere_title"
             tools:ignore="LockedOrientationActivity,DiscouragedApi" />
+        <activity android:name="com.splats.app.WalkInActivity" android:exported="false"
+            android:process=":walkin" android:label="@string/walk_in_open"
+            android:theme="@style/WalkInTheme"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|uiMode">
+            <meta-data android:name="android.app.lib_name" android:value="main" />
+        </activity>
         <!-- T-20: motion mode maps the phone's sensor axes to the view assuming portrait. -->
         <activity android:name=".ui.panorama.PanoramaViewerActivity" android:exported="false"
             android:screenOrientation="portrait" android:label="@string/viewer_title"

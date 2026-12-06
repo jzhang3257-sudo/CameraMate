@@ -8,7 +8,10 @@ import android.graphics.Paint
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
+import edu.wisc.cameramate.R
+import edu.wisc.cameramate.domain.logic.CentredHold
 import edu.wisc.cameramate.domain.logic.ComposeGuide
+import edu.wisc.cameramate.domain.logic.TargetGuide
 import edu.wisc.cameramate.domain.logic.TargetTracking
 import edu.wisc.cameramate.domain.model.FocusPoint
 import edu.wisc.cameramate.domain.model.NormalizedBox
@@ -129,12 +132,18 @@ class ViewfinderOverlay(context: Context) : View(context) {
                 guide.boxAppeared()
             }
         }
+        if (value !== target) centredHold.reset(value == null || TargetTracking.centred(value))
         target = value
         targetLabel = label
         targetCentredLabel = centredLabel
         describeTarget()
         invalidate()
     }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-38: called once when the user has turned the Better frame box to the centre and held it there. */
+    var onTargetCentred: (() -> Unit)? = null
+    private val centredHold = CentredHold()
 
     /** Moves the box with the scene as the phone turns (T-27); see [TargetTracking.shift] for the directions. */
     fun turnBy(yawDeg: Double, pitchDeg: Double, horizontalFovDeg: Double, verticalFovDeg: Double) {
@@ -144,6 +153,8 @@ class ViewfinderOverlay(context: Context) : View(context) {
         shiftY += dy
         describeTarget()
         invalidate()
+        val box = shownTarget() ?: return
+        if (centredHold.update(TargetTracking.centred(box), android.os.SystemClock.uptimeMillis())) post { onTargetCentred?.invoke() }
     }
 
     private var shiftX = 0.0
@@ -198,6 +209,33 @@ class ViewfinderOverlay(context: Context) : View(context) {
     private val confirmHaptic =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.VIRTUAL_KEY
 
+    /**
+     * T-38: which way to turn ("← Turn left · ↑ Tilt up") under the cross, until the box is centred. The arrows
+     * themselves are the T-35 guide's, so there is one set of arrows on screen.
+     */
+    private fun drawGuide(canvas: Canvas, box: NormalizedBox) {
+        val hint = TargetGuide.hint(box)
+        if (hint.none) return
+        val density = resources.displayMetrics.density
+        val cx = width / 2f
+        val cy = height / 2f
+        val tx = (box.centerX * width).toFloat()
+        val ty = (box.centerY * height).toFloat()
+        if (kotlin.math.hypot(tx - cx, ty - cy) < 24 * density) return
+        val words = listOfNotNull(
+            context.getString(R.string.guide_left).takeIf { hint.left },
+            context.getString(R.string.guide_right).takeIf { hint.right },
+            context.getString(R.string.guide_up).takeIf { hint.up },
+            context.getString(R.string.guide_down).takeIf { hint.down }
+        ).joinToString("  ·  ")
+        paint.color = CameraPalette.accent
+        paint.textSize = 15 * resources.displayMetrics.scaledDensity
+        paint.setShadowLayer(3f, 0f, 0f, Color.BLACK)
+        val textWidth = paint.measureText(words)
+        canvas.drawText(words, (cx - textWidth / 2).coerceIn(8 * density, width - textWidth - 8 * density), cy + 36 * density, paint)
+        paint.clearShadowLayer()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         paint.style = Paint.Style.FILL
@@ -221,6 +259,8 @@ class ViewfinderOverlay(context: Context) : View(context) {
             aimLabel = box?.let(::shownLabel).orEmpty()
         )
         if (animating) postInvalidateOnAnimation()
+        // T-38: "Turn left / Tilt up" words toward the same box.
+        box?.let { drawGuide(canvas, it) }
         point?.let {
             paint.color = CameraPalette.accent
             val x = (it.x * width).toFloat()

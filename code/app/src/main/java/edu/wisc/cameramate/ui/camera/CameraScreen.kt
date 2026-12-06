@@ -1479,9 +1479,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         actionPages.text = (0 until actionPager.childCount).joinToString("  ") {
             if (it == actionPager.displayedChild) "●" else "○"
         }
-        val page: Int = actionPager.displayedChild + 1
-        val pages: Int = actionPager.childCount
-        actionPager.contentDescription = context.getString(R.string.camera_action_pages, page, pages)
+        val currentPage: Int = actionPager.displayedChild + 1
+        actionPager.contentDescription = context.getString(
+            R.string.camera_action_pages, currentPage, actionPager.childCount
+        )
         message.text = context.getString(
             R.string.camera_status_summary, actionPager.currentView?.tag as? String ?: statusSummary
         )
@@ -1751,19 +1752,29 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 controlsPanel.visibility = GONE
                 events.settings()
             },
-            LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) }
+            LayoutParams(0, dp(40), 1f)
         )
-        // T-18: spherical panorama capture opens as its own screen.
-        links.addView(
+        controlsPanel.addView(links, LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
+        val spatialModes = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        spatialModes.addView(
             button(context.getString(R.string.sphere_open), false) {
                 controlsOpen = false
                 controlsPanel.visibility = GONE
                 events.sphere()
             }
                 .apply { contentDescription = context.getString(R.string.sphere_open_description) },
+            LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) }
+        )
+        spatialModes.addView(
+            button(context.getString(R.string.walk_in_open), false) {
+                controlsOpen = false
+                controlsPanel.visibility = GONE
+                events.walkIn()
+            }
+                .apply { contentDescription = context.getString(R.string.walk_in_open_description) },
             LayoutParams(0, dp(40), 1f)
         )
-        controlsPanel.addView(links, LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
+        controlsPanel.addView(spatialModes, LayoutParams(-1, dp(44)))
         controlsPanel.bringToFront()
     }
 
@@ -2011,7 +2022,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             button(
                 if (model.liveGuidance) "Ⅱ Pause" else "☆ Score",
                 false,
-                if (model.liveGuidance) events.pauseGuidance else ::toggleScoreCard
+                if (model.liveGuidance) events.pauseGuidance else ::scoreNow
             ).apply { isEnabled = ready },
             FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) }
         )
@@ -2063,6 +2074,17 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 thumbView?.takeIf { it.isAttachedToWindow }?.setImageBitmap(bitmap)
             }
         }.apply { name = "PhotoThumb" }.start()
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /**
+     * T-38: the camera's Score button always scores the current view again (Score -> adjust -> Score again) and opens
+     * the card; the card closes with Back. Before, a second tap only hid the card and never scored again.
+     */
+    private fun scoreNow() {
+        scoreCardOpen = true
+        if (currentScoringState == ScoringState.Loading) return
+        currentEvents?.score?.invoke()
     }
 
     private fun toggleScoreCard() {
@@ -2172,6 +2194,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val explain: () -> Unit,
         val settings: () -> Unit,
         val sphere: () -> Unit,
+        val walkIn: () -> Unit,
         val film: (FilmStock?) -> Unit
     )
 }

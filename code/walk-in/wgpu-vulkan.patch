@@ -1,0 +1,41 @@
+diff --git a/wgpu-hal/src/vulkan/mod.rs b/wgpu-hal/src/vulkan/mod.rs
+index c65182dc1..8383a6d48 100644
+--- a/wgpu-hal/src/vulkan/mod.rs
++++ b/wgpu-hal/src/vulkan/mod.rs
+@@ -1540,7 +1540,14 @@ impl crate::Queue for Queue {
+             .wait_dst_stage_mask(&wait_stage_masks);
+ 
+         let mut vk_timeline_info = mem::MaybeUninit::uninit();
+-        vk_info = signal_semaphores.add_to_submit(vk_info, &mut vk_timeline_info);
++        // Some Android Vulkan drivers read every wait value when the submit
++        // includes a timeline semaphore. All wait semaphores here are binary.
++        let wait_values = if cfg!(target_os = "android") {
++            alloc::vec![!0; wait_semaphores.len()]
++        } else {
++            Vec::new()
++        };
++        vk_info = signal_semaphores.add_to_submit(vk_info, &mut vk_timeline_info, &wait_values);
+ 
+         profiling::scope!("vkQueueSubmit");
+         unsafe {
+diff --git a/wgpu-hal/src/vulkan/semaphore_list.rs b/wgpu-hal/src/vulkan/semaphore_list.rs
+index 5d3fe4514..e57dc1e0d 100644
+--- a/wgpu-hal/src/vulkan/semaphore_list.rs
++++ b/wgpu-hal/src/vulkan/semaphore_list.rs
+@@ -54,12 +54,15 @@ impl SemaphoreList {
+         &'s self,
+         submit_info: vk::SubmitInfo<'i>,
+         timeline_info: &'i mut MaybeUninit<vk::TimelineSemaphoreSubmitInfo<'i>>,
++        wait_values: &'i [u64],
+     ) -> vk::SubmitInfo<'i> {
+         self.check();
+         let mut submit_info = submit_info.signal_semaphores(&self.semaphores);
+         if !self.values.is_empty() {
+             let timeline_info = timeline_info.write(
+-                vk::TimelineSemaphoreSubmitInfo::default().signal_semaphore_values(&self.values),
++                vk::TimelineSemaphoreSubmitInfo::default()
++                    .wait_semaphore_values(wait_values)
++                    .signal_semaphore_values(&self.values),
+             );
+             submit_info = submit_info.push_next(timeline_info);
+         }
