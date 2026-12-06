@@ -834,16 +834,18 @@ index b7ea107..ae8dfff 100644
      }
 diff --git a/crates/brush-ui/src/walk_jobs.rs b/crates/brush-ui/src/walk_jobs.rs
 new file mode 100644
-index 0000000..1399995
+index 0000000..6b46386
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_jobs.rs
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,365 @@
 +//! Walk In storage: every scan is one folder under `<app files>/walkin/jobs/<id>/`.
 +//!
 +//! - `job.txt`: name, status and progress as `key=value` lines, rewritten atomically.
 +//! - `dataset.zip`: the imported COLMAP dataset, kept so a scan can be trained again.
 +//! - `model.ply`: the newest model; training refreshes it at every snapshot and at the last step.
 +//! - `snapshots/step_NNNNN.ply`: the model at chosen steps, for replaying blurry to sharp.
++//! - `previous/`: while a finished scan trains again, its `model.ply`, `snapshots/` and `job.txt`, put back if
++//!   that training stops early.
 +//! - `view.txt`: where the camera starts, in the model's own coordinates (the dataset's photo, or a framing).
 +//!
 +//! Only this process writes these files, so no locking is needed.
@@ -985,6 +987,50 @@ index 0000000..1399995
 +        found
 +    }
 +
++    /// While a finished scan trains again, its model, snapshots and `job.txt` wait here.
++    pub(crate) fn previous_dir(&self) -> PathBuf {
++        self.dir.join("previous")
++    }
++
++    pub(crate) fn has_previous(&self) -> bool {
++        let previous = self.previous_dir();
++        previous.join("job.txt").is_file() && previous.join("model.ply").is_file()
++    }
++
++    /// Moves the finished model and its snapshots aside, so that training again cannot lose them.
++    pub(crate) fn keep_previous(&self) -> io::Result<()> {
++        let previous = self.previous_dir();
++        let _ = fs::remove_dir_all(&previous);
++        fs::create_dir_all(&previous)?;
++        fs::copy(self.dir.join("job.txt"), previous.join("job.txt"))?;
++        fs::rename(self.model(), previous.join("model.ply"))?;
++        if self.snapshot_dir().is_dir() {
++            fs::rename(self.snapshot_dir(), previous.join("snapshots"))?;
++        }
++        Ok(())
++    }
++
++    /// Puts back what [Self::keep_previous] moved aside, and returns the job as it was then.
++    pub(crate) fn restore_previous(&self) -> Option<Self> {
++        if !self.has_previous() {
++            return None;
++        }
++        let previous = self.previous_dir();
++        let _ = fs::remove_dir_all(self.snapshot_dir());
++        if previous.join("snapshots").is_dir() {
++            fs::rename(previous.join("snapshots"), self.snapshot_dir()).ok()?;
++        }
++        fs::rename(previous.join("model.ply"), self.model()).ok()?;
++        fs::rename(previous.join("job.txt"), self.dir.join("job.txt")).ok()?;
++        let _ = fs::remove_dir_all(&previous);
++        Self::load(&self.dir)
++    }
++
++    /// The new training finished, so the model it replaces is no longer needed.
++    pub(crate) fn drop_previous(&self) {
++        let _ = fs::remove_dir_all(self.previous_dir());
++    }
++
 +    pub(crate) fn progress(&self) -> f32 {
 +        if self.total == 0 {
 +            0.0
@@ -1074,10 +1120,15 @@ index 0000000..1399995
 +        let mut store = Self { root, jobs: vec![] };
 +        store.reload();
 +        // A job still marked as training lost its process: training never outlives the screen.
++        // A scan that was training again goes back to the model it had.
 +        for job in &mut store.jobs {
 +            if job.status == JobStatus::Training {
-+                job.status = JobStatus::Stopped;
-+                let _ = job.save();
++                if let Some(previous) = job.restore_previous() {
++                    *job = previous;
++                } else {
++                    job.status = JobStatus::Stopped;
++                    let _ = job.save();
++                }
 +            }
 +        }
 +        store
@@ -1154,10 +1205,10 @@ index 0000000..1399995
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..0237f9b
+index 0000000..daf1886
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,2354 @@
+@@ -0,0 +1,2457 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -1183,7 +1234,7 @@ index 0000000..0237f9b
 +use std::collections::HashMap;
 +use std::f32::consts::TAU;
 +use std::path::PathBuf;
-+use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 +use std::sync::{Arc, OnceLock};
 +use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 +use tokio_with_wasm::alias as tokio_wasm;
@@ -1194,6 +1245,8 @@ index 0000000..0237f9b
 +static HANDLES_BACK: AtomicBool = AtomicBool::new(false);
 +static BACK_PENDING: AtomicBool = AtomicBool::new(false);
 +static SOFTWARE_GPU: AtomicBool = AtomicBool::new(false);
++/// Changes whenever training starts or stops, so a snapshot still being written for an older run is dropped.
++static TRAINING_RUN: AtomicU64 = AtomicU64::new(0);
 +
 +/// Set when Vulkan runs on the CPU (SwiftShader, as in an emulator started with `-gpu swiftshader`).
 +/// A training step takes seconds there and Burn's convolution backward pass fails, so Walk In trains small.
@@ -1527,7 +1580,7 @@ index 0000000..0237f9b
 +    Enter,
 +    NewScan(Quality),
 +    StopTraining,
-+    TrainAgain(String),
++    TrainAgain(String, Quality),
 +    Delete(String),
 +    Replay(String),
 +    Leave,
@@ -1598,6 +1651,8 @@ index 0000000..0237f9b
 +    events: (UnboundedSender<ShellEvent>, UnboundedReceiver<ShellEvent>),
 +    actions: Vec<Action>,
 +    new_scan: Option<Quality>,
++    /// Scan whose Train again sheet is open, with the quality picked so far.
++    retrain: Option<(String, Quality)>,
 +    /// Folder of the scan being imported, which holds `progress.txt` while a video is read.
 +    importing: Option<PathBuf>,
 +    menu: Option<String>,
@@ -1645,6 +1700,7 @@ index 0000000..0237f9b
 +            events: unbounded_channel(),
 +            actions: vec![],
 +            new_scan: None,
++            retrain: None,
 +            importing: None,
 +            menu: None,
 +            confirm: None,
@@ -1766,6 +1822,7 @@ index 0000000..0237f9b
 +                    self.save_snapshot(&job, *iter, splats, done);
 +                }
 +                if done {
++                    job.drop_previous();
 +                    job.status = JobStatus::Done;
 +                    self.training = None;
 +                    self.paused = false;
@@ -1797,6 +1854,12 @@ index 0000000..0237f9b
 +        if let Some(run) = self.training.take()
 +            && let Some(mut job) = self.job(&run.id)
 +        {
++            TRAINING_RUN.fetch_add(1, Ordering::SeqCst);
++            if let Some(previous) = job.restore_previous() {
++                self.put(&previous);
++                self.say(format!("Training failed · previous model kept: {error}"));
++                return;
++            }
 +            job.status = JobStatus::Failed;
 +            job.error = error.to_string();
 +            self.put(&job);
@@ -1807,9 +1870,14 @@ index 0000000..0237f9b
 +        let path = job.snapshot_path(step);
 +        let model = job.model();
 +        let sender = self.events.0.clone();
++        let run = TRAINING_RUN.load(Ordering::SeqCst);
 +        tokio_wasm::task::spawn(async move {
 +            match brush_serde::splat_to_ply(splats).await {
 +                Ok(data) => {
++                    if TRAINING_RUN.load(Ordering::SeqCst) != run {
++                        // That training stopped, and a scan trained again has its previous model back.
++                        return;
++                    }
 +                    if let Some(dir) = path.parent() {
 +                        let _ = std::fs::create_dir_all(dir);
 +                    }
@@ -1870,6 +1938,7 @@ index 0000000..0237f9b
 +        job.train_seconds = 0;
 +        job.error.clear();
 +        self.put(&job);
++        TRAINING_RUN.fetch_add(1, Ordering::SeqCst);
 +        let (sender, receiver) = tokio::sync::oneshot::channel();
 +        process.start_new_process(DataSource::Path(job.dataset().to_string_lossy().into_owned()), receiver);
 +        let _ = sender.send(Self::train_args(&job));
@@ -1913,13 +1982,45 @@ index 0000000..0237f9b
 +    fn stop_training(&mut self, process: &UiProcess) {
 +        if let Some(run) = self.training.take() {
 +            process.stop_process();
-+            if let Some(mut job) = self.job(&run.id) {
++            TRAINING_RUN.fetch_add(1, Ordering::SeqCst);
++            self.paused = false;
++            let Some(mut job) = self.job(&run.id) else { return };
++            if let Some(previous) = job.restore_previous() {
++                self.put(&previous);
++                if self.showing.as_deref() == Some(run.id.as_str()) {
++                    // Show the previous model where the new one was, without leaving the current screen.
++                    let screen = self.screen;
++                    self.open_model(process, &run.id);
++                    self.screen = screen;
++                }
++                self.say("Training stopped · previous model kept");
++            } else {
 +                job.status = JobStatus::Stopped;
 +                self.put(&job);
++                self.say("Training stopped · progress kept");
 +            }
-+            self.paused = false;
-+            self.say("Training stopped · progress kept");
 +        }
++    }
++
++    /// Trains a scan again at [quality]. A finished model is kept aside until the new one is done.
++    fn train_again(&mut self, process: &UiProcess, id: &str, quality: Quality) {
++        if self.training.is_some() {
++            self.stop_training(process);
++        }
++        let Some(mut job) = self.job(id) else { return };
++        if job.status == JobStatus::Done
++            && job.has_model()
++            && let Err(e) = job.keep_previous()
++        {
++            if let Some(previous) = job.restore_previous() {
++                self.put(&previous);
++            }
++            self.say(format!("Could not keep the current model: {e}"));
++            return;
++        }
++        job.total = quality.steps();
++        self.put(&job);
++        self.start_training(process, id);
 +    }
 +
 +    fn import(&mut self, quality: Quality) {
@@ -2127,11 +2228,9 @@ index 0000000..0237f9b
 +                    self.import(quality);
 +                }
 +                Action::StopTraining => self.stop_training(process),
-+                Action::TrainAgain(id) => {
-+                    if self.training.is_some() {
-+                        self.stop_training(process);
-+                    }
-+                    self.start_training(process, &id);
++                Action::TrainAgain(id, quality) => {
++                    self.retrain = None;
++                    self.train_again(process, &id, quality);
 +                }
 +                Action::Delete(id) => {
 +                    if self.training.as_ref().is_some_and(|run| run.id == id) {
@@ -2169,7 +2268,11 @@ index 0000000..0237f9b
 +    }
 +
 +    fn back(&mut self) {
-+        if self.menu.take().is_some() || self.confirm.take().is_some() || self.new_scan.take().is_some() {
++        if self.menu.take().is_some()
++            || self.confirm.take().is_some()
++            || self.new_scan.take().is_some()
++            || self.retrain.take().is_some()
++        {
 +            return;
 +        }
 +        if self.sheet {
@@ -2207,7 +2310,8 @@ index 0000000..0237f9b
 +            || self.timeline.is_some()
 +            || self.menu.is_some()
 +            || self.confirm.is_some()
-+            || self.new_scan.is_some();
++            || self.new_scan.is_some()
++            || self.retrain.is_some();
 +        HANDLES_BACK.store(handles, Ordering::SeqCst);
 +    }
 +
@@ -2473,6 +2577,29 @@ index 0000000..0237f9b
 +            .inner_margin(Margin::same(20))
 +    }
 +
++    /// The three training lengths, as a list to pick one from.
++    fn quality_list(ui: &mut Ui, width: f32, choice: &mut Quality) {
++        section_label(ui, "Training");
++        for q in Quality::ALL {
++            let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
++            let p = ui.painter();
++            let selected = q == *choice;
++            p.rect_filled(rect, radius(14.0), if selected { VIOLET.gamma_multiply(0.22) } else { Color32::from_white_alpha(10) });
++            if selected {
++                p.rect_stroke(rect, radius(14.0), Stroke::new(1.5, VIOLET), StrokeKind::Inside);
++            }
++            draw_text(p, rect.left_center() + vec2(14.0, -9.0), Align2::LEFT_CENTER, q.label(), 15.0, TEXT);
++            draw_text(p, rect.left_center() + vec2(14.0, 11.0), Align2::LEFT_CENTER, q.hint(), 12.0, MUTED);
++            if selected {
++                p.circle_filled(rect.right_center() - vec2(20.0, 0.0), 6.0, VIOLET);
++            }
++            if response.clicked() {
++                *choice = q;
++            }
++            ui.add_space(6.0);
++        }
++    }
++
 +    fn modals(&mut self, ctx: &egui::Context) {
 +        let width = (ctx.screen_rect().width() - 48.0).clamp(240.0, 380.0);
 +        let time = ctx.input(|i| i.time) as f32;
@@ -2490,25 +2617,7 @@ index 0000000..0237f9b
 +                        .color(MUTED),
 +                );
 +                ui.add_space(14.0);
-+                section_label(ui, "Training");
-+                for q in Quality::ALL {
-+                    let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
-+                    let p = ui.painter();
-+                    let selected = q == choice;
-+                    p.rect_filled(rect, radius(14.0), if selected { VIOLET.gamma_multiply(0.22) } else { Color32::from_white_alpha(10) });
-+                    if selected {
-+                        p.rect_stroke(rect, radius(14.0), Stroke::new(1.5, VIOLET), StrokeKind::Inside);
-+                    }
-+                    draw_text(p, rect.left_center() + vec2(14.0, -9.0), Align2::LEFT_CENTER, q.label(), 15.0, TEXT);
-+                    draw_text(p, rect.left_center() + vec2(14.0, 11.0), Align2::LEFT_CENTER, q.hint(), 12.0, MUTED);
-+                    if selected {
-+                        p.circle_filled(rect.right_center() - vec2(20.0, 0.0), 6.0, VIOLET);
-+                    }
-+                    if response.clicked() {
-+                        choice = q;
-+                    }
-+                    ui.add_space(6.0);
-+                }
++                Self::quality_list(ui, width, &mut choice);
 +                ui.add_space(10.0);
 +                ui.horizontal(|ui| {
 +                    if pill(ui, "Choose file", PillKind::Primary, time * 0.05).clicked() {
@@ -2523,6 +2632,43 @@ index 0000000..0237f9b
 +                self.new_scan = None;
 +            } else if self.new_scan.is_some() {
 +                self.new_scan = Some(choice);
++            }
++        }
++
++        if let Some((id, quality)) = self.retrain.clone() {
++            let Some(job) = self.job(&id) else {
++                self.retrain = None;
++                return;
++            };
++            let mut choice = quality;
++            let mut close = false;
++            let modal = egui::Modal::new(Id::new("walk_retrain")).frame(Self::modal_frame()).show(ctx, |ui| {
++                ui.set_width(width);
++                ui.label(RichText::new(format!("Train {} again", job.name)).size(21.0).strong().color(TEXT));
++                ui.add_space(4.0);
++                let body = if job.status == JobStatus::Done && job.has_model() {
++                    "Trains a new model from the same video. The current model stays until the new one is done."
++                } else {
++                    "Trains a new model from the same video, in place of the one so far."
++                };
++                ui.label(RichText::new(body).size(13.0).color(MUTED));
++                ui.add_space(14.0);
++                Self::quality_list(ui, width, &mut choice);
++                ui.add_space(10.0);
++                ui.horizontal(|ui| {
++                    if pill(ui, "Train", PillKind::Primary, time * 0.05).clicked() {
++                        self.actions.push(Action::TrainAgain(id.clone(), choice));
++                        close = true;
++                    }
++                    if pill(ui, "Cancel", PillKind::Plain, 0.0).clicked() {
++                        close = true;
++                    }
++                });
++            });
++            if close || modal.should_close() {
++                self.retrain = None;
++            } else if self.retrain.is_some() {
++                self.retrain = Some((id, choice));
 +            }
 +        }
 +
@@ -2583,7 +2729,8 @@ index 0000000..0237f9b
 +                    close = true;
 +                }
 +                if job.has_dataset() && !training_this && row(ui, "Train again", TEXT) {
-+                    self.actions.push(Action::TrainAgain(id.clone()));
++                    let quality = Quality::ALL.into_iter().find(|q| q.steps() == job.total).unwrap_or(Quality::Standard);
++                    self.retrain = Some((id.clone(), quality));
 +                    close = true;
 +                }
 +                if row(ui, "Delete", DANGER) {
@@ -2597,6 +2744,9 @@ index 0000000..0237f9b
 +        }
 +
 +        if let Some(confirm) = self.confirm.clone() {
++            // A scan trained again goes back to its previous model when that training stops.
++            let previous = self.training.as_ref().and_then(|run| self.job(&run.id)).is_some_and(|job| job.has_previous());
++            let kept = if previous { "The scan keeps its previous model." } else { "The model so far is kept." };
 +            let (title, body, yes, danger) = match &confirm {
 +                Confirm::Delete(id) => (
 +                    format!("Delete {}?", self.job(id).map_or_else(String::new, |j| j.name)),
@@ -2606,19 +2756,23 @@ index 0000000..0237f9b
 +                ),
 +                Confirm::StopTraining => (
 +                    "Stop training?".to_owned(),
-+                    "The model so far is kept, and you can train it again later.".to_owned(),
++                    if previous {
++                        kept.to_owned()
++                    } else {
++                        "The model so far is kept, and you can train it again later.".to_owned()
++                    },
 +                    "Stop",
 +                    true,
 +                ),
 +                Confirm::SwitchTo(_) => (
 +                    "Stop training to open this scan?".to_owned(),
-+                    "Only one scan can be loaded at a time. The training model so far is kept.".to_owned(),
++                    format!("Only one scan can be loaded at a time. {kept}"),
 +                    "Stop and open",
 +                    false,
 +                ),
 +                Confirm::Leave => (
 +                    "Leave Walk In?".to_owned(),
-+                    "Training runs only while Walk In is open. The model so far is kept.".to_owned(),
++                    format!("Training runs only while Walk In is open. {kept}"),
 +                    "Stop and leave",
 +                    true,
 +                ),
