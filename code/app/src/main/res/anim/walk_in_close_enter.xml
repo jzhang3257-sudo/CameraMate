@@ -2,7 +2,7 @@
 <!-- The camera comes back as Walk In closes. -->
 <set xmlns:android="http://schemas.android.com/apk/res/android"
     android:interpolator="@android:anim/decelerate_interpolator"
-    android:duration="300">
+    android:duration="700">
     <alpha android:fromAlpha="0" android:toAlpha="1" />
     <scale
         android:fromXScale="0.94" android:toXScale="1"

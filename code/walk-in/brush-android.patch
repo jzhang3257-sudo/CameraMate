@@ -1205,10 +1205,10 @@ index 0000000..6b46386
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..c2b4ef8
+index 0000000..a00ab5f
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,2511 @@
+@@ -0,0 +1,2578 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -1297,6 +1297,15 @@ index 0000000..c2b4ef8
 +    let t = t.rem_euclid(1.0) * 4.0;
 +    let i = t.floor() as usize % 4;
 +    mix(SPECTRUM[i], SPECTRUM[(i + 1) % 4], t.fract())
++}
++
++fn ease_out(x: f32) -> f32 {
++    1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3)
++}
++
++fn ease_in_out(x: f32) -> f32 {
++    let x = x.clamp(0.0, 1.0);
++    if x < 0.5 { 4.0 * x * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(3) / 2.0 }
 +}
 +
 +fn radius(r: f32) -> CornerRadius {
@@ -1662,6 +1671,10 @@ index 0000000..c2b4ef8
 +    intro: Option<Instant>,
 +    /// How far below the drawing area's centre the window's centre is, in points.
 +    intro_shift: f32,
++    /// When leaving began: the opening plays backwards before the activity closes.
++    outro: Option<Instant>,
++    /// The activity has been asked to close.
++    left: bool,
 +    // Scene
 +    walk: bool,
 +    walk_start: Option<Camera>,
@@ -1707,6 +1720,8 @@ index 0000000..c2b4ef8
 +            retrain: None,
 +            intro: None,
 +            intro_shift: 0.0,
++            outro: None,
++            left: false,
 +            importing: None,
 +            menu: None,
 +            confirm: None,
@@ -2265,15 +2280,17 @@ index 0000000..c2b4ef8
 +                }
 +                Action::Leave => {
 +                    self.stop_training(process);
-+                    HANDLES_BACK.store(false, Ordering::SeqCst);
-+                    #[cfg(target_os = "android")]
-+                    rrfd::android::finish_activity();
++                    // The closing animation in draw_outro ends by closing the activity.
++                    self.outro.get_or_insert_with(Instant::now);
 +                }
 +            }
 +        }
 +    }
 +
 +    fn back(&mut self) {
++        if self.outro.is_some() {
++            return;
++        }
 +        if self.menu.take().is_some()
 +            || self.confirm.take().is_some()
 +            || self.new_scan.take().is_some()
@@ -2291,6 +2308,9 @@ index 0000000..c2b4ef8
 +            self.screen = Screen::Library;
 +        } else if self.training.is_some() {
 +            self.confirm = Some(Confirm::Leave);
++        } else {
++            // Leave through the closing animation rather than at once.
++            self.actions.push(Action::Leave);
 +        }
 +    }
 +
@@ -2311,15 +2331,10 @@ index 0000000..c2b4ef8
 +        self.draw_toast(ui.ctx());
 +        self.draw_intro(ui.ctx());
 +        self.apply_actions(process);
-+        let handles = self.screen != Screen::Library
-+            || self.training.is_some()
-+            || self.sheet
-+            || self.timeline.is_some()
-+            || self.menu.is_some()
-+            || self.confirm.is_some()
-+            || self.new_scan.is_some()
-+            || self.retrain.is_some();
-+        HANDLES_BACK.store(handles, Ordering::SeqCst);
++        self.draw_outro(ui.ctx());
++        // Every Back goes through Walk In, so leaving plays the closing animation, until the activity is
++        // asked to close.
++        HANDLES_BACK.store(!self.left, Ordering::SeqCst);
 +    }
 +
 +    /// Thin bar above Brush's own panels, back to the scene.
@@ -2827,11 +2842,11 @@ index 0000000..c2b4ef8
 +        }
 +    }
 +
-+    /// Carries on from Android's splash screen, which shows the same ring on the same background: the
-+    /// ring keeps turning as it widens and fades, and the screen comes up from behind it.
++    /// Carries on from Android's splash screen, which shows the same ring on the same background. The ring
++    /// turns in place while the name comes up beneath it, then widens past the edges of the screen with two
++    /// echoes behind it, and the library comes up from behind.
 +    fn draw_intro(&mut self, ctx: &egui::Context) {
-+        const LENGTH: f32 = 0.9;
-+        const SPLASH_RING: f32 = 56.0;
++        const LENGTH: f32 = 1.9;
 +        let first = self.intro.is_none();
 +        let started = *self.intro.get_or_insert_with(Instant::now);
 +        if first {
@@ -2842,26 +2857,78 @@ index 0000000..c2b4ef8
 +            }
 +        }
 +        let t = started.elapsed().as_secs_f32() / LENGTH;
-+        if t >= 1.0 {
-+            return;
++        if t < 1.0 && self.outro.is_none() {
++            let between = |a: f32, b: f32| ((t - a) / (b - a)).clamp(0.0, 1.0);
++            let open = ease_in_out(between(0.32, 1.0));
++            let cover = 1.0 - ease_out(between(0.45, 0.95));
++            let name = between(0.04, 0.2) * (1.0 - between(0.32, 0.5));
++            let rise = 14.0 * ease_out(between(0.32, 0.5));
++            self.draw_portal(ctx, open, cover, name, rise, started);
++            ctx.request_repaint();
 +        }
-+        let ease = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3);
-+        let between = |a: f32, b: f32| ((t - a) / (b - a)).clamp(0.0, 1.0);
-+        let screen = ctx.screen_rect();
-+        let c = screen.center() + vec2(0.0, self.intro_shift);
-+        let p = ctx.layer_painter(egui::LayerId::new(Order::Foreground, Id::new("walk_intro")));
-+        p.rect_filled(screen, 0.0, BG.gamma_multiply(1.0 - ease(between(0.1, 0.8))));
-+        let grow = ease(between(0.0, 1.0));
-+        let fade = 1.0 - between(0.25, 1.0);
-+        glow(&p, c, 10.0 * (1.0 + grow), VIOLET.gamma_multiply(fade));
-+        // The splash ring turns clockwise once in 1.6 s; spectrum phase runs the other way round.
-+        let phase = -started.elapsed().as_secs_f32() / 1.6;
-+        ring(&p, c, SPLASH_RING * (1.0 + 2.2 * grow), 3.5 * (1.0 - 0.5 * grow), phase, fade);
-+        ctx.request_repaint();
 +        if first {
 +            // This frame looks like the cover the activity shows until now, so the cover can go.
 +            #[cfg(target_os = "android")]
 +            rrfd::android::first_frame_drawn();
++        }
++    }
++
++    /// The opening backwards: the ring closes in from beyond the screen, the background darkens and the
++    /// name comes back, then the activity closes on that picture.
++    fn draw_outro(&mut self, ctx: &egui::Context) {
++        // Slow enough to watch: the library dims as the ring closes in, then the ring and name hold for a
++        // moment before the activity closes.
++        const LENGTH: f32 = 2.0;
++        let Some(started) = self.outro else { return };
++        let t = started.elapsed().as_secs_f32() / LENGTH;
++        let between = |a: f32, b: f32| ((t - a) / (b - a)).clamp(0.0, 1.0);
++        let open = 1.0 - ease_in_out(between(0.0, 0.65));
++        let cover = ease_in_out(between(0.05, 0.6));
++        let name = ease_out(between(0.55, 0.78));
++        self.draw_portal(ctx, open, cover, name, 0.0, started);
++        ctx.request_repaint();
++        if t >= 1.0 && !self.left {
++            self.left = true;
++            HANDLES_BACK.store(false, Ordering::SeqCst);
++            #[cfg(target_os = "android")]
++            rrfd::android::finish_activity();
++        }
++    }
++
++    /// The ring between the splash screen and the library. [open] runs from the splash ring at the centre (0)
++    /// to past the screen's corners (1); [cover] is how much of Walk In's background hides the screen; [name]
++    /// shows "Walk In" under the ring, [rise] points higher.
++    fn draw_portal(&self, ctx: &egui::Context, open: f32, cover: f32, name: f32, rise: f32, started: Instant) {
++        const SPLASH_RING: f32 = 56.0;
++        let screen = ctx.screen_rect();
++        let c = screen.center() + vec2(0.0, self.intro_shift);
++        let far = [screen.left_top(), screen.right_top(), screen.left_bottom(), screen.right_bottom()]
++            .into_iter()
++            .map(|corner| corner.distance(c))
++            .fold(0.0, f32::max)
++            + 24.0;
++        let time = started.elapsed().as_secs_f32();
++        let p = ctx.layer_painter(egui::LayerId::new(Order::Foreground, Id::new("walk_intro")));
++        p.rect_filled(screen, 0.0, BG.gamma_multiply(cover));
++        // The splash ring turns clockwise once in 1.6 s; spectrum phase runs the other way round.
++        let phase = -time / 1.6;
++        let pulse = 1.0 + 0.12 * (time * 3.5).sin() * (1.0 - open);
++        glow(&p, c, 10.0 * pulse * (1.0 + 2.0 * open), VIOLET.gamma_multiply((1.0 - open).powi(2)));
++        // Two fainter echoes trail the ring as it widens.
++        for (lag, strength) in [(0.16, 0.35), (0.08, 0.6), (0.0, 1.0)] {
++            let k = ((open - lag) / (1.0 - lag)).clamp(0.0, 1.0);
++            if lag > 0.0 && k <= 0.0 {
++                continue;
++            }
++            let r = SPLASH_RING + (far - SPLASH_RING) * k;
++            let a = strength * (1.0 - ((k - 0.8) / 0.2).clamp(0.0, 1.0));
++            ring(&p, c, r, 3.5 * (1.0 - 0.6 * k) + 0.6, phase + lag, a);
++        }
++        if name > 0.0 {
++            let y = c.y + SPLASH_RING + 38.0 - rise;
++            draw_text(&p, pos2(c.x, y), Align2::CENTER_CENTER, "Walk In", 26.0, TEXT.gamma_multiply(name));
++            let bar = Rect::from_center_size(pos2(c.x, y + 24.0), vec2(56.0, 4.0));
++            gradient_bar(&p, bar, 1.0, time * 0.05, name, false);
 +        }
 +    }
 +
