@@ -4,6 +4,7 @@ package edu.wisc.cameramate
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.widget.*
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.lifecycle.*
@@ -105,7 +106,7 @@ class EnhancementFlowTest {
             } finally { release.countDown(); client.dispatcher.executorService.shutdown(); source.parentFile?.deleteRecursively(); second.parentFile?.deleteRecursively() }
         }
     }
-    @Test fun comparisonExpandsAllFourAndPreservesScrollAndSelection() = runBlocking {
+    @Test fun comparisonShowsAllFourAndRestoresSelectionAfterHoldingOriginal() = runBlocking {
         val source = source()
         val directory = PhotoStorage.prepareVariants(source, plan())
         val state = SavedStateHandle(mapOf("shotPath" to source.parent, "variantsPath" to directory.path, "enhancementStarted" to true))
@@ -125,31 +126,45 @@ class EnhancementFlowTest {
                 fun refresh() { comparison.show(model, { refresh() }, { fail("Preview failed") }) }
                 refresh()
             }
-            waitUntil { host.childCount == 2 }
+            waitUntil { host.childCount == 1 }
             main {
-                host.measure(View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY))
-                host.layout(0, 0, 600, 800)
-                val scroll = descendants(host).filterIsInstance<ScrollView>().single()
-                scroll.scrollTo(0, 180)
-                val position = scroll.scrollY
+                val children = descendants(host)
+                val preview = children.filterIsInstance<ImageView>().single { it !is ImageButton }
+                val hold = children.filterIsInstance<Button>().single()
                 for (style in listOf("original") + EnhancementRules.styles) {
                     val label = if (style == "original") context.getString(R.string.photo_original) else style.replaceFirstChar(Char::uppercase)
-                    val tile = descendants(host).filterIsInstance<LinearLayout>().single { it.contentDescription == label }
+                    val tile = children.filterIsInstance<ImageButton>().single { it.contentDescription == label }
                     tile.performClick()
                     assertEquals(style, model.selectedStyle)
-                    assertTrue(model.expandedPhoto)
-                    val full = host.getChildAt(1) as FrameLayout
-                    if (style == "vivid") (full.getChildAt(0) as ImageView).performClick() else (full.getChildAt(1) as Button).performClick()
-                    assertFalse(model.expandedPhoto)
-                    assertEquals(position, scroll.scrollY)
+                    assertEquals(label, preview.contentDescription)
+                    assertTrue(tile.isSelected)
+                    assertEquals(1, children.filterIsInstance<ImageButton>().count { it.isSelected })
                 }
-                model.selectVariant("vivid")
+                val originalLabel = context.getString(R.string.photo_original)
+                val selectedLabel = preview.contentDescription
+                val selectedBitmap = (preview.drawable as android.graphics.drawable.BitmapDrawable).bitmap
+                fun touch(action: Int) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val motion = MotionEvent.obtain(now, now, action, 1f, 1f, 0)
+                    try {
+                        assertTrue(hold.dispatchTouchEvent(motion))
+                    } finally {
+                        motion.recycle()
+                    }
+                }
+                for (release in listOf(MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL)) {
+                    touch(MotionEvent.ACTION_DOWN)
+                    assertEquals(originalLabel, preview.contentDescription)
+                    assertNotSame(selectedBitmap, (preview.drawable as android.graphics.drawable.BitmapDrawable).bitmap)
+                    assertEquals("cinematic", model.selectedStyle)
+                    touch(release)
+                    assertEquals(selectedLabel, preview.contentDescription)
+                    assertSame(selectedBitmap, (preview.drawable as android.graphics.drawable.BitmapDrawable).bitmap)
+                }
                 val restored = SessionViewModel(state)
                 restored.validateRestoredEnhancement()
                 assertTrue(restored.hasVariants)
-                assertEquals("vivid", restored.selectedStyle)
-                assertTrue(restored.expandedPhoto)
-                assertEquals(position, restored.comparisonScroll)
+                assertEquals("cinematic", restored.selectedStyle)
                 directory.resolve("natural.jpg").delete()
                 restored.validateRestoredEnhancement()
                 assertFalse(restored.hasVariants)
@@ -222,20 +237,20 @@ class EnhancementFlowTest {
                     }
                     waitUntil { !model.enhancing }
                     assertTrue(model.hasVariants)
-                    main { model.selectVariant("vivid"); model.comparisonScroll = 180 }
+                    assertEquals("natural", model.selectedStyle)
+                    main { model.selectVariant("vivid") }
                     scenario.recreate()
                     scenario.onActivity { activity ->
                         val restored = ViewModelProvider(activity)[SessionViewModel::class.java]
                         assertTrue(restored.hasVariants)
                         assertEquals("vivid", restored.selectedStyle)
-                        assertTrue(restored.expandedPhoto)
                         assertEquals(1, calls.get())
                     }
                     lateinit var root: View
                     scenario.onActivity { root = it.window.decorView }
                     fun views(view: View): List<View> = listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList()
                     try {
-                        waitUntil { views(root).filterIsInstance<ImageView>().any { it.contentDescription == "Vivid" && it.drawable != null } }
+                        waitUntil { views(root).filterIsInstance<ImageView>().any { it !is ImageButton && it.contentDescription == "Vivid" && it.drawable != null } }
                     } catch (error: AssertionError) {
                         var description = ""
                         main { description = views(root).joinToString("\n") { "${it.javaClass.simpleName}: ${(it as? TextView)?.text} / ${it.contentDescription} / ${it.visibility}" } }
@@ -252,13 +267,10 @@ class EnhancementFlowTest {
                         }
                         bitmap.recycle()
                     }
-                    screenshot("expanded")
-                    main { views(root).filterIsInstance<Button>().single { it.isShown && it.text == "×" }.performClick() }
-                    waitUntil { !model.expandedPhoto && views(root).filterIsInstance<Button>().none { it.isShown && it.text == "×" } }
-                    screenshot("compare")
+                    screenshot("filter-picker")
                     main {
-                        views(root).filterIsInstance<Button>().single { it.isShown && it.text == context.getString(R.string.enhance_another) }.performClick()
-                        assertNull(model.original)
+                        views(root).filterIsInstance<Button>().single { it.isShown && it.text == context.getString(android.R.string.cancel) }.performClick()
+                        assertEquals(source, model.original)
                         assertFalse(model.enhancementStarted)
                         assertEquals(1, calls.get())
                     }

@@ -130,20 +130,20 @@
     <string name="enhance_loading">Preparing three photo styles…</string>
     <string name="enhance_error">Could not prepare three reliable edits. Your original is safe. Try again.</string>
     <string name="enhance_cancelled">Cancelled. Your original is safe.</string>
-    <string name="enhance_ready">Tap a photo to select and expand it. Scroll on the right for all styles.</string>
     <string name="enhance_retry">Retry enhancement</string>
     <string name="enhance_cancel">Cancel enhancement</string>
     <string name="enhance_natural">Natural</string>
     <string name="enhance_vivid">Vivid</string>
     <string name="enhance_cinematic">Cinematic</string>
-    <string name="enhance_close">×</string>
-    <string name="enhance_return_compare">Return to comparison</string>
+    <string name="enhance_hold_original">Hold for original</string>
+    <string name="enhance_original_preview">Original preview</string>
+    <string name="enhance_save_short">Save</string>
+    <string name="enhance_saved_short">Saved</string>
     <string name="enhance_another">Take another</string>
     <string name="enhance_save">Save %1$s to Photos</string>
     <string name="enhance_saved">Saved to Photos</string>
     <string name="enhance_saving">Saving…</string>
     <string name="enhance_save_error">Could not save this photo. Your original and previews are safe. Retry Save.</string>
-    <string name="enhance_details">Edit details</string>
 
     <!-- T-23 on-device AI Beautify -->
     <string name="photo_ai_enhance">✦  AI Enhance</string>

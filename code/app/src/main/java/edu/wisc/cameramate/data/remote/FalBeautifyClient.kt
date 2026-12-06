@@ -88,7 +88,7 @@ class FalBeautifyClient(
         private const val MAX_JSON = 64 * 1024
         private const val MAX_IMAGE = 12 * 1024 * 1024
         const val PROMPT = "Professional beauty-camera portrait retouch of exactly the same person: " +
-            "even skin tone, gently smooth pores and blemishes, subtle natural whitening, soft rosy lips, " +
+            "even skin tone, gently smooth pores and blemishes, subtle natural whitening, " +
             "bright eyes, light natural makeup. Preserve the exact identity, facial structure, hairstyle, " +
             "clothing, background, lighting and camera angle. Photorealistic, natural skin texture, " +
             "no face reshaping, no new person, no text."

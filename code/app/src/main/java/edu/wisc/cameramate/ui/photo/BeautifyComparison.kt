@@ -15,6 +15,7 @@ import androidx.core.graphics.withSave
 import androidx.core.view.isNotEmpty
 import androidx.lifecycle.LifecycleCoroutineScope
 import edu.wisc.cameramate.R
+import edu.wisc.cameramate.data.local.PhotoStorage
 import edu.wisc.cameramate.image.ImagePipeline
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 import java.io.File
@@ -55,7 +56,7 @@ class BeautifyComparison(private val host: FrameLayout, private val scope: Lifec
             try {
                 withContext(Dispatchers.IO) {
                     before = ImagePipeline.decode(File(requested, "original.jpg"), 720)
-                    after = ImagePipeline.decode(File(requested, "beautified.jpg"), 720)
+                    after = ImagePipeline.decode(PhotoStorage.beautifyResultFile(File(requested)), 720)
                 }
                 ensureActive()
                 if (path != requested) return@launch
@@ -149,37 +150,43 @@ class BeautifyComparison(private val host: FrameLayout, private val scope: Lifec
             setShadowLayer(3f, 0f, 1f, Color.BLACK)
         }
         private val destination = RectF()
+        private val resultDestination = RectF()
+
+        private fun fit(bitmap: Bitmap, bounds: RectF) {
+            val scale = minOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+            val drawWidth = bitmap.width * scale
+            val drawHeight = bitmap.height * scale
+            val left = (width - drawWidth) / 2f
+            val top = (height - drawHeight) / 2f
+            bounds.set(left, top, left + drawWidth, top + drawHeight)
+        }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val scale = minOf(width.toFloat() / before.width, height.toFloat() / before.height)
-            val drawWidth = before.width * scale
-            val drawHeight = before.height * scale
-            val left = (width - drawWidth) / 2f
-            val top = (height - drawHeight) / 2f
-            destination.set(left, top, left + drawWidth, top + drawHeight)
-            canvas.drawBitmap(before, null, destination, paint)
+            fit(before, destination)
+            fit(after, resultDestination)
             when (mode) {
-                Mode.ORIGINAL -> Unit
-                Mode.RESULT -> canvas.drawBitmap(after, null, destination, paint)
+                Mode.ORIGINAL -> canvas.drawBitmap(before, null, destination, paint)
+                Mode.RESULT -> canvas.drawBitmap(after, null, resultDestination, paint)
                 Mode.COMPARE -> {
-                    val fraction = split.coerceIn(0f, 1f)
+                    val x = destination.left + destination.width() * split
                     canvas.withSave {
-                        clipRect(
-                            destination.left + destination.width() * fraction,
-                            destination.top,
-                            destination.right,
-                            destination.bottom
-                        )
-                        drawBitmap(after, null, destination, paint)
+                        clipRect(0f, 0f, x, height.toFloat())
+                        drawBitmap(before, null, destination, paint)
                     }
-                    val x = destination.left + destination.width() * fraction
-                    canvas.drawLine(x, destination.top, x, destination.bottom, divider)
+                    canvas.withSave {
+                        clipRect(x, 0f, width.toFloat(), height.toFloat())
+                        drawBitmap(after, null, resultDestination, paint)
+                    }
+                    canvas.drawLine(
+                        x, minOf(destination.top, resultDestination.top),
+                        x, maxOf(destination.bottom, resultDestination.bottom), divider
+                    )
                 }
             }
             canvas.drawText(context.getString(R.string.beautify_compare_original), destination.left + 10f, destination.top + 20f, label)
             val resultText = context.getString(R.string.beautify_compare_result)
-            canvas.drawText(resultText, destination.right - label.measureText(resultText) - 10f, destination.top + 20f, label)
+            canvas.drawText(resultText, resultDestination.right - label.measureText(resultText) - 10f, resultDestination.top + 20f, label)
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
