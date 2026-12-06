@@ -50,6 +50,16 @@ adb push .walk-in\colmap-android\build\x86_64\walkin\walkin_colmap_test /data/lo
 adb shell /data/local/tmp/walkin_colmap_test /data/local/tmp/frames /data/local/tmp/workspace
 ```
 
+## Test videos
+
+`test-videos/` holds the two videos used in docs/TESTING.md, stored with Git LFS: `IMG_8767.MOV` (4K, 67 s, walking once around a backpack on a carpet) and `IMG_8726.MOV` (1080p, 142 s, walking through rooms). A clone skips them; fetch them with:
+
+```powershell
+git lfs pull --include="code/walk-in/test-videos/*" --exclude=""
+```
+
+Copy them to the phone or emulator with `adb push <file> /sdcard/Movies/`, then pick them in New scan.
+
 ## Android Emulator
 
 Start the emulator with the host GPU (`emulator -avd <name> -gpu host`, the default in Android Studio on a machine with a GPU). Training then runs at full settings, a few minutes for 2,500 steps.
