@@ -1,0 +1,8 @@
+<resources>
+    <!-- Walk In starts in its own process, so Android shows a splash screen first: make it Walk In's
+         background and colour ring rather than a blank white window. -->
+    <style name="WalkInTheme" parent="Base.WalkInTheme">
+        <item name="android:windowSplashScreenBackground">@color/walk_in_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/walk_in_splash</item>
+    </style>
+</resources>

@@ -531,7 +531,13 @@ class MainActivity : ComponentActivity() {
                 .show()
             return
         }
-        startActivity(Intent(this, com.splats.app.WalkInActivity::class.java))
+        // Walk In comes forward as the camera sinks back, instead of sliding in.
+        val transition = android.app.ActivityOptions.makeCustomAnimation(this, R.anim.walk_in_open_enter, R.anim.walk_in_open_exit)
+        // Walk In starts its own process behind a splash screen; show its ring there, not a plain colour.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            transition.setSplashScreenStyle(android.window.SplashScreen.SPLASH_SCREEN_STYLE_ICON)
+        }
+        startActivity(Intent(this, com.splats.app.WalkInActivity::class.java), transition.toBundle())
     }
 
     private fun openSettings() {

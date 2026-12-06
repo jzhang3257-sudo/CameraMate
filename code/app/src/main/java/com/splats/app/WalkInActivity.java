@@ -3,6 +3,8 @@ package com.splats.app;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.Animatable;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,10 +13,13 @@ import android.os.Process;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.ImageView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
@@ -27,6 +32,8 @@ import java.io.IOException;
 
 /** Hosts the Brush modeling surface in CameraMate's Walk In process. */
 public final class WalkInActivity extends GameActivity {
+    private View mCover;
+
     public static int getUnavailableReason(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
                 || !context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION)) {
@@ -41,6 +48,9 @@ public final class WalkInActivity extends GameActivity {
         System.loadLibrary("main");
         FilePicker.register(this);
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, R.anim.walk_in_close_enter, R.anim.walk_in_close_exit);
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -57,9 +67,51 @@ public final class WalkInActivity extends GameActivity {
             return insets;
         });
         ViewCompat.requestApplyInsets(root);
+        showCover();
+    }
+
+    /**
+     * Until native code draws, its surface is black. This cover carries on the splash screen instead: the same
+     * background and turning ring, centred on the window like the splash screen's. Native code then starts its
+     * opening from the same ring and calls {@link #hideCover()}.
+     */
+    private void showCover() {
+        ImageView cover = new ImageView(this);
+        cover.setBackgroundColor(ContextCompat.getColor(this, R.color.walk_in_background));
+        cover.setScaleType(ImageView.ScaleType.CENTER);
+        Drawable ring = ContextCompat.getDrawable(this, R.drawable.walk_in_splash);
+        cover.setImageDrawable(ring);
+        if (ring instanceof Animatable) ((Animatable) ring).start();
+        ((ViewGroup) getWindow().getDecorView()).addView(cover,
+            new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mCover = cover;
+        mSurfaceView.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int[] at = new int[2];
+            view.getLocationInWindow(at);
+            FilePicker.introOffsetY = getWindow().getDecorView().getHeight() / 2f - (at[1] + view.getHeight() / 2f);
+        });
+    }
+
+    void hideCover() {
+        View cover = mCover;
+        if (cover == null) return;
+        mCover = null;
+        cover.animate().alpha(0f).setDuration(150).withEndAction(() -> {
+            if (cover.getParent() instanceof ViewGroup) ((ViewGroup) cover.getParent()).removeView(cover);
+        });
     }
 
     private static native boolean nativeBack();
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void finish() {
+        super.finish();
+        // Android 14 and later take the closing transition set in onCreate.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overridePendingTransition(R.anim.walk_in_close_enter, R.anim.walk_in_close_exit);
+        }
+    }
 
     @Override
     protected void onDestroy() {

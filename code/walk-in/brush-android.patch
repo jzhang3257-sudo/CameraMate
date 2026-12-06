@@ -1205,10 +1205,10 @@ index 0000000..6b46386
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..a822010
+index 0000000..c2b4ef8
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,2466 @@
+@@ -0,0 +1,2511 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -1658,6 +1658,10 @@ index 0000000..a822010
 +    menu: Option<String>,
 +    confirm: Option<Confirm>,
 +    toast: Option<(String, Instant)>,
++    /// When the first frame was drawn, for the opening that carries on from the splash screen.
++    intro: Option<Instant>,
++    /// How far below the drawing area's centre the window's centre is, in points.
++    intro_shift: f32,
 +    // Scene
 +    walk: bool,
 +    walk_start: Option<Camera>,
@@ -1701,6 +1705,8 @@ index 0000000..a822010
 +            actions: vec![],
 +            new_scan: None,
 +            retrain: None,
++            intro: None,
++            intro_shift: 0.0,
 +            importing: None,
 +            menu: None,
 +            confirm: None,
@@ -2303,6 +2309,7 @@ index 0000000..a822010
 +            Screen::Scene => self.scene_screen(ui, process),
 +        }
 +        self.draw_toast(ui.ctx());
++        self.draw_intro(ui.ctx());
 +        self.apply_actions(process);
 +        let handles = self.screen != Screen::Library
 +            || self.training.is_some()
@@ -2817,6 +2824,44 @@ index 0000000..a822010
 +                    Confirm::Leave => self.actions.push(Action::Leave),
 +                }
 +            }
++        }
++    }
++
++    /// Carries on from Android's splash screen, which shows the same ring on the same background: the
++    /// ring keeps turning as it widens and fades, and the screen comes up from behind it.
++    fn draw_intro(&mut self, ctx: &egui::Context) {
++        const LENGTH: f32 = 0.9;
++        const SPLASH_RING: f32 = 56.0;
++        let first = self.intro.is_none();
++        let started = *self.intro.get_or_insert_with(Instant::now);
++        if first {
++            // The ring starts where the splash screen's was, at the window's centre.
++            #[cfg(target_os = "android")]
++            {
++                self.intro_shift = rrfd::android::intro_offset() / ctx.pixels_per_point();
++            }
++        }
++        let t = started.elapsed().as_secs_f32() / LENGTH;
++        if t >= 1.0 {
++            return;
++        }
++        let ease = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powi(3);
++        let between = |a: f32, b: f32| ((t - a) / (b - a)).clamp(0.0, 1.0);
++        let screen = ctx.screen_rect();
++        let c = screen.center() + vec2(0.0, self.intro_shift);
++        let p = ctx.layer_painter(egui::LayerId::new(Order::Foreground, Id::new("walk_intro")));
++        p.rect_filled(screen, 0.0, BG.gamma_multiply(1.0 - ease(between(0.1, 0.8))));
++        let grow = ease(between(0.0, 1.0));
++        let fade = 1.0 - between(0.25, 1.0);
++        glow(&p, c, 10.0 * (1.0 + grow), VIOLET.gamma_multiply(fade));
++        // The splash ring turns clockwise once in 1.6 s; spectrum phase runs the other way round.
++        let phase = -started.elapsed().as_secs_f32() / 1.6;
++        ring(&p, c, SPLASH_RING * (1.0 + 2.2 * grow), 3.5 * (1.0 - 0.5 * grow), phase, fade);
++        ctx.request_repaint();
++        if first {
++            // This frame looks like the cover the activity shows until now, so the cover can go.
++            #[cfg(target_os = "android")]
++            rrfd::android::first_frame_drawn();
 +        }
 +    }
 +
@@ -3693,7 +3738,7 @@ index 67eab51..66329f7 100644
  lazy_static = "1.5.0"
  
 diff --git a/crates/rrfd/src/android.rs b/crates/rrfd/src/android.rs
-index 30494db..a046977 100644
+index 30494db..89ffbf5 100644
 --- a/crates/rrfd/src/android.rs
 +++ b/crates/rrfd/src/android.rs
 @@ -1,9 +1,8 @@
@@ -3716,7 +3761,7 @@ index 30494db..a046977 100644
      static ref FILE_PICKER_CLASS: RwLock<Option<GlobalRef>> = RwLock::new(None);
  }
  
-@@ -20,80 +18,88 @@ lazy_static! {
+@@ -20,80 +18,115 @@ lazy_static! {
  pub fn jni_initialize(vm: Arc<jni::JavaVM>) {
      let mut env = vm.get_env().expect("Cannot get reference to the JNIEnv");
      let class = env.find_class("com/splats/app/FilePicker").unwrap();
@@ -3745,6 +3790,8 @@ index 30494db..a046977 100644
 -                std::io::ErrorKind::Other,
 -                "Failed to initialize file picker channel",
 -            ));
+-        }
+-    }
 +/// Closes the hosting activity, through `FilePicker.finishActivity()`.
 +pub fn finish_activity() {
 +    let finish = || -> jni::errors::Result<()> {
@@ -3758,7 +3805,59 @@ index 30494db..a046977 100644
 +    // Without the bridge there is nothing to close; the system back button still works.
 +    let _ = finish();
 +}
-+
+ 
+-    // Call method. Be sure this is scoped so we drop all guards before waiting.
+-    {
+-        let java_vm = VM
+-            .read()
+-            .unwrap()
+-            .clone()
+-            .expect("Failed to initialize Java VM");
+-        let mut env = java_vm.attach_current_thread().map_err(|e| {
+-            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
+-        })?;
++/// Tells the hosting activity that the first frame is drawn, through `FilePicker.firstFrameDrawn()`, so it
++/// can take away the cover it shows until then.
++pub fn first_frame_drawn() {
++    let call = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        env.call_static_method(class, "firstFrameDrawn", "()V", &[])?;
++        Ok(())
++    };
++    let _ = call();
++}
+ 
+-        let class = FILE_PICKER_CLASS
+-            .read()
+-            .expect("Failed to initialize FilePicker class");
+-        let method = START_FILE_PICKER
+-            .read()
+-            .expect("Failed to initialize FilePicker method");
++/// How far, in pixels, the window's centre lies below the centre of the drawing area, through
++/// `FilePicker.introOffset()`. The splash screen is centred on the window.
++pub fn intro_offset() -> f32 {
++    let call = || -> jni::errors::Result<f32> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        env.call_static_method(class, "introOffset", "()F", &[])?.f()
++    };
++    call().unwrap_or(0.0)
++}
+ 
+-        // SAFETY: This is safe as long as we cached the method in the right way, and
+-        // this matches the Java side. Not much more we can do here.
+-        let _ = unsafe {
+-            env.call_static_method_unchecked(
+-                class.as_ref().expect("Failed to get class reference"),
+-                method.as_ref().expect("Failed to get method reference"),
+-                jni::signature::ReturnType::Primitive(Primitive::Void),
+-                &[],
+-            )
 +/// Turns the video at [video] into `dataset.zip` in [out_dir], through `FilePicker.buildVideoDataset`.
 +/// Blocks for as long as that takes (minutes for a long video): call it off the async runtime.
 +pub fn build_video_dataset(video: &str, out_dir: &str) -> Result<(), String> {
@@ -3780,6 +3879,9 @@ index 30494db..a046977 100644
 +        if result.is_null() {
 +            return Ok(None);
          }
+-        .map_err(|e| {
+-            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
+-        })?;
 +        let text = jni::objects::JString::from(result);
 +        let message: String = env.get_string(&text)?.into();
 +        Ok(Some(message))
@@ -3789,57 +3891,18 @@ index 30494db..a046977 100644
 +        Ok(Some(message)) => Err(message),
 +        Err(err) => Err(err.to_string()),
      }
-+}
- 
--    // Call method. Be sure this is scoped so we drop all guards before waiting.
--    {
--        let java_vm = VM
--            .read()
--            .unwrap()
--            .clone()
--            .expect("Failed to initialize Java VM");
--        let mut env = java_vm.attach_current_thread().map_err(|e| {
--            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
--        })?;
--
--        let class = FILE_PICKER_CLASS
--            .read()
--            .expect("Failed to initialize FilePicker class");
--        let method = START_FILE_PICKER
--            .read()
--            .expect("Failed to initialize FilePicker method");
-+pub(crate) async fn pick_file() -> std::io::Result<File> {
-+    pick_document(None).await
-+}
- 
--        // SAFETY: This is safe as long as we cached the method in the right way, and
--        // this matches the Java side. Not much more we can do here.
--        let _ = unsafe {
--            env.call_static_method_unchecked(
--                class.as_ref().expect("Failed to get class reference"),
--                method.as_ref().expect("Failed to get method reference"),
--                jni::signature::ReturnType::Primitive(Primitive::Void),
--                &[],
--            )
-+pub(crate) async fn pick_document(save_name: Option<&str>) -> std::io::Result<File> {
-+    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
-+    {
-+        let mut channel = CHANNEL.write().unwrap();
-+        if channel.is_some() {
-+            return Err(std::io::Error::other("A document picker is already open"));
-         }
--        .map_err(|e| {
--            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
--        })?;
-+        *channel = Some(sender);
-     }
 -    let file = receiver.recv().await.ok_or_else(|| {
 -        std::io::Error::new(
 -            std::io::ErrorKind::Other,
 -            "Failed to receive file picker result",
 -        )
 -    });
--
++}
++
++pub(crate) async fn pick_file() -> std::io::Result<File> {
++    pick_document(None).await
++}
+ 
 -    match file {
 -        Ok(Some(file)) => Ok(file),
 -        Ok(None) => Err(std::io::Error::new(
@@ -3847,6 +3910,15 @@ index 30494db..a046977 100644
 -            "No file selected",
 -        )),
 -        Err(e) => Err(e),
++pub(crate) async fn pick_document(save_name: Option<&str>) -> std::io::Result<File> {
++    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
++    {
++        let mut channel = CHANNEL.write().unwrap();
++        if channel.is_some() {
++            return Err(std::io::Error::other("A document picker is already open"));
++        }
++        *channel = Some(sender);
++    }
 +    let launch = || -> jni::errors::Result<()> {
 +        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
 +        let mut env = vm.attach_current_thread()?;
@@ -3869,7 +3941,7 @@ index 30494db..a046977 100644
  }
  
  #[unsafe(no_mangle)]
-@@ -105,17 +111,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
+@@ -105,17 +138,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
      let file = if fd < 0 {
          None
      } else {
