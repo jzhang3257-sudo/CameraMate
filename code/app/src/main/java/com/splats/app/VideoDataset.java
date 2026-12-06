@@ -72,6 +72,13 @@ final class VideoDataset {
     private static final double MAX_REPROJECTION = 2.5;
     private static final double MIN_PARALLAX_DEGREES = 1.5;
 
+    static {
+        // JavaCPP refuses native allocations once the process's resident memory passes four times the Java
+        // heap. The Walk In process also holds Brush's GPU buffers, so after one scan trains that limit is
+        // passed and FFmpeg could not open the next video. FFmpeg's buffers are bounded by the frames it decodes.
+        System.setProperty("org.bytedeco.javacpp.maxPhysicalBytes", "0");
+    }
+
     private VideoDataset() {}
 
     static void build(String videoPath, File outDir) throws IOException {

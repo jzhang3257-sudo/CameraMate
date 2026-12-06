@@ -19,19 +19,34 @@ if (-not (Test-Path -LiteralPath $ndkBin -PathType Container)) {
 
 function Invoke-Checked {
     param([string]$Command, [string[]]$Arguments)
+    # When the output is redirected, Windows PowerShell turns every line a native command writes to
+    # its error output, such as Cargo's warnings, into an error record that 'Stop' would throw.
+    # The exit code decides instead.
+    $ErrorActionPreference = 'Continue'
     & $Command @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE." }
 }
 
+function Test-Git {
+    param([string[]]$Arguments)
+    # Windows PowerShell turns a native command's redirected error output into an error record,
+    # which 'Stop' would throw. Here a failure is an answer, not an error.
+    $ErrorActionPreference = 'Continue'
+    & git @Arguments 2>$null | Out-Null
+    return $LASTEXITCODE -eq 0
+}
+
 function Install-Patch {
     param([string]$Checkout, [string]$Patch)
-    & git -C $Checkout apply --reverse --check --ignore-space-change $Patch 2>$null
-    if ($LASTEXITCODE -eq 0) { return }
+    if (Test-Git @('-C', $Checkout, 'apply', '--reverse', '--check', '--ignore-space-change', $Patch)) {
+        return $false
+    }
     # An older version of the patch may be applied: return to the pinned revision first.
     # Cargo marks a finished checkout with .cargo-ok, which must stay.
-    Invoke-Checked git @('-C', $Checkout, 'checkout', '--', '.')
-    Invoke-Checked git @('-C', $Checkout, 'clean', '-fdq', '-e', '.cargo-ok')
-    Invoke-Checked git @('-C', $Checkout, 'apply', $Patch)
+    Invoke-Checked git @('-C', $Checkout, 'checkout', '--', '.') | Out-Null
+    Invoke-Checked git @('-C', $Checkout, 'clean', '-fdq', '-e', '.cargo-ok') | Out-Null
+    Invoke-Checked git @('-C', $Checkout, 'apply', $Patch) | Out-Null
+    return $true
 }
 
 function Get-CargoCheckout {
@@ -50,15 +65,14 @@ if (-not (Test-Path -LiteralPath (Join-Path $source '.git'))) {
     Invoke-Checked git @('init', $source)
     Invoke-Checked git @('-C', $source, 'config', 'core.autocrlf', 'false')
 }
-& git -C $source cat-file -e "${revision}^{commit}" 2>$null
-if ($LASTEXITCODE -ne 0) {
+if (-not (Test-Git @('-C', $source, 'cat-file', '-e', "${revision}^{commit}"))) {
     Invoke-Checked git @('-C', $source, 'fetch', '--depth=1', 'https://github.com/ArthurBrussee/brush.git', $revision)
 }
-$head = & git -C $source rev-parse --verify HEAD 2>$null
+$head = & git -C $source rev-parse --verify --quiet HEAD
 if ($head -ne $revision) {
     Invoke-Checked git @('-C', $source, 'checkout', '--detach', $revision)
 }
-Install-Patch $source (Join-Path $PSScriptRoot 'brush-android.patch')
+Install-Patch $source (Join-Path $PSScriptRoot 'brush-android.patch') | Out-Null
 
 # Keep the compatibility patch away from Cargo's shared dependency cache.
 $env:CARGO_HOME = Join-Path $build 'cargo'
@@ -70,6 +84,24 @@ $targets = @{
 }
 Push-Location -LiteralPath $source
 try {
+    # Fetch for every platform: build scripts and proc macros are built for the Windows host and
+    # need its own dependencies, which a fetch for an Android target leaves out.
+    Invoke-Checked cargo @('fetch', '--locked')
+    # Cargo does not notice edits inside a Git dependency's checkout, so a crate whose patch
+    # changed is rebuilt from scratch.
+    $changed = @()
+    if (Install-Patch (Get-CargoCheckout 'wgpu' $wgpuRevision) (Join-Path $PSScriptRoot 'wgpu-vulkan.patch')) {
+        $changed += 'wgpu-hal'
+    }
+    if (Install-Patch (Get-CargoCheckout 'cubecl' $cubeclRevision) (Join-Path $PSScriptRoot 'cubecl-workgroup.patch')) {
+        $changed += 'cubecl-reduce', 'cubecl-wgpu'
+    }
+    foreach ($target in $targets.Values) {
+        foreach ($crate in $changed) {
+            Invoke-Checked cargo @('clean', '--offline', '--release', '--target', $target, '-p', $crate)
+        }
+    }
+
     foreach ($architecture in $Abi) {
         $target = $targets[$architecture]
         $tag = $target.Replace('-', '_')
@@ -78,10 +110,6 @@ try {
         [Environment]::SetEnvironmentVariable("CC_$tag", $clang)
         [Environment]::SetEnvironmentVariable("CXX_$tag", (Join-Path $ndkBin "${target}33-clang++.cmd"))
         [Environment]::SetEnvironmentVariable("AR_$tag", (Join-Path $ndkBin 'llvm-ar.exe'))
-
-        Invoke-Checked cargo @('fetch', '--locked', '--target', $target)
-        Install-Patch (Get-CargoCheckout 'wgpu' $wgpuRevision) (Join-Path $PSScriptRoot 'wgpu-vulkan.patch')
-        Install-Patch (Get-CargoCheckout 'cubecl' $cubeclRevision) (Join-Path $PSScriptRoot 'cubecl-workgroup.patch')
 
         Invoke-Checked cargo @(
             'rustc', '--offline', '--locked', '--release', '--target', $target, '-p', 'brush-app',

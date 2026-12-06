@@ -72,7 +72,7 @@ The downloaded reference repositories are development-only and excluded from the
 - Repository: https://github.com/ArthurBrussee/brush, pinned at 3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486 (0.3.0).
 - License: Apache-2.0. Copyright the Brush authors. See licenses/Apache-2.0.txt.
 - CameraMate bundles a modified Android build. The patches in walk-in/ adapt file import and model export and add first-person navigation.
-- The build also backports Vulkan semaphore handling from gfx-rs/wgpu#10677 and limits CubeCL reduction workgroups to the GPU's reported limits. Both dependencies are available under Apache-2.0.
+- The build also backports Vulkan semaphore handling from gfx-rs/wgpu#10677, frees wgpu's cached Vulkan framebuffers and temporary views when a command encoder is reset, and limits CubeCL reduction workgroups to the GPU's reported limits. Both dependencies are available under Apache-2.0.
 
 ## OpenCV for Android
 - Artifact: `org.opencv:opencv:4.14.0` from Maven Central, the same release as the 360° blend's SDK.

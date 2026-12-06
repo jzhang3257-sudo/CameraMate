@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Walk In's colour ring (cyan, violet, pink, amber) on a violet glow, as the native screen draws it.
+     A splash icon without a background is 288 dp; the ring keeps well inside its 192 dp circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <path android:pathData="M144,120 a24,24 0 1,1 0,48 a24,24 0 1,1 0,-48">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="144"
+                android:centerY="144"
+                android:gradientRadius="24">
+                <item android:offset="0" android:color="#668B6CFF" />
+                <item android:offset="0.45" android:color="#2E8B6CFF" />
+                <item android:offset="1" android:color="#008B6CFF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <group
+        android:name="spin"
+        android:pivotX="144"
+        android:pivotY="144">
+        <path
+            android:pathData="M144,88 a56,56 0 1,1 0,112 a56,56 0 1,1 0,-112"
+            android:strokeWidth="3.5">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="sweep"
+                    android:centerX="144"
+                    android:centerY="144">
+                    <item android:offset="0" android:color="#FF4FD1FF" />
+                    <item android:offset="0.25" android:color="#FF8B6CFF" />
+                    <item android:offset="0.5" android:color="#FFFF6FB5" />
+                    <item android:offset="0.75" android:color="#FFFFC266" />
+                    <item android:offset="1" android:color="#FF4FD1FF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

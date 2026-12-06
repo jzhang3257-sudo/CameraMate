@@ -39,3 +39,24 @@ index 5d3fe4514..e57dc1e0d 100644
              );
              submit_info = submit_info.push_next(timeline_info);
          }
+diff --git a/wgpu-hal/src/vulkan/command.rs b/wgpu-hal/src/vulkan/command.rs
+index 65ee0da..f926a6c 100644
+--- a/wgpu-hal/src/vulkan/command.rs
++++ b/wgpu-hal/src/vulkan/command.rs
+@@ -185,6 +185,16 @@ impl crate::CommandEncoder for super::CommandEncoder {
+                 .raw
+                 .reset_command_pool(self.raw, vk::CommandPoolResetFlags::default())
+         };
++        // Every command buffer recorded here has finished, so nothing uses the framebuffers and
++        // temporary views made for it. Surface textures get a new identity each frame, so these
++        // caches would otherwise grow by a framebuffer and a view every frame for as long as the
++        // encoder is reused.
++        for (_, fb) in self.framebuffers.drain() {
++            unsafe { self.device.raw.destroy_framebuffer(fb, None) };
++        }
++        for (_, view) in self.temp_texture_views.drain() {
++            unsafe { self.device.raw.destroy_image_view(view.raw, None) };
++        }
+     }
+ 
+     unsafe fn transition_buffers<'a, T>(&mut self, barriers: T)

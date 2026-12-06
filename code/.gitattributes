@@ -3,3 +3,5 @@
 *.jar binary
 gradlew text eol=lf
 *.bat text eol=crlf
+# Walk In patches are applied with git apply to LF checkouts; keep their bytes unchanged.
+walk-in/*.patch -text

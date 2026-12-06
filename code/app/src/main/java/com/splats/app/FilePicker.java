@@ -48,6 +48,22 @@ public final class FilePicker {
         if (activity != null) activity.runOnUiThread(activity::finish);
     }
 
+    /** How far the window's centre lies below the centre of Walk In's drawing area, in pixels. */
+    static volatile float introOffsetY;
+
+    /** Native code asks this once, to start its opening where the splash screen's ring was. */
+    public static float introOffset() {
+        return introOffsetY;
+    }
+
+    /** Native code drew its first frame, which looks like the cover shown until then. */
+    public static void firstFrameDrawn() {
+        Activity activity = currentActivity.get();
+        if (activity instanceof WalkInActivity) {
+            activity.runOnUiThread(((WalkInActivity) activity)::hideCover);
+        }
+    }
+
     /**
      * Turns a video into {@code dataset.zip} in [outDir], through {@link VideoDataset}. Native code calls this
      * off the main thread; it blocks until done and returns null, or returns why it failed.
