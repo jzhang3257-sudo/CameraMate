@@ -70,7 +70,16 @@ final class MediaCodecFrames {
             int width = format.getInteger(MediaFormat.KEY_WIDTH);
             int height = format.getInteger(MediaFormat.KEY_HEIGHT);
             long durationUs = format.containsKey(MediaFormat.KEY_DURATION) ? format.getLong(MediaFormat.KEY_DURATION) : 0;
-            String name = new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format);
+            MediaCodecList codecs = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+            String name = codecs.findDecoderForFormat(format);
+            if (name == null && MediaFormat.MIMETYPE_VIDEO_DOLBY_VISION.equals(format.getString(MediaFormat.KEY_MIME))) {
+                // iPhones record Dolby Vision profile 8.4, whose HEVC base layer any HEVC decoder reads (the HUAWEI P60
+                // has no Dolby Vision decoder). The extractor still gives the track's HEVC configuration as csd-0.
+                format.setString(MediaFormat.KEY_MIME, MediaFormat.MIMETYPE_VIDEO_HEVC);
+                format.removeKey(MediaFormat.KEY_PROFILE);
+                format.removeKey(MediaFormat.KEY_LEVEL);
+                name = codecs.findDecoderForFormat(format);
+            }
             if (name == null) {
                 throw new IOException("No MediaCodec decoder for " + format.getString(MediaFormat.KEY_MIME));
             }
