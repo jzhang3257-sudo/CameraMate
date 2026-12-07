@@ -395,7 +395,9 @@
     <string name="video_open_failed">No app here can play the video. It is in Movies/CameraMate.</string>
     <string name="video_failed">Couldn\'t save the video. Try again.</string>
     <string name="video_no_sound">Recording without sound: microphone access is off.</string>
-    <string name="scan_title">Record a scan</string>
+    <string name="scan_title">Scan for Walk In</string>
+    <string name="video_torch_on">Torch on</string>
+    <string name="video_torch_off">Torch off</string>
     <string name="scan_hint">Walk slowly through the space and keep the phone upright. Don\'t turn on the spot.\nThis video is only used for the 3D scan and is not saved to the Gallery.</string>
     <string name="scan_too_fast">Turning too fast. Slow down.</string>
     <string name="scan_timer">%1$s / %2$s</string>

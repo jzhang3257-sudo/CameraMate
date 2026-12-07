@@ -30,6 +30,8 @@ class VideoRecordingTest {
         assertNull(format.fixedZoom)
         assertNull(format.maxDurationMillis)
         assertEquals(VideoSize.FHD, format.size)
+        // The film roll chosen on the camera is recorded, as it is baked into photos.
+        assertTrue(format.filmAllowed)
     }
 
     @Test fun scanModeFixesTheFormatForWalkIn() {

@@ -64,6 +64,7 @@ import edu.wisc.cameramate.domain.model.ShotScore
 import edu.wisc.cameramate.image.GpupixelBeautifier
 import edu.wisc.cameramate.image.ImagePipeline
 import edu.wisc.cameramate.ui.camera.CameraScreen
+import edu.wisc.cameramate.ui.camera.ScanDiscardPrompt
 import edu.wisc.cameramate.ui.camera.ScoreText
 import edu.wisc.cameramate.ui.photo.BeautifyComparison
 import edu.wisc.cameramate.ui.photo.PhotoPreview
@@ -207,7 +208,7 @@ class MainActivity : ComponentActivity() {
     /** The scan being recorded, and whether Back or Cancel asked to throw it away. */
     private var scanFile: File? = null
     private var discardScan = false
-    private var discardDialog: AlertDialog? = null
+    private var discardPrompt: ScanDiscardPrompt? = null
 
     /** The focal length and sensor facts of the scan being recorded, read while its camera is bound. */
     private var scanCalibration: org.json.JSONObject? = null
@@ -374,6 +375,11 @@ class MainActivity : ComponentActivity() {
         resumeCamera()
     }
 
+    override fun onDestroy() {
+        camera.release()
+        super.onDestroy()
+    }
+
     override fun onStop() {
         // T-39: a video stops when the camera goes away; Video mode keeps it in the gallery, scan mode returns it.
         if (camera.recorder.isRecording) camera.recorder.stop()
@@ -413,6 +419,8 @@ class MainActivity : ComponentActivity() {
             try {
                 val desired = session.desiredCamera
                 val mode = session.captureMode
+                // T-39: Video mode records the film roll; scan mode never has one.
+                camera.videoFilm = session.film.takeIf { mode == CaptureMode.VIDEO }
                 camera.bind(this@MainActivity, screen.preview, session.lensFacing, session.flashMode, mode)
                 // T-39: scan mode records at 1x; the user's zoom and exposure are not carried into it.
                 if (mode != CaptureMode.SCAN && desired != CameraAdjustments(1.0, 0.0, null)) {
@@ -473,7 +481,12 @@ class MainActivity : ComponentActivity() {
                 flip = ::flipCamera,
                 flash = {
                     if (ready && !busy) {
-                        session.flashMode = camera.setFlash((session.flashMode + 1) % 3)
+                        // T-39: in Video mode the flash is a torch, which can change while recording.
+                        if (session.captureMode == CaptureMode.VIDEO) {
+                            session.torch = camera.setTorch(!session.torch)
+                        } else {
+                            session.flashMode = camera.setFlash((session.flashMode + 1) % 3)
+                        }
                         render()
                     }
                 },
@@ -507,6 +520,8 @@ class MainActivity : ComponentActivity() {
                 walkIn = ::openWalkIn,
                 film = { film ->
                     session.film = film
+                    // T-39: Video mode draws the film into the preview and the video, also while recording.
+                    camera.videoFilm = film.takeIf { session.captureMode == CaptureMode.VIDEO }
                     render()
                 },
                 captureMode = ::selectCaptureMode,
@@ -1158,6 +1173,8 @@ class MainActivity : ComponentActivity() {
         session.exposureStep = caps.getDouble("exposureStepEv")
         session.hasFlash = camera.hasFlash()
         session.flashMode = camera.flashMode
+        session.torch = camera.torch
+        session.filmInFrames = camera.filmInFrames
         session.canFlip = camera.hasCamera(if (session.lensFacing == CameraSelector.LENS_FACING_BACK) 0 else 1)
     }
 
@@ -1563,7 +1580,7 @@ class MainActivity : ComponentActivity() {
             render()
             return
         }
-        discardDialog?.dismiss()
+        discardPrompt?.dismiss()
         val file = scanFile
         scanFile = null
         when {
@@ -1615,17 +1632,14 @@ class MainActivity : ComponentActivity() {
     private fun cancelScan() {
         if (!scanMode) return
         if (camera.recorder.isRecording) {
-            if (discardDialog?.isShowing == true) return
-            discardDialog = AlertDialog.Builder(this)
-                .setTitle(R.string.scan_discard_title)
-                .setMessage(R.string.scan_discard_message)
-                .setPositiveButton(R.string.scan_discard) { _, _ ->
+            val prompt = discardPrompt ?: ScanDiscardPrompt.attach(findViewById(android.R.id.content)) {
+                if (camera.recorder.isRecording) {
                     discardScan = true
                     camera.recorder.stop()
                 }
-                .setNegativeButton(R.string.scan_keep_recording, null)
-                .setOnDismissListener { discardDialog = null }
-                .show()
+            }.also { discardPrompt = it }
+            // Back while the prompt shows closes it, as Keep recording does.
+            if (prompt.isShowing) prompt.dismiss() else prompt.show()
             return
         }
         setResult(RESULT_CANCELED)

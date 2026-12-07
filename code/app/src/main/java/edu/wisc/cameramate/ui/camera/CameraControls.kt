@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import edu.wisc.cameramate.R
+import edu.wisc.cameramate.domain.logic.CaptureMode
 import edu.wisc.cameramate.ui.CameraPalette
 import edu.wisc.cameramate.ui.viewmodel.SessionViewModel
 
@@ -28,22 +29,28 @@ class CameraControls(context: Context) : LinearLayout(context) {
         onFilm: () -> Unit,
         onMore: () -> Unit
     ) {
-        // T-39: in Video mode the flash and film act on photos only, and nothing that rebinds the camera works
-        // while a video records.
-        val photo = model.captureMode == edu.wisc.cameramate.domain.logic.CaptureMode.PHOTO
+        // T-39: Video mode has the same tools as Photo mode. The flash is a torch there, the film roll is recorded,
+        // and only switching the camera waits until a video is stopped (it would end the recording).
+        val video = model.captureMode == CaptureMode.VIDEO
         removeAllViews()
-        val flash = when (model.flashMode) {
-            ImageCapture.FLASH_MODE_AUTO -> "Auto"
-            ImageCapture.FLASH_MODE_ON -> "On"
-            else -> "Off"
+        if (video) {
+            val torch = context.getString(if (model.torch) R.string.video_torch_on else R.string.video_torch_off)
+            tool("ϟ", torch, enabled && model.hasFlash, events.flash)
+                .setTextColor(if (model.torch) CameraPalette.accent else Color.WHITE)
+        } else {
+            val flash = when (model.flashMode) {
+                ImageCapture.FLASH_MODE_AUTO -> "Auto"
+                ImageCapture.FLASH_MODE_ON -> "On"
+                else -> "Off"
+            }
+            tool("ϟ", "Flash $flash", enabled && model.hasFlash, events.flash)
         }
-        tool("ϟ", "Flash $flash", enabled && photo && model.hasFlash, events.flash)
         tool("▦", if (model.grid) "Grid on" else "Grid off", enabled, events.grid)
         tool("⊕", if (model.levelEnabled) "Horizon level on" else "Horizon level off", enabled && events.levelAvailable, events.level)
             .setTextColor(if (model.levelEnabled) CameraPalette.accent else Color.WHITE)
         tool("⇄", if (model.lensFacing == CameraSelector.LENS_FACING_BACK) "Switch to front camera" else "Switch to back camera", enabled && !recording && model.canFlip, events.flip)
-        filmTool(model, enabled && photo, filmOpen, onFilm)
-        tool("☷", "Camera controls", enabled && !recording, onMore)
+        filmTool(model, enabled && (!video || model.filmInFrames), filmOpen, onFilm)
+        tool("☷", "Camera controls", enabled, onMore)
     }
 
     /* Generated with the assistance of Anthropic Claude */

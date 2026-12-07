@@ -24,6 +24,7 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -77,6 +78,27 @@ class CameraSession(private val context: Context) {
     /** T-39: the recorder of Video and Scan mode; one implementation for the camera and Walk In. */
     val recorder = VideoRecorder(context)
 
+    /** T-39: Video mode's film roll, drawn into the preview and the recorded video; made on the first Video bind. */
+    private var filmEffect: FilmVideoEffect? = null
+
+    /** The use cases now bound, and whether [filmEffect] is bound with them; the ultrawide switch binds them again. */
+    private var boundUseCases: List<UseCase> = emptyList()
+
+    /** T-39: true while the bound camera draws the film into its frames, so the preview's own film look is not added. */
+    var filmInFrames: Boolean = false
+        private set
+
+    /** T-39: the film roll Video mode records; it changes without a rebind, also while recording. */
+    var videoFilm: FilmStock? = null
+        set(value) {
+            field = value
+            filmEffect?.film = value
+        }
+
+    /** T-39: the torch Video mode asks for; it is on only while a Video mode camera with a flash is bound. */
+    var torch: Boolean = false
+        private set
+
     /** What the bound use cases shoot (T-39). */
     var mode: CaptureMode = CaptureMode.PHOTO
         private set
@@ -122,14 +144,33 @@ class CameraSession(private val context: Context) {
         val selector = selectorFor(this.lensFacing)
         val video = format?.let { recorder.useCase(it, this.lensFacing == CameraSelector.LENS_FACING_FRONT) }
         val photo = imageCapture.takeIf { format == null || format.keepPhotoCapture }
-        camera = try {
-            cameraProvider.bindToLifecycle(owner, selector, *listOfNotNull<UseCase>(preview, photo, video).toTypedArray())
-        } catch (failure: IllegalArgumentException) {
-            // T-39: a camera that cannot stream the preview, a photo and a video together records without photos.
-            if (video == null || photo == null) throw failure
-            android.util.Log.i("CameraMate", "Preview, photo and video cannot be bound together; recording without photos", failure)
-            cameraProvider.bindToLifecycle(owner, selector, preview, video)
+        // T-39: a camera that cannot stream the preview, a photo and a video together records without photos, and
+        // one that cannot run the film effect records without the film.
+        val withFilm = video != null && format.filmAllowed
+        val attempts = buildList {
+            val all = listOfNotNull<UseCase>(preview, photo, video)
+            val withoutPhoto = listOfNotNull<UseCase>(preview, video).takeIf { video != null && photo != null }
+            if (withFilm) {
+                add(all to true)
+                withoutPhoto?.let { add(it to true) }
+            }
+            add(all to false)
+            withoutPhoto?.let { add(it to false) }
         }
+        var bound: Camera? = null
+        for ((index, attempt) in attempts.withIndex()) {
+            try {
+                bound = bindUseCases(owner, selector, attempt.first, attempt.second)
+                boundUseCases = attempt.first
+                filmInFrames = attempt.second
+                break
+            } catch (failure: RuntimeException) {
+                if (index == attempts.lastIndex || failure is CancellationException) throw failure
+                android.util.Log.i("CameraMate", "Cannot bind ${attempt.first.size} use cases (film ${attempt.second}); trying fewer", failure)
+                cameraProvider.unbindAll()
+            }
+        }
+        camera = bound
         val photoBound = photo != null && cameraProvider.isBound(photo)
         this.owner = owner
         val main = checkNotNull(camera).cameraInfo
@@ -150,7 +191,34 @@ class CameraSession(private val context: Context) {
         previewUseCase = preview
         effective = CameraAdjustments(1.0, 0.0, null)
         setFlash(flashMode)
+        setTorch(torch)
         generation++
+    }
+
+    private fun bindUseCases(owner: LifecycleOwner, selector: CameraSelector, useCases: List<UseCase>, withFilm: Boolean): Camera {
+        val cameraProvider = checkNotNull(provider)
+        if (!withFilm) return cameraProvider.bindToLifecycle(owner, selector, *useCases.toTypedArray())
+        val effect = filmEffect ?: FilmVideoEffect(context).also { filmEffect = it }
+        effect.film = videoFilm
+        val group = UseCaseGroup.Builder().apply {
+            useCases.forEach(::addUseCase)
+            addEffect(effect)
+        }.build()
+        return cameraProvider.bindToLifecycle(owner, selector, group)
+    }
+
+    /** T-39: turns Video mode's torch on or off; returns whether it is on. Other modes keep it off. */
+    fun setTorch(on: Boolean): Boolean {
+        val actual = on && mode == CaptureMode.VIDEO && hasFlash()
+        torch = actual
+        camera?.cameraControl?.enableTorch(actual)
+        return actual
+    }
+
+    /** Ends Video mode's film thread; call once when the screen is destroyed. */
+    fun release() {
+        filmEffect?.release()
+        filmEffect = null
     }
 
     fun close() {
@@ -159,6 +227,9 @@ class CameraSession(private val context: Context) {
         listOfNotNull(previewUseCase, capture, recorder.bound).takeIf { it.isNotEmpty() }
             ?.let { provider?.unbind(*it.toTypedArray()) }
         recorder.release()
+        boundUseCases = emptyList()
+        filmInFrames = false
+        torch = false
         owner = null
         primary = null
         wide = null
@@ -375,19 +446,20 @@ class CameraSession(private val context: Context) {
         if (scale == nativeScale) return active
         val provider = provider ?: return active
         val lifecycle = owner ?: return active
-        val preview = previewUseCase ?: return active
+        if (previewUseCase == null || boundUseCases.isEmpty()) return active
         // T-39: changing lens would end a recording, so the zoom stays on the lens it started on.
         if (recorder.isRecording) return active
-        val useCases = listOfNotNull(preview, capture, recorder.bound).toTypedArray()
-        provider.unbind(*useCases)
+        val useCases = boundUseCases
+        provider.unbind(*useCases.toTypedArray())
         camera = try {
-            provider.bindToLifecycle(lifecycle, target.cameraSelector, *useCases)
+            bindUseCases(lifecycle, target.cameraSelector, useCases, filmInFrames)
         } catch (failure: IllegalArgumentException) {
             wide = null
             nativeScale = 1f
-            return provider.bindToLifecycle(lifecycle, main.cameraSelector, *useCases).also { camera = it }
+            return bindUseCases(lifecycle, main.cameraSelector, useCases, filmInFrames).also { camera = it; setTorch(torch) }
         }
         nativeScale = scale
+        setTorch(torch)
         return camera
     }
 

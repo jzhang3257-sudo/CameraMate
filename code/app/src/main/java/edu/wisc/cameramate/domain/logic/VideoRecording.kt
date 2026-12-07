@@ -37,7 +37,7 @@ data class RecordingFormat(
     val backMainOnly: Boolean,
     /** Zoom held at this ratio while recording; null lets the user zoom. */
     val fixedZoom: Double?,
-    /** A film roll's look may be shown on the preview (it is never recorded). */
+    /** The chosen film roll's look is drawn into the preview and the recorded video. */
     val filmAllowed: Boolean,
     /** The recording stops by itself after this long; null records until the user stops. */
     val maxDurationMillis: Long?,
@@ -62,7 +62,7 @@ data class RecordingFormat(
                 stabilization = null,
                 backMainOnly = false,
                 fixedZoom = null,
-                filmAllowed = false,
+                filmAllowed = true,
                 maxDurationMillis = null,
                 toGallery = true
             )

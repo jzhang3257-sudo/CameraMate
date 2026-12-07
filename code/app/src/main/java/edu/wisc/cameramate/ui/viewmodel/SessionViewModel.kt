@@ -428,6 +428,12 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     /** T-39: scan mode's warning that the phone turns too fast for Walk In. */
     var turningFast = false
 
+    /** T-39: Video mode's torch (its flash button); it goes off when the camera closes or leaves Video mode. */
+    var torch = false
+
+    /** T-39: true while the camera draws the film into its frames (Video mode), so the screen adds no film look. */
+    var filmInFrames = false
+
     /** T-39: the video just saved to the gallery, shown with an Open action for a few seconds. */
     var savedVideo: android.net.Uri? = null
 
