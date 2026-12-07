@@ -35,7 +35,7 @@ public final class WalkInActivity extends GameActivity {
     private View mCover;
 
     public static int getUnavailableReason(Context context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S
                 || !context.getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION)) {
             return R.string.walk_in_device_unavailable;
         }

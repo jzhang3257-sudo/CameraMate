@@ -6,8 +6,9 @@ param(
 )
 
 # Builds COLMAP and its dependencies with the Android NDK for Walk In: libwalkin_colmap.so (the JNI entry point
-# VideoDataset calls) for each ABI, and walkin_colmap_test, a command-line runner for adb. Downloads and build
-# trees stay under code/.walk-in/colmap-android, and running it again only rebuilds what changed.
+# VideoDataset calls) and the NDK's libomp.so it links for each ABI, and walkin_colmap_test, a command-line runner
+# for adb. Downloads and build trees stay under code/.walk-in/colmap-android, and running it again only rebuilds
+# what changed.
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -152,6 +153,7 @@ if (((& git -C $colmap rev-parse --verify --quiet HEAD) -ne $colmapRevision) -or
 }
 
 $targets = @{ 'arm64-v8a' = 'ARMV8'; 'x86_64' = 'HASWELL' }
+$ompArch = @{ 'arm64-v8a' = 'aarch64'; 'x86_64' = 'x86_64' }
 $project = (Get-ShortPath (Join-Path $PSScriptRoot 'colmap'))
 
 function Invoke-CMakeProject {
@@ -205,4 +207,9 @@ foreach ($architecture in $Abi) {
     $destination = Join-Path $code "app/src/main/jniLibs/$architecture"
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     Copy-Item -LiteralPath "$build/libwalkin_colmap.so" -Destination $destination -Force
+    # libwalkin_colmap.so links the NDK's shared OpenMP runtime (see colmap/CMakeLists.txt), so it ships too.
+    $libomp = Get-ChildItem -Path (Join-Path $ndk "toolchains/llvm/prebuilt/windows-x86_64/lib/clang/*/lib/linux/$($ompArch[$architecture])/libomp.so") |
+        Select-Object -First 1
+    if (-not $libomp) { throw "The NDK's libomp.so for $architecture was not found." }
+    Copy-Item -LiteralPath $libomp.FullName -Destination $destination -Force
 }

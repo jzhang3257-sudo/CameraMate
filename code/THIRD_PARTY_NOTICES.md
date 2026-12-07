@@ -81,6 +81,7 @@ The downloaded reference repositories are development-only and excluded from the
 - Fetched by COLMAP's build: PoseLib (BSD-3-Clause, Viktor Larsson and contributors) and faiss 1.14.1 (MIT, Meta Platforms).
 - Ceres Solver 2.2.0: BSD-3-Clause, Google Inc. glog 0.7.1: BSD-3-Clause, Google Inc. OpenBLAS 0.3.30: BSD-3-Clause, the OpenBLAS project, including its C translation of LAPACK (BSD-3-Clause, the University of Tennessee and others).
 - Eigen 3.4.0: MPL-2.0, used unmodified; its source is at https://gitlab.com/libeigen/eigen/-/tree/3.4.0. Boost 1.87.0 headers: Boost Software License 1.0. SQLite 3.50.4: public domain. stb (904aa67e1e2d1dec92959df63e700b166d5c1022): MIT or public domain, Sean Barrett.
+- LLVM's OpenMP runtime `libomp.so` from Android NDK r27 (27.0.12077973), which COLMAP and faiss run on; `walk-in/build-colmap.ps1` copies it unmodified beside `libwalkin_colmap.so` and it ships in the APK. Apache-2.0 with LLVM Exceptions (see licenses/Apache-2.0.txt), with parts under the legacy University of Illinois/NCSA licence; both are in licenses/walk-in-colmap.txt. Copyright the LLVM project contributors.
 
 ## OpenCV for Android
 - Artifact: `org.opencv:opencv:4.14.0` from Maven Central, the same release as the 360° blend's SDK.

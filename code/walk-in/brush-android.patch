@@ -108,10 +108,10 @@ index e799d8b..19adafa 100644
                  Bindings::new().with_buffers(vec![
                      uniforms_buffer.handle.clone().binding(),
 diff --git a/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl b/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
-index 1ed9ca9..681e5c6 100644
+index 1ed9ca9..a90cf65 100644
 --- a/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
 +++ b/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
-@@ -68,7 +68,9 @@ var<workgroup> range_uniform: vec2u;
+@@ -68,13 +68,16 @@ var<workgroup> range_uniform: vec2u;
  fn main(
      @builtin(global_invocation_id) global_id: vec3u,
      @builtin(local_invocation_index) local_idx: u32,
@@ -121,7 +121,45 @@ index 1ed9ca9..681e5c6 100644
  ) {
      var pix_locs = array<vec2u, PIXELS_PER_THREAD>();
      var pix_ids = array<u32, PIXELS_PER_THREAD>();
-@@ -199,6 +201,11 @@ fn main(
+     var v_outs = array<vec4f, PIXELS_PER_THREAD>();
+     var pix_outs = array<vec4f, PIXELS_PER_THREAD>();
+-    var dones = array<bool, PIXELS_PER_THREAD>();
++    // u32 rather than bool: the Mali-G77 driver of Android 12 (iQOO Z1) crashes compiling a bool array read in a loop.
++    var dones = array<u32, PIXELS_PER_THREAD>();
+     var rgb_pixel_finals = array<vec3f, PIXELS_PER_THREAD>();
+ 
+     for (var i = 0u; i < PIXELS_PER_THREAD; i++) {
+@@ -90,9 +93,9 @@ fn main(
+             let T_final = 1.0f - final_color.a;
+             rgb_pixel_finals[i] = final_color.rgb - T_final * uniforms.background.rgb;
+             v_outs[i] = vec4f(v_out.rgb, (v_out.a - dot(uniforms.background.rgb, v_out.rgb)) * T_final);
+-            dones[i] = false;
++            dones[i] = 0u;
+         } else {
+-            dones[i] = true;
++            dones[i] = 1u;
+         }
+ 
+         pix_outs[i] = vec4f(0.0, 0.0, 0.0, 1.0);
+@@ -143,7 +146,7 @@ fn main(
+             let clamped_rgb = max(color.rgb, vec3f(0.0f));
+ 
+             for (var i = 0u; i < PIXELS_PER_THREAD; i++) {
+-                if dones[i] { continue; }
++                if dones[i] != 0u { continue; }
+ 
+                 let pixel_coord = vec2f(pix_locs[i]) + 0.5f;
+                 let delta = xy - pixel_coord;
+@@ -157,7 +160,7 @@ fn main(
+ 
+                 let next_T = pix_outs[i].a * (1.0f - alpha);
+                 if next_T <= 1e-4f {
+-                    dones[i] = true;
++                    dones[i] = 1u;
+                     continue;
+                 }
+ 
+@@ -199,6 +202,11 @@ fn main(
                  pix_outs[i].a = next_T;
              }
  
@@ -133,7 +171,7 @@ index 1ed9ca9..681e5c6 100644
              #ifdef WEBGPU
                  let anyGrad = true;
                  let doAdd = subgroupAny(hasGrad) && subgroup_invocation_id == 0u;
-@@ -206,14 +213,23 @@ fn main(
+@@ -206,14 +214,23 @@ fn main(
                  let anyGrad = subgroupAny(hasGrad);
                  let doAdd = subgroup_invocation_id == 0u;
              #endif
@@ -893,10 +931,10 @@ index b7ea107..8efa9da 100644
          inner.controls.model_local_to_world = Affine3A::from_rotation_translation(
 diff --git a/crates/brush-ui/src/walk_jobs.rs b/crates/brush-ui/src/walk_jobs.rs
 new file mode 100644
-index 0000000..b73926c
+index 0000000..b8910f0
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_jobs.rs
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,443 @@
 +//! Walk In storage: every scan is one folder under `<app files>/walkin/jobs/<id>/`.
 +//!
 +//! - `job.txt`: name, status and progress as `key=value` lines, rewritten atomically.
@@ -1227,6 +1265,22 @@ index 0000000..b73926c
 +    steps
 +}
 +
++/// Removes the folders under [root] that have no `job.txt`. An import writes `job.txt` only once its dataset or
++/// model is in place, so such a folder is what is left of an import whose process ended: the copied video, its
++/// frames and COLMAP's workspace, often hundreds of megabytes. A folder with `job.txt` is a scan and is kept.
++/// Called when the store opens, which is when a new Walk In process starts and no import can be running.
++fn remove_unfinished_imports(root: &Path) {
++    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
++        let dir = entry.path();
++        if dir.is_dir() && !dir.join("job.txt").exists() {
++            match fs::remove_dir_all(&dir) {
++                Ok(()) => log::info!("Removed unfinished import {}", dir.display()),
++                Err(error) => log::warn!("Could not remove unfinished import {}: {error}", dir.display()),
++            }
++        }
++    }
++}
++
 +pub(crate) struct JobStore {
 +    root: PathBuf,
 +    pub jobs: Vec<Job>,
@@ -1237,6 +1291,7 @@ index 0000000..b73926c
 +    pub(crate) fn open(data: &Path) -> Self {
 +        let root = data.join("walkin").join("jobs");
 +        let _ = fs::create_dir_all(&root);
++        remove_unfinished_imports(&root);
 +        let mut store = Self { root, jobs: vec![] };
 +        store.reload();
 +        // A job still marked as training lost its process: training never outlives the screen.
@@ -1325,10 +1380,10 @@ index 0000000..b73926c
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..bc79e07
+index 0000000..1558ffe
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,3015 @@
+@@ -0,0 +1,3045 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -2020,6 +2075,8 @@ index 0000000..bc79e07
 +    /// The pivot was found from what was in the middle of the screen, not saved with the scan: Orbit looks again
 +    /// each time it is entered.
 +    pivot_fallback: bool,
++    /// How far from its pivot Orbit puts the camera, for the scan with this id: set the first time Orbit aims.
++    orbit_distance: Option<(String, f32)>,
 +    /// Waiting for a model's middle, for a scan without a saved pivot.
 +    centring: bool,
 +    /// The training scan whose starting points are being searched for a floor.
@@ -2078,6 +2135,7 @@ index 0000000..bc79e07
 +            pivot: None,
 +            aim_pending: false,
 +            pivot_fallback: false,
++            orbit_distance: None,
 +            centring: false,
 +            levelling: None,
 +            custom_steps: Quality::CUSTOM_START,
@@ -2732,6 +2790,12 @@ index 0000000..bc79e07
 +        }
 +    }
 +
++    /// A video is being read and placed, or a scan is training: leaving the activity ends its process and loses
++    /// that work, so Walk In asks first.
++    fn scan_in_progress(&self) -> bool {
++        self.training.is_some() || self.importing.is_some()
++    }
++
 +    fn back(&mut self) {
 +        if self.outro.is_some() {
 +            return;
@@ -2751,7 +2815,7 @@ index 0000000..bc79e07
 +            self.screen = Screen::Scene;
 +        } else if self.screen == Screen::Scene {
 +            self.screen = Screen::Library;
-+        } else if self.training.is_some() {
++        } else if self.scan_in_progress() {
 +            self.confirm = Some(Confirm::Leave);
 +        } else {
 +            // Leave through the closing animation rather than at once.
@@ -2859,7 +2923,7 @@ index 0000000..bc79e07
 +        ui.horizontal(|ui| {
 +            // Back to the camera. System Back does the same, but not every phone's back gesture reaches here.
 +            if round_button(ui, 42.0, false, icon_back).clicked() {
-+                if self.training.is_some() {
++                if self.scan_in_progress() {
 +                    self.confirm = Some(Confirm::Leave);
 +                } else {
 +                    self.actions.push(Action::Leave);
@@ -3276,7 +3340,12 @@ index 0000000..bc79e07
 +                ),
 +                Confirm::Leave => (
 +                    "Leave Walk In?".to_owned(),
-+                    format!("Training runs only while Walk In is open. {kept}"),
++                    if self.importing.is_some() {
++                        // The video is still being read and placed; nothing of the scan is kept yet.
++                        "The scan in progress will stop.".to_owned()
++                    } else {
++                        format!("The scan in progress will stop. Training runs only while Walk In is open. {kept}")
++                    },
 +                    "Stop and leave",
 +                    true,
 +                ),
@@ -3757,7 +3826,22 @@ index 0000000..bc79e07
 +        self.aim_pending = false;
 +        let pivot = process.model_local_to_world().transform_point3(local);
 +        let camera = process.current_camera();
-+        let distance = camera.position.distance(pivot);
++        // The video's camera stood close to what it filmed, so from where it stood the object fills the screen.
++        // The first time Orbit aims at a scan it steps back along the line of sight until it is this many times as
++        // far from the pivot, which brings the whole object and some of what is around it into view. Later aims
++        // step back to that distance again, or keep the camera where it is when it is farther, so switching
++        // between Walk and Orbit never keeps moving it away.
++        const ORBIT_BACK_OFF: f32 = 1.6;
++        let id = self.showing.clone().unwrap_or_default();
++        let here = camera.position.distance(pivot);
++        let distance = match &self.orbit_distance {
++            Some((orbit_id, distance)) if *orbit_id == id => distance.max(here),
++            _ => {
++                let distance = here * ORBIT_BACK_OFF;
++                self.orbit_distance = Some((id, distance));
++                distance
++            }
++        };
 +        // Turn only as far as needed to face the pivot, keeping the camera's own roll: the model's up is the
 +        // video's first frame, not gravity, so levelling to it would tilt the view.
 +        let Some(towards) = (pivot - camera.position).try_normalize() else { return };
@@ -3770,6 +3854,7 @@ index 0000000..bc79e07
 +        process.set_cam_focus_distance(distance);
 +        let mut to = camera.clone();
 +        to.rotation = rotation;
++        to.position = pivot - towards * distance;
 +        self.fly = Some(Fly { started: now, from: camera.position, from_rotation: camera.rotation, to });
 +    }
 +

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace walkin {
 
@@ -30,6 +31,16 @@ struct Settings {
   double ba_global_ratio = 1.3;
   int ba_global_refinements = 2;
   bool ba_skip_redundant = true;
+  // Incremental mapper in two passes: first every keyframe_step-th frame (and the last), then the rest added to
+  // that model with one global bundle adjustment at the end. 0 or 1 maps every frame in one pass. On the S24 Ultra,
+  // from the same matches, 3 cut the mapping of the 300 backpack frames from 358 s to 253 s (median of two, phone
+  // warm) and of the room video from 56 s to 48 s, placing the same frames; the backpack's cameras stayed within
+  // 0.024 degrees in rotation and 0.04% in position of the one-pass model. Every frame is still matched and
+  // trained on.
+  int keyframe_step = 3;
+  // For measuring the mapping alone: keep workspace/database.db from an earlier run of the same frames and skip
+  // feature extraction and matching.
+  bool reuse_database = false;
   // Log COLMAP's messages to standard error.
   bool verbose = false;
   // Worker threads; -1 uses every core.
@@ -48,6 +59,9 @@ struct Result {
   double features_seconds = 0;
   double matching_seconds = 0;
   double mapping_seconds = 0;
+  // With keyframe_step, the two passes of mapping_seconds: the keyframes, then the rest of the frames.
+  double keyframe_seconds = 0;
+  double rest_seconds = 0;
   double undistortion_seconds = 0;
   // Empty on success.
   std::string error;
@@ -65,5 +79,8 @@ Result Reconstruct(const std::string& frames_dir,
                    const std::string& progress_file,
                    double progress_from,
                    double progress_to);
+
+// The keyframes of Settings::keyframe_step: every step-th of names (in video order), and the last.
+std::vector<std::string> Keyframes(const std::vector<std::string>& names, int step);
 
 }  // namespace walkin
