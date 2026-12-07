@@ -444,7 +444,9 @@ Result Reconstruct(const std::string& frames_dir,
         auto options = std::make_shared<colmap::IncrementalPipelineOptions>();
         options->num_threads = OrDefault(settings.mapper_threads, settings.threads);
         options->image_path = frames_dir;
-        options->ba_max_num_images_direct_dense_cpu_solver = settings.ba_dense_max_images;
+        if (settings.ba_dense_max_images >= 0) {
+          options->ba_max_num_images_direct_dense_cpu_solver = settings.ba_dense_max_images;
+        }
         options->ba_global_frames_ratio = settings.ba_global_ratio;
         options->ba_global_points_ratio = settings.ba_global_ratio;
         options->ba_global_max_refinements = settings.ba_global_refinements;

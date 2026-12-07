@@ -62,9 +62,10 @@ final class VideoDataset {
             + "around the room rather than turning on the spot.";
     /**
      * How the video is read, for comparing on a phone: {@code adb shell setprop debug.walkin.decoder <value>} with
-     * {@code mediacodec} (Android's MediaCodec directly, see MediaCodecFrames, then FFmpeg if that fails),
-     * {@code ffmpeg} (FFmpeg through MediaCodec, then in software; the default) or {@code software} (FFmpeg in
-     * software only). Read at each import.
+     * {@code mediacodec} (Android's MediaCodec directly, see MediaCodecFrames, then FFmpeg if that fails; the
+     * default), {@code ffmpeg} (FFmpeg through MediaCodec, then in software) or {@code software} (FFmpeg in software
+     * only). Read at each import. On the HUAWEI P60 MediaCodec read the backpack video in 30.0 s, FFmpeg through
+     * MediaCodec in 39.8 s and FFmpeg in software in 91.7 s, with the same camera poses.
      */
     static final String DECODER_PROPERTY = "debug.walkin.decoder";
     /**
@@ -77,13 +78,13 @@ final class VideoDataset {
     enum Decoder {
         MEDIACODEC, FFMPEG, SOFTWARE;
 
-        /** The decoder a property value names; anything else is the default, FFMPEG. */
+        /** The decoder a property value names; anything else is the default, MEDIACODEC. */
         static Decoder parse(String value) {
-            if (value == null) return FFMPEG;
+            if (value == null) return MEDIACODEC;
             switch (value.trim().toLowerCase(Locale.US)) {
-                case "mediacodec": return MEDIACODEC;
+                case "ffmpeg": return FFMPEG;
                 case "software": return SOFTWARE;
-                default: return FFMPEG;
+                default: return MEDIACODEC;
             }
         }
     }

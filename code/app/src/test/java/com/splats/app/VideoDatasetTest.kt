@@ -85,14 +85,14 @@ class VideoDatasetTest {
     }
 
     @Test
-    fun theDecoderPropertyPicksTheDecoderAndDefaultsToFfmpeg() {
+    fun theDecoderPropertyPicksTheDecoderAndDefaultsToMediaCodec() {
         assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse("mediacodec"))
-        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse(" MediaCodec\n"))
+        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse(" FFmpeg\n"))
         assertEquals(VideoDataset.Decoder.SOFTWARE, VideoDataset.Decoder.parse("software"))
         assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse("ffmpeg"))
-        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse(""))
-        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse(null))
-        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse("hardware"))
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse(""))
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse(null))
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse("hardware"))
     }
 
     @Test

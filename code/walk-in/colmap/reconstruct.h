@@ -62,10 +62,15 @@ struct Settings {
   int match_batch = 1;
   // Frames whose features (and descriptor index) the matcher keeps in memory; -1 uses COLMAP's 5 * max(overlap,
   // loop_images), which is fewer than the 129 frames a quadratic overlap of 8 spans, so indexes are built again.
+  // On the HUAWEI P60, 300 cut the backpack video's loop pairs from 21-31 s to 13-14 s, but the loop pairs found
+  // changed slightly, and the room video (IMG_8726) went wrong (fewer points or a focal length near 1000 instead of
+  // 806) in 6 of 11 runs with it against 2 of 10 without, so COLMAP's is kept.
   int match_cache = -1;
   // Bundle adjustments of at most this many frames use Ceres' dense Schur solver, larger ones its sparse Schur solver
-  // (Eigen's sparse Cholesky, as Ceres is built without SuiteSparse); -1 keeps COLMAP's 50.
-  int ba_dense_max_images = -1;
+  // (Eigen's sparse Cholesky, as Ceres is built without SuiteSparse); -1 keeps COLMAP's 50. Both solve the same
+  // system; 400 covers every frame Walk In keeps. On the P60 dense mapped the backpack video 15% faster than sparse
+  // for every adjustment, and the room video went wrong in 4 of 11 runs with it, as in 4 of 10 without.
+  int ba_dense_max_images = 400;
   // Local bundle adjustment of the second mapping pass (keyframe_step > 1): the frames adjusted around each new one
   // (COLMAP: 6), the Ceres iterations (25) and the refinements (2); -1 keeps COLMAP's.
   int rest_local_ba_images = -1;
