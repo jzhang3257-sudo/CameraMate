@@ -50,6 +50,29 @@ class VideoDatasetTest {
     }
 
     @Test
+    fun framesAreConvertedToAtMostNineSixtyPixelsWithEvenSides() {
+        assertEquals(listOf(960, 540), VideoDataset.savedSize(3840, 2160).toList())
+        assertEquals(listOf(960, 540), VideoDataset.savedSize(1920, 1080).toList())
+        // Portrait as recorded, and a size that rounds to odd numbers.
+        assertEquals(listOf(540, 960), VideoDataset.savedSize(1080, 1920).toList())
+        assertEquals(listOf(960, 538), VideoDataset.savedSize(1281, 719).toList())
+        // Smaller videos keep their size, made even.
+        assertEquals(listOf(640, 480), VideoDataset.savedSize(640, 480).toList())
+        assertEquals(listOf(638, 478), VideoDataset.savedSize(639, 479).toList())
+    }
+
+    @Test
+    fun theDecoderPropertyPicksTheDecoderAndDefaultsToFfmpeg() {
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse("mediacodec"))
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse(" MediaCodec\n"))
+        assertEquals(VideoDataset.Decoder.SOFTWARE, VideoDataset.Decoder.parse("software"))
+        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse("ffmpeg"))
+        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse(""))
+        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse(null))
+        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse("hardware"))
+    }
+
+    @Test
     fun frameNamesSortInVideoOrder() {
         val names = listOf(0, 9, 10, 99, 100, 1234).map(VideoDataset::frameName)
         assertEquals(names, names.sorted())
