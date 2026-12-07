@@ -36,11 +36,12 @@ extern "C" JNIEXPORT jintArray JNICALL Java_com_splats_app_VideoDataset_reconstr
   __android_log_print(ANDROID_LOG_INFO, "WalkInColmap",
                       "frames=%d registered=%d models=%d points=%d reprojection=%.3f px track=%.2f camera=%s "
                       "features=%.1fs matching=%.1fs mapping=%.1fs (keyframes=%.1fs rest=%.1fs) "
-                      "undistortion=%.1fs%s%s",
+                      "undistortion=%.1fs%s%s | %s",
                       result.frames, result.registered, result.models, result.points, result.reprojection_error,
                       result.track_length, result.camera.c_str(), result.features_seconds, result.matching_seconds,
                       result.mapping_seconds, result.keyframe_seconds, result.rest_seconds,
-                      result.undistortion_seconds, result.error.empty() ? "" : " error=", result.error.c_str());
+                      result.undistortion_seconds, result.error.empty() ? "" : " error=", result.error.c_str(),
+                      walkin::TimingDetails(result).c_str());
   if (!result.error.empty()) {
     env->ThrowNew(env->FindClass("java/io/IOException"), result.error.c_str());
     return nullptr;

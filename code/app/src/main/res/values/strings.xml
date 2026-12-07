@@ -380,4 +380,34 @@
     <string name="leave_unsaved_open">Open photo</string>
     <string name="leave_unsaved_leave">Leave</string>
     <string name="open_last_photo">Open your last photo</string>
+    <!-- T-39: video recording in the camera and Walk In's scan mode. -->
+    <string name="capture_mode_photo">Photo</string>
+    <string name="capture_mode_video">Video</string>
+    <string name="capture_mode_description">Shooting %1$s. Tap to switch between photo and video.</string>
+    <string name="record_start">Start recording</string>
+    <string name="record_stop">Stop recording</string>
+    <string name="video_ready_status">Video. Tap the red button to record.</string>
+    <string name="video_recording_status">Recording. Tap the button again to stop.</string>
+    <string name="video_saved">Video saved to Photos in Movies/CameraMate.</string>
+    <string name="video_saved_notice">Saved to Gallery · Movies/CameraMate</string>
+    <string name="video_open">Open</string>
+    <string name="video_open_description">Open the video just recorded</string>
+    <string name="video_open_failed">No app here can play the video. It is in Movies/CameraMate.</string>
+    <string name="video_failed">Couldn\'t save the video. Try again.</string>
+    <string name="video_no_sound">Recording without sound: microphone access is off.</string>
+    <string name="scan_title">Scan for Walk In</string>
+    <string name="video_torch_on">Torch on</string>
+    <string name="video_torch_off">Torch off</string>
+    <string name="scan_hint">Walk slowly through the space and keep the phone upright. Don\'t turn on the spot.\nThis video is only used for the 3D scan and is not saved to the Gallery.</string>
+    <string name="scan_too_fast">Turning too fast. Slow down.</string>
+    <string name="scan_timer">%1$s / %2$s</string>
+    <string name="scan_cancel">Cancel</string>
+    <string name="scan_discard_title">Discard this recording?</string>
+    <string name="scan_discard_message">The video is deleted and nothing is imported.</string>
+    <string name="scan_discard">Discard</string>
+    <string name="scan_keep_recording">Keep recording</string>
+    <string name="scan_too_short">Too short for a scan. Record at least 3 seconds.</string>
+    <string name="scan_failed">The recording failed. Try again.</string>
+    <string name="scan_ready_status">Scan: back camera, 1080p, 30 fps, no sound. Up to 2 minutes.</string>
+    <string name="walk_in_record_error">Could not open the recorded scan.</string>
 </resources>

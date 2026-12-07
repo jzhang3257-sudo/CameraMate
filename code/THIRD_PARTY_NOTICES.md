@@ -94,6 +94,10 @@ The downloaded reference repositories are development-only and excluded from the
 - FFmpeg: the preset's LGPL build (not the `ffmpeg-gpl` variant), LGPL-2.1-or-later, https://ffmpeg.org/legal.html. Its libraries are bundled unmodified as separate shared libraries.
 - Only JavaCV's `FFmpegFrameGrabber` is used, to decode camera videos the device's decoders refuse.
 
+## Ubuntu font
+- File: `Ubuntu-Light.ttf`, egui's default font (`epaint_default_fonts`, already part of the Walk In native library), copied to `app/src/main/res/font/walk_in_ubuntu_light.ttf` so scan mode's Android views use Walk In's font.
+- License: Ubuntu Font Licence 1.0, copyright Canonical Ltd; the text ships in `app/src/main/assets/fonts/UBUNTU-FONT-LICENCE.txt`.
+
 ## GameActivity
 - Artifact: `androidx.games:games-activity:2.0.2` from Google's Maven repository.
 - License: Apache-2.0; see licenses/Apache-2.0.txt. Copyright The Android Open Source Project.

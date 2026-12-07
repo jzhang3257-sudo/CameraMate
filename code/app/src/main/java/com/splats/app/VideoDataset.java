@@ -1,5 +1,6 @@
 package com.splats.app;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.media.MediaMetadataRetriever;
 
@@ -59,6 +60,34 @@ final class VideoDataset {
     private static final float PLACED_END = 0.95f;
     static final String LOST_MESSAGE = "Could not follow the camera through this video. Film slowly, moving "
             + "around the room rather than turning on the spot.";
+    /**
+     * How the video is read, for comparing on a phone: {@code adb shell setprop debug.walkin.decoder <value>} with
+     * {@code mediacodec} (Android's MediaCodec directly, see MediaCodecFrames, then FFmpeg if that fails; the
+     * default), {@code ffmpeg} (FFmpeg through MediaCodec, then in software) or {@code software} (FFmpeg in software
+     * only). Read at each import. On the HUAWEI P60 MediaCodec read the backpack video in 30.0 s, FFmpeg through
+     * MediaCodec in 39.8 s and FFmpeg in software in 91.7 s, with the same camera poses.
+     */
+    static final String DECODER_PROPERTY = "debug.walkin.decoder";
+    /**
+     * Set to 1 to keep a copy of the frames of each import in the app's external files, under
+     * {@code walkin-frames/<time>-<decoder>/}, for comparing decoders.
+     */
+    static final String KEEP_FRAMES_PROPERTY = "debug.walkin.keep_frames";
+
+    /** The ways of reading a video; see [DECODER_PROPERTY]. */
+    enum Decoder {
+        MEDIACODEC, FFMPEG, SOFTWARE;
+
+        /** The decoder a property value names; anything else is the default, MEDIACODEC. */
+        static Decoder parse(String value) {
+            if (value == null) return MEDIACODEC;
+            switch (value.trim().toLowerCase(Locale.US)) {
+                case "ffmpeg": return FFMPEG;
+                case "software": return SOFTWARE;
+                default: return MEDIACODEC;
+            }
+        }
+    }
 
     static {
         // JavaCPP refuses native allocations once the process's resident memory passes four times the Java
@@ -82,9 +111,11 @@ final class VideoDataset {
         Progress progress = new Progress(new File(outDir, "progress.txt"));
         try {
             long decodeStart = System.nanoTime();
-            int count = decode(videoPath, frames, progress);
-            android.util.Log.i("WalkIn", String.format(Locale.US, "Decoded %d frames in %.1f s", count,
-                    (System.nanoTime() - decodeStart) / 1e9));
+            Decoder decoder = Decoder.parse(systemProperty(DECODER_PROPERTY));
+            int count = decode(videoPath, frames, progress, decoder);
+            android.util.Log.i("WalkIn", String.format(Locale.US, "Decoded %d frames in %.1f s (%s)", count,
+                    (System.nanoTime() - decodeStart) / 1e9, decoder));
+            if ("1".equals(systemProperty(KEEP_FRAMES_PROPERTY))) keepFrames(context, frames, decoder);
             if (count < MIN_PLACED) throw new IOException(LOST_MESSAGE);
             int[] placed;
             try {
@@ -142,6 +173,37 @@ final class VideoDataset {
         if (!part.renameTo(file)) throw new IOException("Cannot write " + file);
     }
 
+    /** An Android system property, or "" when it is unset or cannot be read. */
+    @SuppressLint("PrivateApi") // android.os.SystemProperties: the one way to read a debug.* property set with adb.
+    static String systemProperty(String key) {
+        try {
+            Method get = Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class);
+            Object value = get.invoke(null, key, "");
+            return value != null ? value.toString() : "";
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            return "";
+        }
+    }
+
+    /** Copies the frames to the app's external files, for comparing decoders (see [KEEP_FRAMES_PROPERTY]). */
+    private static void keepFrames(Context context, File frames, Decoder decoder) {
+        File root = context != null ? context.getExternalFilesDir(null) : null;
+        File[] files = frames.listFiles(File::isFile);
+        if (root == null || files == null) return;
+        File copy = new File(root, String.format(Locale.US, "walkin-frames/%tY%<tm%<td-%<tH%<tM%<tS-%s",
+                System.currentTimeMillis(), decoder.name().toLowerCase(Locale.US)));
+        try {
+            for (File file : files) {
+                try (InputStream in = new FileInputStream(file)) {
+                    copyAtomically(in, new File(copy, file.getName()));
+                }
+            }
+            android.util.Log.i("WalkIn", "Kept " + files.length + " frames in " + copy);
+        } catch (IOException error) {
+            android.util.Log.w("WalkIn", "Could not keep the frames", error);
+        }
+    }
+
     /** Loads the COLMAP library once, with a clear message when this build lacks it. */
     private static final class Colmap {
         private static boolean loaded;
@@ -171,15 +233,36 @@ final class VideoDataset {
     }
 
     /**
-     * Decodes [path] with FFmpeg and saves about one frame every [frameStepUs] into [frames], named in order.
-     * FFmpeg reads camera videos the same way on every device, including 10-bit HDR and Dolby Vision HEVC from an
-     * iPhone, which many Android decoders and the emulator's refuse. Returns the number of frames saved.
+     * The size frames are converted to before they are rotated and saved: [SAVE_SIDE] on the long side at most, each
+     * side rounded to an even number of pixels.
      */
-    private static int decode(String path, File frames, Progress progress) throws IOException {
-        String decoder = hardwareDecoder(path);
+    static int[] savedSize(int width, int height) {
+        double scale = Math.min(1.0, SAVE_SIDE / (double) Math.max(width, height));
+        return new int[] {(int) Math.round(width * scale) & ~1, (int) Math.round(height * scale) & ~1};
+    }
+
+    /**
+     * Decodes [path] and saves about one frame every [frameStepUs] into [frames], named in order, the way [choice]
+     * says. FFmpeg reads camera videos the same way on every device, including 10-bit HDR and Dolby Vision HEVC from
+     * an iPhone, which many Android decoders and the emulator's refuse, so it stays the fallback. Returns the number
+     * of frames saved.
+     */
+    private static int decode(String path, File frames, Progress progress, Decoder choice) throws IOException {
+        if (choice == Decoder.MEDIACODEC) {
+            try {
+                int count = decodeWithMediaCodec(path, frames, progress);
+                if (count > 0) return count;
+                android.util.Log.w("WalkIn", "MediaCodec gave no frames; decoding with FFmpeg");
+            } catch (IOException | RuntimeException error) {
+                android.util.Log.w("WalkIn", "MediaCodec failed; decoding with FFmpeg", error);
+            }
+            File[] saved = frames.listFiles();
+            if (saved != null) for (File file : saved) deleteTree(file);
+        }
+        String decoder = choice == Decoder.SOFTWARE ? null : hardwareDecoder(path);
         if (decoder != null) {
             try {
-                int count = decode(path, frames, progress, decoder);
+                int count = decodeWithFfmpeg(path, frames, progress, decoder);
                 if (count > 0) return count;
                 android.util.Log.w("WalkIn", decoder + " gave no frames; decoding in software");
             } catch (IOException | RuntimeException error) {
@@ -188,7 +271,45 @@ final class VideoDataset {
             File[] saved = frames.listFiles();
             if (saved != null) for (File file : saved) deleteTree(file);
         }
-        return decode(path, frames, progress, null);
+        return decodeWithFfmpeg(path, frames, progress, null);
+    }
+
+    /**
+     * Decodes [path] with Android's MediaCodec directly (MediaCodecFrames) and saves the frames as the FFmpeg path
+     * does: the same frames kept, the same size, rotation and names.
+     */
+    private static int decodeWithMediaCodec(String path, File frames, Progress progress) throws IOException {
+        int rotation = rotation(path);
+        int[] count = {0};
+        String decoder = MediaCodecFrames.decode(path, new MediaCodecFrames.Frames() {
+            private FrameSampler sampler;
+            private long durationUs;
+
+            @Override
+            public void begin(long durationUs) {
+                this.durationUs = durationUs;
+                sampler = new FrameSampler(frameStepUs(durationUs));
+            }
+
+            @Override
+            public boolean keep(long timestampUs) {
+                return sampler.keep(timestampUs);
+            }
+
+            @Override
+            public boolean accept(Mat bgr, long timestampUs) {
+                rotate(bgr, rotation);
+                save(bgr, new File(frames, frameName(count[0]++)));
+                if (durationUs > 0) {
+                    double done = Math.min(1.0, timestampUs / (double) durationUs);
+                    progress.set(String.format(Locale.US, "Reading the video · %d frames", count[0]),
+                            DECODED_END * done);
+                }
+                return count[0] < MAX_FRAMES;
+            }
+        });
+        android.util.Log.i("WalkIn", "Decoder: MediaCodec " + decoder);
+        return count[0];
     }
 
     /**
@@ -237,7 +358,9 @@ final class VideoDataset {
 
     private static boolean javaVmGiven;
 
-    private static int decode(String path, File frames, Progress progress, String decoder) throws IOException {
+    /** Decodes [path] with FFmpeg, through [decoder] or in software when it is null, and saves the frames. */
+    private static int decodeWithFfmpeg(String path, File frames, Progress progress, String decoder)
+            throws IOException {
         int rotation = rotation(path);
         FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(path);
         int count = 0;
@@ -268,9 +391,9 @@ final class VideoDataset {
                 }
             }
             // Frames are saved at SAVE_SIDE at most; scaling while converting saves work.
-            double scale = Math.min(1.0, SAVE_SIDE / (double) Math.max(sourceWidth, sourceHeight));
-            grabber.setImageWidth((int) Math.round(sourceWidth * scale) & ~1);
-            grabber.setImageHeight((int) Math.round(sourceHeight * scale) & ~1);
+            int[] size = savedSize(sourceWidth, sourceHeight);
+            grabber.setImageWidth(size[0]);
+            grabber.setImageHeight(size[1]);
             long durationUs = grabber.getLengthInTime();
             FrameSampler sampler = new FrameSampler(frameStepUs(durationUs));
             Method convert = IMAGE_CONVERSION;
@@ -335,20 +458,31 @@ final class VideoDataset {
     }
 
     /**
-     * Picks the frames to keep from their timestamps, in decoding order: the first, then each frame at least 90% of
-     * [stepUs] after the last one kept, so a frame a little early still counts as the next one.
+     * Picks the frames to keep from their timestamps, in decoding order: the first, then the first frame in each later
+     * slot of [stepUs], counted from the first frame. A frame up to 10% of a step early still fills its slot. The
+     * slots are counted from the start rather than from the last kept frame, so frames do not drift closer than the
+     * step and [MAX_FRAMES] of them reach the end of a long video.
      */
     static final class FrameSampler {
         private final long stepUs;
+        private final long earlyUs;
+        private boolean started;
         private long nextUs;
 
         FrameSampler(long stepUs) {
             this.stepUs = stepUs;
+            this.earlyUs = stepUs / 10;
         }
 
         boolean keep(long timestampUs) {
-            if (timestampUs < nextUs) return false;
-            nextUs = timestampUs + stepUs * 9 / 10;
+            if (!started) {
+                started = true;
+                nextUs = timestampUs + stepUs;
+                return true;
+            }
+            if (timestampUs < nextUs - earlyUs) return false;
+            // Skip the slots a gap in the video left empty, so the frames after it are not kept in a burst.
+            while (nextUs - earlyUs <= timestampUs) nextUs += stepUs;
             return true;
         }
     }

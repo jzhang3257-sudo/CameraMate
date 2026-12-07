@@ -45,8 +45,54 @@ class VideoDatasetTest {
         // Variable frame rate: the next frame lands 10% early and is kept; one in between is not.
         assertFalse(sampler.keep(100_000L))
         assertTrue(sampler.keep(180_000L))
-        assertFalse(sampler.keep(359_000L))
-        assertTrue(sampler.keep(360_000L))
+        // The slot after it still starts at 400 ms, not 200 ms after the early frame.
+        assertFalse(sampler.keep(360_000L))
+        assertTrue(sampler.keep(380_000L))
+    }
+
+    @Test
+    fun aGapInTheVideoKeepsOneFrameAndMovesOn() {
+        val sampler = VideoDataset.FrameSampler(200_000L)
+        assertTrue(sampler.keep(0L))
+        // Nothing between 0 and 1 s: the first frame after the gap is kept, the next one is not.
+        assertTrue(sampler.keep(1_000_000L))
+        assertFalse(sampler.keep(1_033_333L))
+        assertTrue(sampler.keep(1_200_000L))
+    }
+
+    @Test
+    fun aLongVideoKeepsFramesUpToItsEnd() {
+        // The room video: 142.38 s at 30 fps. Keeping a frame 90% of a step after the last one kept every 13th frame
+        // (433 ms), so the 300 frames ran out at 129.6 s.
+        val durationUs = 142_380_000L
+        val sampler = VideoDataset.FrameSampler(VideoDataset.frameStepUs(durationUs))
+        val kept = (0 until 4271).map { it * 1_000_000L / 30 }.filter { sampler.keep(it) }
+        assertTrue(kept.size >= VideoDataset.MAX_FRAMES)
+        assertTrue(kept[VideoDataset.MAX_FRAMES - 1] > 141_000_000L)
+        assertTrue(kept.zipWithNext { a, b -> b - a }.all { it >= 433_333L })
+    }
+
+    @Test
+    fun framesAreConvertedToAtMostNineSixtyPixelsWithEvenSides() {
+        assertEquals(listOf(960, 540), VideoDataset.savedSize(3840, 2160).toList())
+        assertEquals(listOf(960, 540), VideoDataset.savedSize(1920, 1080).toList())
+        // Portrait as recorded, and a size that rounds to odd numbers.
+        assertEquals(listOf(540, 960), VideoDataset.savedSize(1080, 1920).toList())
+        assertEquals(listOf(960, 538), VideoDataset.savedSize(1281, 719).toList())
+        // Smaller videos keep their size, made even.
+        assertEquals(listOf(640, 480), VideoDataset.savedSize(640, 480).toList())
+        assertEquals(listOf(638, 478), VideoDataset.savedSize(639, 479).toList())
+    }
+
+    @Test
+    fun theDecoderPropertyPicksTheDecoderAndDefaultsToMediaCodec() {
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse("mediacodec"))
+        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse(" FFmpeg\n"))
+        assertEquals(VideoDataset.Decoder.SOFTWARE, VideoDataset.Decoder.parse("software"))
+        assertEquals(VideoDataset.Decoder.FFMPEG, VideoDataset.Decoder.parse("ffmpeg"))
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse(""))
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse(null))
+        assertEquals(VideoDataset.Decoder.MEDIACODEC, VideoDataset.Decoder.parse("hardware"))
     }
 
     @Test

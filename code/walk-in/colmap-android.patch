@@ -72,6 +72,387 @@ index e26d5e9..779aba7 100644
  
  # Ceres and glog expose gflags::gflags in their interface dependencies, but gflags
  # only defines the namespaced target when GFLAGS_USE_TARGET_NAMESPACE is ON. Bridge
+diff --git a/src/colmap/controllers/feature_matching_utils.cc b/src/colmap/controllers/feature_matching_utils.cc
+index 1166ab7..0066424 100644
+--- a/src/colmap/controllers/feature_matching_utils.cc
++++ b/src/colmap/controllers/feature_matching_utils.cc
+@@ -40,7 +40,40 @@
+ #include <cuda_runtime.h>
+ #endif
+ 
++#include <atomic>
++#include <chrono>
++#include <optional>
++
+ namespace colmap {
++namespace {
++
++std::atomic<int64_t> matching_nanoseconds{0};
++std::atomic<int64_t> verification_nanoseconds{0};
++
++// Adds the time from its construction to its destruction to a sum.
++class ScopedWorkerTime {
++ public:
++  explicit ScopedWorkerTime(std::atomic<int64_t>* sum)
++      : sum_(sum), start_(std::chrono::steady_clock::now()) {}
++  ~ScopedWorkerTime() {
++    sum_->fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
++                        std::chrono::steady_clock::now() - start_)
++                        .count());
++  }
++
++ private:
++  std::atomic<int64_t>* sum_;
++  std::chrono::steady_clock::time_point start_;
++};
++
++}  // namespace
++
++FeatureMatcherWorkerSeconds TakeFeatureMatcherWorkerSeconds() {
++  FeatureMatcherWorkerSeconds seconds;
++  seconds.matching = matching_nanoseconds.exchange(0) * 1e-9;
++  seconds.verification = verification_nanoseconds.exchange(0) * 1e-9;
++  return seconds;
++}
+ 
+ FeatureMatcherWorker::FeatureMatcherWorker(
+     const FeatureMatchingOptions& matching_options,
+@@ -124,6 +157,7 @@ void FeatureMatcherWorker::Run() {
+       const auto& camera2 =
+           cache_->GetCamera(cache_->GetImage(data.image_id2).CameraId());
+ 
++      std::optional<ScopedWorkerTime> time(std::in_place, &matching_nanoseconds);
+       if (matching_options_.guided_matching) {
+         matcher->MatchGuided(
+             geometry_options_.ransac_options.max_error,
+@@ -160,6 +194,7 @@ void FeatureMatcherWorker::Run() {
+             },
+             &data.matches);
+       }
++      time.reset();
+ 
+       THROW_CHECK(output_queue_->Push(std::move(data)));
+     }
+@@ -207,6 +242,8 @@ class VerifierWorker : public Thread {
+           continue;
+         }
+ 
++        std::optional<ScopedWorkerTime> time(std::in_place,
++                                             &verification_nanoseconds);
+         const auto& camera1 =
+             cache_->GetCamera(cache_->GetImage(data.image_id1).CameraId());
+         const auto& camera2 =
+@@ -233,6 +270,7 @@ class VerifierWorker : public Thread {
+           data.two_view_geometry = EstimateTwoViewGeometry(
+               camera1, points1, camera2, points2, data.matches, options_);
+         }
++        time.reset();
+ 
+         THROW_CHECK(output_queue_->Push(std::move(data)));
+       }
+diff --git a/src/colmap/controllers/feature_matching_utils.h b/src/colmap/controllers/feature_matching_utils.h
+index a4386b6..f9ca475 100644
+--- a/src/colmap/controllers/feature_matching_utils.h
++++ b/src/colmap/controllers/feature_matching_utils.h
+@@ -47,6 +47,15 @@ struct FeatureMatcherData {
+   TwoViewGeometry two_view_geometry;
+ };
+ 
++// Walk In (Android): the time the matcher and verifier workers spent on image
++// pairs since the last call, summed over the workers (core-seconds). Both kinds
++// of worker run at the same time, so only these sums split their cost.
++struct FeatureMatcherWorkerSeconds {
++  double matching = 0;
++  double verification = 0;
++};
++FeatureMatcherWorkerSeconds TakeFeatureMatcherWorkerSeconds();
++
+ class FeatureMatcherWorker : public Thread {
+  public:
+   using Input = FeatureMatcherData;
+diff --git a/src/colmap/controllers/incremental_pipeline.cc b/src/colmap/controllers/incremental_pipeline.cc
+index 38051ac..e797dfb 100644
+--- a/src/colmap/controllers/incremental_pipeline.cc
++++ b/src/colmap/controllers/incremental_pipeline.cc
+@@ -37,6 +37,8 @@
+ #include "colmap/util/hash_containers.h"
+ #include "colmap/util/timer.h"
+ 
++#include <optional>
++
+ namespace colmap {
+ namespace {
+ 
+@@ -47,6 +49,29 @@ namespace {
+ constexpr int kDefaultCeresLocalMaxNumIterations = 25;
+ constexpr int kDefaultCeresGlobalMaxNumIterations = 50;
+ 
++// Walk In (Android): adds the wall time from its construction to its
++// destruction to a sum of seconds.
++class ScopedSeconds {
++ public:
++  explicit ScopedSeconds(double* sum) : sum_(sum) { timer_.Start(); }
++  ~ScopedSeconds() { *sum_ += timer_.ElapsedSeconds(); }
++
++ private:
++  double* sum_;
++  Timer timer_;
++};
++
++void SetDirectDenseSolverLimit(const IncrementalPipelineOptions& options,
++                               BundleAdjustmentOptions& ba_options) {
++  const int limit = options.ba_max_num_images_direct_dense_cpu_solver;
++  if (limit < 0 || !ba_options.ceres) {
++    return;
++  }
++  ba_options.ceres->max_num_images_direct_dense_cpu_solver = limit;
++  ba_options.ceres->max_num_images_direct_sparse_cpu_solver = std::max(
++      ba_options.ceres->max_num_images_direct_sparse_cpu_solver, limit + 1);
++}
++
+ void CustomizeIncrementalPipelineOptions(const DatabaseCache& database_cache,
+                                          IncrementalPipelineOptions& options) {
+   // If the total number of images is small then do not enforce the
+@@ -84,7 +109,10 @@ DatabaseCache::Options CreateDatabaseCacheOptions(
+ void IterativeGlobalRefinement(const IncrementalPipelineOptions& options,
+                                const IncrementalMapper::Options& mapper_options,
+                                IncrementalMapper& mapper,
+-                               std::function<bool()> check_if_stopped) {
++                               std::function<bool()> check_if_stopped,
++                               IncrementalPipeline::PhaseSeconds& phases) {
++  Timer timer;
++  timer.Start();
+   LOG(INFO) << "Retriangulation and Global bundle adjustment";
+   BundleAdjustmentOptions ba_options = options.GlobalBundleAdjustment();
+   ba_options.check_if_stopped = std::move(check_if_stopped);
+@@ -96,6 +124,9 @@ void IterativeGlobalRefinement(const IncrementalPipelineOptions& options,
+   if (!ba_options.check_if_stopped || !ba_options.check_if_stopped()) {
+     mapper.FilterFrames(mapper_options);
+   }
++  phases.last_global_refinement = timer.ElapsedSeconds();
++  phases.global_refinement += phases.last_global_refinement;
++  ++phases.num_global_refinements;
+ }
+ 
+ void ExtractColors(const std::filesystem::path& image_path,
+@@ -235,6 +266,7 @@ BundleAdjustmentOptions IncrementalPipelineOptions::LocalBundleAdjustment()
+     }
+     options.caspar->gpu_index = ba_gpu_index;
+   }
++  SetDirectDenseSolverLimit(*this, options);
+   return options;
+ }
+ 
+@@ -283,6 +315,7 @@ BundleAdjustmentOptions IncrementalPipelineOptions::GlobalBundleAdjustment()
+     }
+     options.caspar->gpu_index = ba_gpu_index;
+   }
++  SetDirectDenseSolverLimit(*this, options);
+   return options;
+ }
+ 
+@@ -569,8 +602,10 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+   ////////////////////////////////////////////////////////////////////////////
+ 
+   if (reconstruction->NumRegFrames() == 0) {
++    std::optional<ScopedSeconds> time(std::in_place, &phases_.initialization);
+     const Status init_status = IncrementalPipeline::InitializeReconstruction(
+         mapper, mapper_options, *reconstruction);
++    time.reset();
+     if (init_status != Status::SUCCESS) {
+       return init_status;
+     }
+@@ -611,8 +646,11 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+     // first, and if that fails, try (less reliable) structure-less
+     // registration.
+     for (const bool structure_less : structure_less_flags) {
++      std::optional<ScopedSeconds> find_time(std::in_place,
++                                             &phases_.find_next);
+       const std::vector<image_t> next_images = mapper.FindNextImages(
+           mapper_options, /*structure_less=*/structure_less);
++      find_time.reset();
+ 
+       for (size_t reg_trial = 0; reg_trial < next_images.size(); ++reg_trial) {
+         next_image_id = next_images[reg_trial];
+@@ -625,6 +663,7 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+             mapper.ObservationManager().NumVisiblePoints3D(next_image_id),
+             mapper.ObservationManager().NumObservations(next_image_id));
+ 
++        ScopedSeconds register_time(&phases_.register_next);
+         if (structure_less) {
+           LOG(INFO) << StringPrintf(
+               "Registering image with structure-less fallback");
+@@ -663,17 +702,26 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+ 
+     if (reg_next_success) {
+       const Image& image = reconstruction->Image(next_image_id);
+-      for (const data_t& data_id : image.FramePtr()->ImageIds()) {
+-        mapper.TriangulateImage(options_->Triangulation(), data_id.id);
++      {
++        ScopedSeconds time(&phases_.triangulate);
++        for (const data_t& data_id : image.FramePtr()->ImageIds()) {
++          mapper.TriangulateImage(options_->Triangulation(), data_id.id);
++        }
++      }
++      {
++        ScopedSeconds time(&phases_.local_refinement);
++        ++phases_.num_local_refinements;
++        BundleAdjustmentOptions ba_options =
++            options_->LocalBundleAdjustment();
++        ba_options.check_if_stopped = [this]() { return CheckIfStopped(); };
++        mapper.IterativeLocalRefinement(
++            options_->ba_local_max_refinements,
++            options_->ba_local_max_refinement_change,
++            mapper_options,
++            ba_options,
++            options_->Triangulation(),
++            next_image_id);
+       }
+-      BundleAdjustmentOptions ba_options = options_->LocalBundleAdjustment();
+-      ba_options.check_if_stopped = [this]() { return CheckIfStopped(); };
+-      mapper.IterativeLocalRefinement(options_->ba_local_max_refinements,
+-                                      options_->ba_local_max_refinement_change,
+-                                      mapper_options,
+-                                      ba_options,
+-                                      options_->Triangulation(),
+-                                      next_image_id);
+ 
+       if (CheckIfStopped() || CheckReachedMaxRuntime()) {
+         break;
+@@ -681,9 +729,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+ 
+       if (CheckRunGlobalRefinement(
+               *reconstruction, ba_prev_num_reg_frames, ba_prev_num_points)) {
+-        IterativeGlobalRefinement(*options_, mapper_options, mapper, [this]() {
+-          return CheckIfStopped();
+-        });
++        IterativeGlobalRefinement(
++            *options_,
++            mapper_options,
++            mapper,
++            [this]() { return CheckIfStopped(); },
++            phases_);
+         if (CheckIfStopped() || CheckReachedMaxRuntime()) {
+           break;
+         }
+@@ -692,6 +743,7 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+       }
+ 
+       if (options_->extract_colors) {
++        ScopedSeconds time(&phases_.colors);
+         for (const data_t& data_id : image.FramePtr()->ImageIds()) {
+           ExtractColors(options_->image_path, data_id.id, *reconstruction);
+         }
+@@ -717,9 +769,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+     // bundle adjustment and try again to register one image. If this fails
+     // once, then exit the incremental mapping.
+     if (!reg_next_success && prev_reg_next_success) {
+-      IterativeGlobalRefinement(*options_, mapper_options, mapper, [this]() {
+-        return CheckIfStopped();
+-      });
++      IterativeGlobalRefinement(
++          *options_,
++          mapper_options,
++          mapper,
++          [this]() { return CheckIfStopped(); },
++          phases_);
+     }
+   } while (reg_next_success || prev_reg_next_success);
+ 
+@@ -731,9 +786,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+   if (reconstruction->NumRegFrames() > 0 &&
+       reconstruction->NumRegFrames() != ba_prev_num_reg_frames &&
+       reconstruction->NumPoints3D() != ba_prev_num_points) {
+-    IterativeGlobalRefinement(*options_, mapper_options, mapper, [this]() {
+-      return CheckIfStopped();
+-    });
++    IterativeGlobalRefinement(
++        *options_,
++        mapper_options,
++        mapper,
++        [this]() { return CheckIfStopped(); },
++        phases_);
+   }
+   return Status::SUCCESS;
+ }
+diff --git a/src/colmap/controllers/incremental_pipeline.h b/src/colmap/controllers/incremental_pipeline.h
+index 7cacc54..20e9250 100644
+--- a/src/colmap/controllers/incremental_pipeline.h
++++ b/src/colmap/controllers/incremental_pipeline.h
+@@ -137,6 +137,11 @@ struct IncrementalPipelineOptions {
+   int ba_global_max_refinements = 5;
+   double ba_global_max_refinement_change = 0.0005;
+ 
++  // Walk In (Android): local and global bundle adjustments of at most this
++  // many images use Ceres' dense Schur solver, larger ones its sparse Schur
++  // solver. If -1, the default of CeresBundleAdjustmentOptions is used.
++  int ba_max_num_images_direct_dense_cpu_solver = -1;
++
+   // Whether to use Ceres' CUDA sparse linear algebra library, if available.
+   bool ba_use_gpu = false;
+   // GPU device index for bundle adjustment (-1 = auto-select).
+@@ -246,6 +251,31 @@ class IncrementalPipeline : public BaseController {
+ 
+   void Run() override;
+ 
++  // Walk In (Android): the wall time Run() spent in each part of the
++  // incremental mapping, in seconds.
++  struct PhaseSeconds {
++    // Registering the initial pair, with its global bundle adjustment.
++    double initialization = 0;
++    // Choosing the next images to register (FindNextImages).
++    double find_next = 0;
++    // Estimating their poses, including the trials that failed.
++    double register_next = 0;
++    // Triangulating the points of each newly registered image.
++    double triangulate = 0;
++    // Local bundle adjustment with track merging and filtering
++    // (IterativeLocalRefinement).
++    double local_refinement = 0;
++    int num_local_refinements = 0;
++    // Retriangulation and global bundle adjustment
++    // (IterativeGlobalRefinement), and the last of them alone.
++    double global_refinement = 0;
++    double last_global_refinement = 0;
++    int num_global_refinements = 0;
++    // Reading the colors of the points from the images.
++    double colors = 0;
++  };
++  const PhaseSeconds& Phases() const { return phases_; }
++
+   // Getter functions for python pipelines.
+   std::shared_ptr<const IncrementalPipelineOptions> Options() const {
+     return options_;
+@@ -288,6 +318,7 @@ class IncrementalPipeline : public BaseController {
+   std::shared_ptr<class ReconstructionManager> reconstruction_manager_;
+   std::shared_ptr<class DatabaseCache> database_cache_;
+   std::shared_ptr<Timer> total_run_timer_;
++  PhaseSeconds phases_;
+ };
+ 
+ }  // namespace colmap
+diff --git a/src/colmap/estimators/bundle_adjustment_ceres.cc b/src/colmap/estimators/bundle_adjustment_ceres.cc
+index df15b17..57de1e4 100644
+--- a/src/colmap/estimators/bundle_adjustment_ceres.cc
++++ b/src/colmap/estimators/bundle_adjustment_ceres.cc
+@@ -212,6 +212,17 @@ ceres::Solver::Options CeresBundleAdjustmentOptions::CreateSolverOptions(
+     }
+   }
+ 
++  // Walk In (Android): which solver each bundle adjustment uses.
++  LOG(INFO) << "Bundle adjustment solver: " << num_images << " images, "
++            << ceres::LinearSolverTypeToString(
++                   custom_solver_options.linear_solver_type)
++            << " "
++            << ceres::SparseLinearAlgebraLibraryTypeToString(
++                   custom_solver_options.sparse_linear_algebra_library_type)
++            << " "
++            << ceres::DenseLinearAlgebraLibraryTypeToString(
++                   custom_solver_options.dense_linear_algebra_library_type);
++
+   if (problem.NumResiduals() < min_num_residuals_for_cpu_multi_threading) {
+     custom_solver_options.num_threads = 1;
+ #if CERES_VERSION_MAJOR < 2
 diff --git a/src/colmap/feature/loma.cc b/src/colmap/feature/loma.cc
 index cde400a..87facb4 100644
 --- a/src/colmap/feature/loma.cc

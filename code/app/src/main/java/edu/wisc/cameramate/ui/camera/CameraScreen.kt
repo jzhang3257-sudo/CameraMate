@@ -30,6 +30,8 @@ import androidx.core.view.WindowInsetsCompat
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.data.local.AnalysisHistoryEntity
 import edu.wisc.cameramate.domain.model.CameraSuggestion
+import edu.wisc.cameramate.domain.logic.CaptureMode
+import edu.wisc.cameramate.domain.logic.RecordingFormat
 import edu.wisc.cameramate.domain.logic.ComposeGuide
 import edu.wisc.cameramate.domain.logic.FilmColumnEdge
 import edu.wisc.cameramate.domain.model.FocusPoint
@@ -37,6 +39,8 @@ import edu.wisc.cameramate.domain.model.NormalizedBox
 import edu.wisc.cameramate.domain.model.ShotScore
 import edu.wisc.cameramate.image.FilmStock
 import edu.wisc.cameramate.ui.CameraPalette
+import edu.wisc.cameramate.ui.SpectrumDrawable
+import edu.wisc.cameramate.ui.WalkInStyle
 import edu.wisc.cameramate.ui.PhotoHandlingText
 import edu.wisc.cameramate.ui.viewmodel.AiEngine
 import edu.wisc.cameramate.ui.viewmodel.AiExplainState
@@ -61,6 +65,23 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         ellipsize = TextUtils.TruncateAt.END
     }
     private val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+
+    /** T-39: scan mode belongs to Walk In, so its header is Walk In's title: its font and the gradient bar below. */
+    private val scanHeading = LinearLayout(context).apply {
+        visibility = GONE
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(TextView(context).apply {
+            text = context.getString(R.string.scan_title)
+            setTypeface(WalkInStyle.font(context), Typeface.BOLD)
+            textSize = 20f
+            setTextColor(WalkInStyle.text)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+        })
+        addView(android.view.View(context).apply { background = SpectrumDrawable(animated = true) }, LayoutParams(dp(64), dp(4)).apply { topMargin = dp(3) })
+    }
     private val badge = label("", 12)
     private val scoreTitle = label("", 11).apply { setTypeface(typeface, Typeface.BOLD) }
     private val scoreValue = label("", 24).apply { setTypeface(typeface, Typeface.BOLD) }
@@ -227,6 +248,70 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private val quickActions = FrameLayout(context)
     private var actionMode = ""
     private val guidanceModes = CameraModeStrip(context)
+
+    /* Generated with the assistance of Anthropic Claude */
+    // T-39: Photo | Video above the shutter, the recording timer, and scan mode's hint and fast-turn warning.
+    private val captureModes = LinearLayout(context).apply { gravity = Gravity.CENTER }
+
+    /** Scan mode records at 1x, so the zoom control is not shown. */
+    private var zoomLocked = false
+    private val recordChip = label("", 14).apply {
+        visibility = GONE
+        gravity = Gravity.CENTER
+        setTypeface(typeface, Typeface.BOLD)
+        setPadding(dp(12), 0, dp(12), 0)
+        background = GradientDrawable().apply {
+            setColor(Color.argb(170, 12, 12, 12))
+            cornerRadius = dp(16).toFloat()
+        }
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_NONE
+    }
+    /** T-39: scan mode's hint, as a Walk In card: its font, the advice in its text colour and the note muted. */
+    private val scanHint = label("", 13).apply {
+        visibility = GONE
+        gravity = Gravity.START
+        typeface = WalkInStyle.font(context)
+        setTextColor(WalkInStyle.text)
+        setLineSpacing(dp(2).toFloat(), 1f)
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        background = WalkInStyle.cardBackground(context, alpha = 215)
+    }
+    /** T-39: where the video just recorded went, with Open; it replaces the timer for a few seconds after Stop. */
+    // Drawn like the camera's film chip: the same dark fill, accent outline, corners and text size.
+    private val savedText = label("", 12)
+    private val savedOpen = label("", 12).apply {
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(CameraPalette.accent)
+        setPadding(dp(12), 0, 0, 0)
+    }
+    private val savedChip = LinearLayout(context).apply {
+        visibility = GONE
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(12), 0, dp(12), 0)
+        isClickable = true
+        isFocusable = true
+        background = GradientDrawable().apply {
+            setColor(Color.argb(170, 12, 12, 12))
+            setStroke(dp(1), CameraPalette.accent)
+            cornerRadius = dp(16).toFloat()
+        }
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        addView(savedText)
+        addView(savedOpen)
+    }
+    private val turnWarning = label("", 17).apply {
+        visibility = GONE
+        gravity = Gravity.CENTER
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(Color.BLACK)
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        background = GradientDrawable().apply {
+            setColor(CameraPalette.accent)
+            cornerRadius = dp(14).toFloat()
+        }
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_ASSERTIVE
+    }
     private val tabs = LinearLayout(context)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
     private val body = object : LinearLayout(context) {
@@ -482,6 +567,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         header.setPadding(dp(8), 0, dp(8), 0)
         rail.setPadding(dp(8), 0, dp(8), 0)
         header.addView(heading, LayoutParams(0, dp(48), 1f))
+        header.addView(scanHeading, LayoutParams(0, dp(48), 1f))
         header.addView(cameraControls, LayoutParams(-2, dp(48)))
         addView(header, LayoutParams(-1, dp(48)))
         addView(badge, LayoutParams(-1, dp(18)).apply { bottomMargin = dp(4) })
@@ -522,6 +608,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         filmChip.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeFilmChip(animate = false) }
         frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeFilmChip(animate = false) }
         frame.addView(filmPicker)
+        frame.addView(recordChip, FrameLayout.LayoutParams(-2, dp(32), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
+        frame.addView(savedChip, FrameLayout.LayoutParams(-2, dp(32), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
+        frame.addView(turnWarning, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { setMargins(dp(24), 0, dp(24), 0) })
+        frame.addView(scanHint, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(16), 0, dp(16), dp(14)) })
         placeFilmColumn()
         frame.setOnDragListener { _, event -> onFilmDrag(event) }
         overlay.setOnTouchListener { _, event ->
@@ -535,6 +625,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         }
         footer.addView(progress, LayoutParams(-1, dp(3)))
         footer.addView(guidanceModes, LayoutParams(-1, dp(38)).apply { bottomMargin = dp(8) })
+        footer.addView(captureModes, LayoutParams(-1, dp(34)).apply { bottomMargin = dp(2) })
         footer.addView(quickActions, LayoutParams(-1, dp(70)))
         footer.addView(actionRow, LayoutParams(-1, -2).apply { topMargin = dp(8) })
         footer.addView(message, LayoutParams(-1, dp(22)))
@@ -1410,10 +1501,14 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         currentEvents = events
         gesturesEnabled = live && ready && !busy
         zoomAtGesture = model.desiredCamera.zoomRatio
-        cameraControls.visibility = if (live) VISIBLE else GONE
+        val scan = model.captureMode == CaptureMode.SCAN
+        zoomLocked = scan
+        // T-39: scan mode fixes the camera, so neither the toolbar nor the zoom is offered.
+        cameraControls.visibility = if (live && !scan) VISIBLE else GONE
+        if (scan) controlsOpen = false
         renderToolbar(model, events, live)
         renderControlsPanel(model, events)
-        zoomRow.visibility = if (live) VISIBLE else GONE
+        zoomRow.visibility = if (live && !scan) VISIBLE else GONE
         zoomRow.commitZoom = events.zoom
         zoomRow.previewZoom = events.previewZoom
         zoomRow.bind(model.zoomMin, model.zoomMax, model.desiredCamera.zoomRatio, gesturesEnabled)
@@ -1427,6 +1522,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         renderScore(model, busy, ready, live, scoringState)
         renderAi(model, events)
         renderGuidanceModes(model, busy, events, live)
+        renderCaptureModes(model, busy, ready, live, events)
+        renderRecording(model, live, events)
         renderQuickActions(model, busy, ready, live, events)
         tabs.removeAllViews()
         tabs.visibility = GONE
@@ -1477,6 +1574,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     private fun renderPresentation(model: SessionViewModel, busy: Boolean, ready: Boolean, hasEdit: Boolean, live: Boolean) {
         heading.text = if (live) "CameraMate" else "Your photo"
+        val scanHeader = live && model.captureMode == CaptureMode.SCAN
+        heading.visibility = if (scanHeader) GONE else VISIBLE
+        scanHeading.visibility = if (scanHeader) VISIBLE else GONE
         photo.visibility = if (live) GONE else VISIBLE
         // Keep the preview surface laid out while hidden so controls can complete before showing it.
         preview.alpha = if (live) 1f else 0f
@@ -1686,7 +1786,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         sheetScrim.visibility = if (scoreDetailsExpanded) VISIBLE else GONE
         scorePriority.visibility = if (scoreDetailsExpanded) GONE else if (currentScoringState is ScoringState.Result) VISIBLE else GONE
         expandedAdvice.visibility = if (scoreDetailsExpanded) VISIBLE else GONE
-        zoomRow.visibility = if (scoreDetailsExpanded || shownSource != "camera") GONE else VISIBLE
+        zoomRow.visibility = if (scoreDetailsExpanded || shownSource != "camera" || zoomLocked) GONE else VISIBLE
         fixButton.visibility = if (scoreDetailsExpanded || !fixAvailable) GONE else VISIBLE
         scoreToggle.invalidate()
         scoreToggle.contentDescription = if (scoreDetailsExpanded) "Collapse score details" else "Expand score details"
@@ -1724,13 +1824,15 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         exposure.addView(button("Reset", false) { events.reset() }, LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) })
         exposure.addView(button("EV +", false) { events.exposure(model.exposureStep) }, LayoutParams(0, dp(40), 1f))
         controlsPanel.addView(exposure, LayoutParams(-1, dp(42)))
+        // T-39: while a video records only the exposure works here; the rest would leave the camera.
+        val idle = model.recordingMillis == null
         val links = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         links.addView(
             button("Choose photo", false) {
                 controlsOpen = false
                 controlsPanel.visibility = GONE
                 events.choose()
-            },
+            }.apply { isEnabled = idle },
             LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) }
         )
         links.addView(
@@ -1738,7 +1840,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 controlsOpen = false
                 controlsPanel.visibility = GONE
                 events.settings()
-            },
+            }.apply { isEnabled = idle },
             LayoutParams(0, dp(40), 1f)
         )
         controlsPanel.addView(links, LayoutParams(-1, dp(44)).apply { topMargin = dp(6) })
@@ -1749,7 +1851,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 controlsPanel.visibility = GONE
                 events.sphere()
             }
-                .apply { contentDescription = context.getString(R.string.sphere_open_description) },
+                .apply {
+                    contentDescription = context.getString(R.string.sphere_open_description)
+                    isEnabled = idle
+                },
             LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(4) }
         )
         spatialModes.addView(
@@ -1758,7 +1863,10 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 controlsPanel.visibility = GONE
                 events.walkIn()
             }
-                .apply { contentDescription = context.getString(R.string.walk_in_open_description) },
+                .apply {
+                    contentDescription = context.getString(R.string.walk_in_open_description)
+                    isEnabled = idle
+                },
             LayoutParams(0, dp(40), 1f)
         )
         controlsPanel.addView(spatialModes, LayoutParams(-1, dp(44)))
@@ -1770,6 +1878,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         cameraControls.render(
             model,
             gesturesEnabled,
+            model.recordingMillis != null,
             events,
             filmOpen,
             onFilm = {
@@ -1794,11 +1903,16 @@ class CameraScreen(context: Context) : LinearLayout(context) {
 
     /** T-34: the film look on the preview, its vignette and grain, the active-film chip and the roll column. */
     private fun renderFilm(model: SessionViewModel, live: Boolean) {
-        val film = model.film
-        if (!live) filmOpen = false
-        filmPreview.film = film
-        filmOverlay.film = film
-        filmOverlay.visibility = if (live && film != null) VISIBLE else GONE
+        // T-39: Photo mode draws the film over the preview and bakes it into the photo; Video mode's camera draws it
+        // into the frames themselves (preview and video), so the screen adds nothing there. Scan mode has none.
+        val photoMode = model.captureMode == CaptureMode.PHOTO
+        val filmAvailable = photoMode || (model.captureMode == CaptureMode.VIDEO && model.filmInFrames)
+        val film = model.film?.takeIf { filmAvailable }
+        if (!live || !filmAvailable) filmOpen = false
+        val onScreen = film?.takeIf { photoMode }
+        filmPreview.film = onScreen
+        filmOverlay.film = onScreen
+        filmOverlay.visibility = if (live && onScreen != null) VISIBLE else GONE
         filmPicker.bind(film)
         filmPicker.visibility = if (filmOpen) VISIBLE else GONE
         if (filmOpen) filmPicker.bringToFront()
@@ -1964,6 +2078,11 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             )
             return
         }
+        val mode = model.captureMode
+        if (mode != CaptureMode.PHOTO) {
+            renderRecordActions(model, ready, events)
+            return
+        }
         quickActions.addView(
             ImageButton(context).apply {
                 setImageResource(android.R.drawable.ic_menu_gallery)
@@ -2012,6 +2131,109 @@ class CameraScreen(context: Context) : LinearLayout(context) {
                 if (model.liveGuidance) events.pauseGuidance else ::scoreNow
             ).apply { isEnabled = ready },
             FrameLayout.LayoutParams(dp(92), dp(46), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(12) }
+        )
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-39: Photo | Video above the shutter; hidden in scan mode and fixed while a video records. */
+    private fun renderCaptureModes(model: SessionViewModel, busy: Boolean, ready: Boolean, live: Boolean, events: Events) {
+        captureModes.removeAllViews()
+        val shown = live && !busy && ready && model.captureMode != CaptureMode.SCAN
+        captureModes.visibility = if (shown) VISIBLE else GONE
+        if (!shown) return
+        val enabled = model.recordingMillis == null
+        listOf(CaptureMode.PHOTO to R.string.capture_mode_photo, CaptureMode.VIDEO to R.string.capture_mode_video).forEach { (mode, title) ->
+            val selected = model.captureMode == mode
+            captureModes.addView(label(context.getString(title), 14).apply {
+                gravity = Gravity.CENTER
+                setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (selected) CameraPalette.accent else Color.LTGRAY)
+                alpha = if (enabled || selected) 1f else 0.4f
+                isSelected = selected
+                isEnabled = enabled
+                contentDescription = context.getString(R.string.capture_mode_description, context.getString(title))
+                setOnClickListener { if (!selected) events.captureMode(mode) }
+            }, LayoutParams(dp(84), -1))
+        }
+    }
+
+    /** T-39: the timer while recording; in scan mode the hint to walk and the warning when the phone turns fast. */
+    private fun renderRecording(model: SessionViewModel, live: Boolean, events: Events) {
+        val elapsed = model.recordingMillis
+        val scan = model.captureMode == CaptureMode.SCAN
+        recordChip.visibility = if (live && elapsed != null) VISIBLE else GONE
+        if (elapsed != null) {
+            val clock = RecordingFormat.clock(elapsed)
+            recordChip.text = "●  " + if (scan) {
+                context.getString(R.string.scan_timer, clock, RecordingFormat.clock(RecordingFormat.SCAN_MAX_MILLIS))
+            } else {
+                clock
+            }
+            recordChip.setTextColor(Color.rgb(255, 82, 82))
+            recordChip.contentDescription = context.getString(R.string.video_recording_status) + " " + clock
+        }
+        val saved = model.savedVideo
+        savedChip.visibility = if (live && saved != null && elapsed == null && model.captureMode == CaptureMode.VIDEO) VISIBLE else GONE
+        savedText.text = context.getString(R.string.video_saved_notice)
+        savedOpen.text = context.getString(R.string.video_open)
+        savedChip.contentDescription = context.getString(R.string.video_saved_notice) + ". " + context.getString(R.string.video_open_description)
+        savedChip.setOnClickListener { saved?.let(events.openVideo) }
+        scanHint.text = scanHintText()
+        scanHint.visibility = if (live && scan) VISIBLE else GONE
+        turnWarning.text = context.getString(R.string.scan_too_fast)
+        turnWarning.visibility = if (live && scan && model.turningFast) VISIBLE else GONE
+        if (turnWarning.visibility == VISIBLE) turnWarning.bringToFront()
+    }
+
+    /** The advice line in Walk In's text colour, the note under it muted. */
+    private fun scanHintText(): CharSequence {
+        val hint = context.getString(R.string.scan_hint)
+        val split = hint.indexOf('\n')
+        if (split < 0) return hint
+        return android.text.SpannableString(hint).apply {
+            setSpan(android.text.style.ForegroundColorSpan(WalkInStyle.muted), split + 1, hint.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(android.text.style.RelativeSizeSpan(0.92f), split + 1, hint.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    /** T-39: Video and Scan mode: the red record button, which turns into a stop square while recording. */
+    private fun renderRecordActions(model: SessionViewModel, ready: Boolean, events: Events) {
+        val recording = model.recordingMillis != null
+        if (model.captureMode == CaptureMode.SCAN) {
+            quickActions.addView(
+                button(context.getString(R.string.scan_cancel), false, events.cancelScan),
+                FrameLayout.LayoutParams(dp(92), dp(46), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = dp(12) }
+            )
+        } else if (!recording) {
+            addPhotoThumb(model, events)
+        }
+        quickActions.addView(
+            FrameLayout(context).apply {
+                contentDescription = context.getString(if (recording) R.string.record_stop else R.string.record_start)
+                isFocusable = true
+                isEnabled = ready
+                alpha = if (ready) 1f else 0.5f
+                setOnClickListener {
+                    performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                    events.capture()
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.BLACK)
+                    setStroke(dp(2), Color.WHITE)
+                }
+                val side = if (recording) dp(26) else dp(54)
+                addView(
+                    android.view.View(context).apply {
+                        background = GradientDrawable().apply {
+                            if (recording) cornerRadius = dp(6).toFloat() else shape = GradientDrawable.OVAL
+                            setColor(Color.rgb(235, 52, 52))
+                        }
+                    },
+                    FrameLayout.LayoutParams(side, side, Gravity.CENTER)
+                )
+            },
+            FrameLayout.LayoutParams(dp(68), dp(68), Gravity.CENTER)
         )
     }
 
@@ -2182,7 +2404,13 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         val settings: () -> Unit,
         val sphere: () -> Unit,
         val walkIn: () -> Unit,
-        val film: (FilmStock?) -> Unit
+        val film: (FilmStock?) -> Unit,
+        /** T-39: switches the main camera between Photo and Video. */
+        val captureMode: (CaptureMode) -> Unit = {},
+        /** T-39: leaves scan mode without a recording. */
+        val cancelScan: () -> Unit = {},
+        /** T-39: opens a video just saved to the gallery. */
+        val openVideo: (android.net.Uri) -> Unit = {}
     )
 }
 
