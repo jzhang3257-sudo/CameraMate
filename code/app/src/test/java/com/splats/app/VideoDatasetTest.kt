@@ -32,6 +32,24 @@ class VideoDatasetTest {
     }
 
     @Test
+    fun aThirtyFrameASecondVideoKeepsEverySixthFrame() {
+        val sampler = VideoDataset.FrameSampler(VideoDataset.frameStepUs(60_000_000L))
+        val kept = (0 until 60).filter { sampler.keep(it * 1_000_000L / 30) }
+        assertEquals(listOf(0, 6, 12, 18, 24, 30, 36, 42, 48, 54), kept)
+    }
+
+    @Test
+    fun aFrameALittleEarlyStillCountsAsTheNext() {
+        val sampler = VideoDataset.FrameSampler(200_000L)
+        assertTrue(sampler.keep(0L))
+        // Variable frame rate: the next frame lands 10% early and is kept; one in between is not.
+        assertFalse(sampler.keep(100_000L))
+        assertTrue(sampler.keep(180_000L))
+        assertFalse(sampler.keep(359_000L))
+        assertTrue(sampler.keep(360_000L))
+    }
+
+    @Test
     fun frameNamesSortInVideoOrder() {
         val names = listOf(0, 9, 10, 99, 100, 1234).map(VideoDataset::frameName)
         assertEquals(names, names.sorted())

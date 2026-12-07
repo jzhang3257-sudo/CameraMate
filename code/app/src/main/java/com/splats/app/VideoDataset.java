@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -80,7 +81,10 @@ final class VideoDataset {
         if (!frames.mkdirs()) throw new IOException("Cannot create " + frames);
         Progress progress = new Progress(new File(outDir, "progress.txt"));
         try {
+            long decodeStart = System.nanoTime();
             int count = decode(videoPath, frames, progress);
+            android.util.Log.i("WalkIn", String.format(Locale.US, "Decoded %d frames in %.1f s", count,
+                    (System.nanoTime() - decodeStart) / 1e9));
             if (count < MIN_PLACED) throw new IOException(LOST_MESSAGE);
             int[] placed;
             try {
@@ -172,10 +176,59 @@ final class VideoDataset {
      * iPhone, which many Android decoders and the emulator's refuse. Returns the number of frames saved.
      */
     private static int decode(String path, File frames, Progress progress) throws IOException {
+        String decoder = hardwareDecoder(path);
+        if (decoder != null) {
+            try {
+                int count = decode(path, frames, progress, decoder);
+                if (count > 0) return count;
+                android.util.Log.w("WalkIn", decoder + " gave no frames; decoding in software");
+            } catch (IOException | RuntimeException error) {
+                android.util.Log.w("WalkIn", decoder + " failed; decoding in software", error);
+            }
+            File[] saved = frames.listFiles();
+            if (saved != null) for (File file : saved) deleteTree(file);
+        }
+        return decode(path, frames, progress, null);
+    }
+
+    /**
+     * FFmpeg's decoder through the phone's MediaCodec for the video's codec, or null when there is none. FFmpeg then
+     * hands the decoded picture to the same conversion as its own decoder.
+     */
+    private static String hardwareDecoder(String path) {
+        android.media.MediaExtractor extractor = new android.media.MediaExtractor();
+        try {
+            extractor.setDataSource(path);
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                String mime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);
+                if ("video/hevc".equals(mime)) return "hevc_mediacodec";
+                if ("video/avc".equals(mime)) return "h264_mediacodec";
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // FFmpeg's own decoder reads it, or reports why not.
+        } finally {
+            extractor.release();
+        }
+        return null;
+    }
+
+    private static boolean javaVmGiven;
+
+    private static int decode(String path, File frames, Progress progress, String decoder) throws IOException {
         int rotation = rotation(path);
         FFmpegFrameGrabber grabber = new FFmpegFrameGrabber(path);
         int count = 0;
         try {
+            if (decoder != null) {
+                synchronized (VideoDataset.class) {
+                    if (!javaVmGiven) {
+                        org.bytedeco.ffmpeg.global.avcodec.av_jni_set_java_vm(org.bytedeco.javacpp.Loader.getJavaVM(),
+                                null);
+                        javaVmGiven = true;
+                    }
+                }
+                grabber.setVideoCodecName(decoder);
+            }
             grabber.setPixelFormat(avutil.AV_PIX_FMT_BGR24);
             grabber.setVideoOption("threads", "0");
             grabber.start();
@@ -187,14 +240,22 @@ final class VideoDataset {
             grabber.setImageWidth((int) Math.round(sourceWidth * scale) & ~1);
             grabber.setImageHeight((int) Math.round(sourceHeight * scale) & ~1);
             long durationUs = grabber.getLengthInTime();
-            long stepUs = frameStepUs(durationUs);
-            long nextUs = 0;
+            FrameSampler sampler = new FrameSampler(frameStepUs(durationUs));
+            Method convert = IMAGE_CONVERSION;
             byte[] row = null;
             Frame frame;
-            while ((frame = grabber.grabImage()) != null) {
-                if (frame.timestamp < nextUs || frame.image == null) continue;
+            // Every frame is decoded, but only the kept ones (about one in six of a 30 fps video) are converted and
+            // scaled; grabImage() would convert each one.
+            while ((frame = grabber.grabFrame(false, true, convert == null, false, false)) != null) {
+                if (frame.image == null || !sampler.keep(frame.timestamp)) continue;
                 if (count >= MAX_FRAMES) break;
-                nextUs = frame.timestamp + stepUs * 9 / 10;
+                if (convert != null) {
+                    try {
+                        convert.invoke(grabber);
+                    } catch (ReflectiveOperationException error) {
+                        throw new IOException("Cannot convert the video frame", error);
+                    }
+                }
                 int width = frame.imageWidth;
                 int height = frame.imageHeight;
                 ByteBuffer buffer = (ByteBuffer) frame.image[0];
@@ -215,10 +276,49 @@ final class VideoDataset {
                 }
             }
             grabber.stop();
+            android.util.Log.i("WalkIn", "Decoder: " + (decoder != null ? decoder : "FFmpeg (software)") + ", "
+                    + grabber.getVideoCodecName() + " " + sourceWidth + "x" + sourceHeight);
         } finally {
             grabber.release();
         }
         return count;
+    }
+
+    /**
+     * JavaCV's own conversion of a decoded picture into the grabber's pixel format and size, which grabImage() runs
+     * for every frame. Running it only for the frames kept saves the same images. Null if this JavaCV version has no
+     * such method, and then every frame is converted as before.
+     */
+    private static final Method IMAGE_CONVERSION = imageConversion();
+
+    private static Method imageConversion() {
+        try {
+            Method method = FFmpegFrameGrabber.class.getDeclaredMethod("processImage");
+            method.setAccessible(true);
+            return method;
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            android.util.Log.w("WalkIn", "Converting every video frame: JavaCV's processImage is unavailable", error);
+            return null;
+        }
+    }
+
+    /**
+     * Picks the frames to keep from their timestamps, in decoding order: the first, then each frame at least 90% of
+     * [stepUs] after the last one kept, so a frame a little early still counts as the next one.
+     */
+    static final class FrameSampler {
+        private final long stepUs;
+        private long nextUs;
+
+        FrameSampler(long stepUs) {
+            this.stepUs = stepUs;
+        }
+
+        boolean keep(long timestampUs) {
+            if (timestampUs < nextUs) return false;
+            nextUs = timestampUs + stepUs * 9 / 10;
+            return true;
+        }
     }
 
     /** Frame names sort in video order, which COLMAP's sequential matching follows. */
