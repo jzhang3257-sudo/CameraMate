@@ -82,7 +82,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 - vivo iQOO Z1 (V1986A, from the shots' EXIF) for 360° capture, stitching and saving (T-18, T-19, T-21), 2026-11-16 to 2026-11-18; Walk In on Android 12 with a Mali-G77 GPU (T-37), 2026-12-06.
 - Samsung Galaxy S24 Ultra (SM-S928U1, from the shots' EXIF): one 360° set taken with an app build from before T-22, re-stitched on the emulator (T-22), 2026-11-19.
 - Samsung Galaxy S24 Ultra (SM-S928U1, Snapdragon 8 Gen 3, Adreno, Android 17), over USB: camera, Score, Back and Walk In training and viewing (T-36, T-37, T-38), 2026-12-05; Walk In with COLMAP, its crash fix, leaving and video reading (T-37), 2026-12-06.
-- HUAWEI P60 (LNA-AL00, Snapdragon, Adreno, Android 12 / API 31), over USB: Walk In video reading, COLMAP settings and frame sampling (T-37), 2026-12-07.
+- HUAWEI P60 (LNA-AL00, Snapdragon, Adreno, Android 12 / API 31), over USB: Walk In video reading, COLMAP settings and frame sampling (T-37), 2026-12-07; video recording, photo and Score, and Walk In's scan mode (T-39), 2026-12-07.
 - OnePlus 13R for historical prototype testing before the import (see [code/README.md](../code/README.md#validation-and-limits)).
 
 ## Known Issues
@@ -118,6 +118,19 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 
 Newest first. These are the detailed records behind the tables above.
+
+### T-39 video recording and Walk In scan mode on the HUAWEI P60 — 2026-12-07
+
+Assisted by Anthropic Claude. Branch `feature/T-39-video-recording` from `feature/T-37-walkin-faster-import`, built for arm64-v8a (Walk In's native library rebuilt with the Record pill) and installed over USB on the HUAWEI P60 (LNA-AL00, Snapdragon, Adreno, Android 12); driven with adb.
+
+- **Video mode.** The Photo/Video strip switches modes; the shutter turns red and the flash and film buttons hide. The first recording asked for the microphone once; with it allowed, a 1:54 recording from the back camera at 2.2× showed the red timer and the stop button and was saved as `Movies/CameraMate/CameraMate_20261207_135916.mp4` (MediaStore: 1080 × 1920, 113.7 s, 317 MB) and showed in the file picker's recent videos. CameraX bound Preview, ImageCapture and VideoCapture together (1920 × 1080 SDR), so the photo capture was not unbound.
+- **Photo and Score.** Back in Photo mode a photo was taken and the review screen opened; Score this photo gave 1.7/10 (a blurry desk), as before.
+- **Scan mode.** Walk In → New scan shows **Record**, **Choose file** and **Cancel**. Record opened the camera titled "Record a scan" with the hint, a Cancel button and no toolbar, zoom or mode strip; VideoCapture asked for 1920 × 1080 at 30-30 fps, SDR. The timer read `0:07 / 2:00`. A 21.8 s recording returned to Walk In, which read 110 frames with MediaCodec in 3.4 s; COLMAP placed 58 of them (three models, 1,247 points, focal length 695 at 960), Quick trained it as Scan 9 (1.4k splats) and it opened in the viewer. The recording and its JSON were deleted after the import. The JSON and the `CameraMate` log gave focal 1250.7 px at 1920 × 1080, 625.3 px at 960, from `LENS_INTRINSIC_CALIBRATION` (fx 2605.5 on a 4000 × 3000 active array).
+- **Bug found.** The P60 reports an 8000 × 6000 pixel array around a 4000 × 3000 active array of binned pixels, so the lens-based estimate came out twice too large (2501 px). `VideoFocal.fromLens` now counts binned pixels when the active array is a whole fraction of the pixel array; a unit test with the P60's numbers agrees with its calibration. This was not rebuilt onto the phone; it only changes `focalPxFromLens` in the JSON.
+- **Choose file.** The picker opened from New scan; the room video IMG_8726 at Quick was read (300 frames in 24.4 s) and COLMAP placed 172 of 300 frames at 0.886 px with focal length 803, as in the T-37 runs.
+- **Focal length.** CameraMate's recording gives about 75° across the long side; the 806 px COLMAP finds for IMG_8726 (the phone's own camera app) is about 62°, so that app crops its video. The value saved beside a recording only describes CameraMate's recordings; see the Walk In README.
+- **Not tried on the phone.** The fast-turn warning (it needs the phone turned by hand; `TurnRateCheck` is unit-tested), a real walk through a room recorded in scan mode, refusing the microphone, the front camera in Video mode, the 2-minute stop and the 3-second minimum, and `debug.walkin.keep_recording`.
+- **Checks.** `testDebugUnitTest` (270 tests, 0 failed) and `lintDebug` (0 errors, 70 warnings: one more, the GradleDependency notice for `camera-video` 1.5.3, kept at the CameraX version the app uses) pass.
 
 ### T-37 Walk In reading and COLMAP settings on the HUAWEI P60 — 2026-12-07
 
