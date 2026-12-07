@@ -143,6 +143,39 @@ void RunThread(colmap::Thread& thread) {
   thread.Wait();
 }
 
+// The image files in frames_dir, by name, which is video order.
+std::vector<std::string> FrameNames(const std::string& frames_dir) {
+  std::vector<std::string> names;
+  for (const auto& entry : fs::directory_iterator(frames_dir)) {
+    if (entry.is_regular_file()) names.push_back(entry.path().filename().string());
+  }
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
+}  // namespace
+
+std::vector<std::string> Keyframes(const std::vector<std::string>& names, int step) {
+  std::vector<std::string> keyframes;
+  if (step < 1) step = 1;
+  for (size_t i = 0; i < names.size(); i += step) keyframes.push_back(names[i]);
+  if (!names.empty() && keyframes.back() != names.back()) keyframes.push_back(names.back());
+  return keyframes;
+}
+
+namespace {
+
+// Deletes every model but the one with the most registered frames.
+void KeepLargest(colmap::ReconstructionManager& models) {
+  size_t largest = 0;
+  for (size_t i = 1; i < models.Size(); ++i) {
+    if (models.Get(i)->NumRegImages() > models.Get(largest)->NumRegImages()) largest = i;
+  }
+  for (size_t i = models.Size(); i-- > 0;) {
+    if (i != largest) models.Delete(i);
+  }
+}
+
 }  // namespace
 
 Result Reconstruct(const std::string& frames_dir,
@@ -163,15 +196,18 @@ Result Reconstruct(const std::string& frames_dir,
   try {
     fs::create_directories(workspace);
     const fs::path database_path = fs::path(workspace) / "database.db";
-    fs::remove(database_path);
-    fs::remove(fs::path(workspace) / "database.db-wal");
-    fs::remove(fs::path(workspace) / "database.db-shm");
+    const bool reuse = settings.reuse_database && fs::exists(database_path);
+    if (!reuse) {
+      fs::remove(database_path);
+      fs::remove(fs::path(workspace) / "database.db-wal");
+      fs::remove(fs::path(workspace) / "database.db-shm");
+    }
     colmap::Timer timer;
 
     // Features: one shared SIMPLE_RADIAL camera, as every frame comes from the same video.
     progress.Set("Finding features", 0.0, true);
     timer.Start();
-    {
+    if (!reuse) {
       colmap::ImageReaderOptions reader;
       reader.image_path = frames_dir;
       reader.camera_model = "SIMPLE_RADIAL";
@@ -189,7 +225,7 @@ Result Reconstruct(const std::string& frames_dir,
     // Sequential matching, with loop detection when a vocabulary tree is given.
     progress.Set("Matching frames", kFeaturesEnd, true);
     timer.Restart();
-    {
+    if (!reuse) {
       colmap::SequentialPairingOptions pairing;
       pairing.overlap = settings.overlap;
       pairing.quadratic_overlap = settings.quadratic_overlap;
@@ -229,8 +265,35 @@ Result Reconstruct(const std::string& frames_dir,
         options->ba_global_points_ratio = settings.ba_global_ratio;
         options->ba_global_max_refinements = settings.ba_global_refinements;
         options->mapper.ba_global_ignore_redundant_points3D = settings.ba_skip_redundant;
-        colmap::IncrementalPipeline mapper(options, database, models);
-        mapper.Run();
+        if (settings.keyframe_step > 1) {
+          // First pass: the keyframes alone, so the repeated global bundle adjustments of a growing model work on
+          // fewer frames.
+          options->image_names = Keyframes(FrameNames(frames_dir), settings.keyframe_step);
+          colmap::Timer pass;
+          pass.Start();
+          {
+            colmap::IncrementalPipeline mapper(options, database, models);
+            mapper.Run();
+          }
+          // COLMAP continues from one model only: keep the largest, as the result would.
+          KeepLargest(*models);
+          result.keyframe_seconds = pass.ElapsedSeconds();
+          // Second pass: every frame. With one model given, COLMAP registers the remaining frames into it and
+          // triangulates them, as `colmap mapper --input_path` does. Global bundle adjustment is left to the end of
+          // the pass, once for the whole model, rather than each time the model grows by ba_global_ratio again.
+          options->image_names.clear();
+          options->ba_global_frames_ratio = 1e9;
+          options->ba_global_points_ratio = 1e9;
+          options->ba_global_frames_freq = 1 << 30;
+          options->ba_global_points_freq = 1 << 30;
+          pass.Restart();
+          colmap::IncrementalPipeline mapper(options, database, models);
+          mapper.Run();
+          result.rest_seconds = pass.ElapsedSeconds();
+        } else {
+          colmap::IncrementalPipeline mapper(options, database, models);
+          mapper.Run();
+        }
       }
     }
     result.mapping_seconds = timer.ElapsedSeconds();
