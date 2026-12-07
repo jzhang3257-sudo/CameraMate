@@ -413,6 +413,22 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
         }
 
     /* Generated with the assistance of Anthropic Claude */
+    /** T-39: Photo or Video on the main camera, or Scan when Walk In opened the camera to record a walk. */
+    var captureMode: edu.wisc.cameramate.domain.logic.CaptureMode
+        get() = savedState.get<String>("captureMode")
+            ?.let { name -> edu.wisc.cameramate.domain.logic.CaptureMode.entries.firstOrNull { it.name == name } }
+            ?: edu.wisc.cameramate.domain.logic.CaptureMode.PHOTO
+        set(value) {
+            savedState["captureMode"] = value.name
+        }
+
+    /** T-39: how long the recording on screen has run, or null when nothing records. */
+    var recordingMillis: Long? = null
+
+    /** T-39: scan mode's warning that the phone turns too fast for Walk In. */
+    var turningFast = false
+
+    /* Generated with the assistance of Anthropic Claude */
     /** T-34: the film roll loaded on the viewfinder; null shoots without a film look. */
     var film: edu.wisc.cameramate.image.FilmStock?
         get() = edu.wisc.cameramate.image.FilmStock.fromId(savedState["film"])

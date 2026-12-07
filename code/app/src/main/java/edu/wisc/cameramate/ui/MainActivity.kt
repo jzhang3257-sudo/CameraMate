@@ -15,13 +15,16 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.OrientationEventListener
 import android.view.Surface
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.camera.core.CameraSelector
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -29,6 +32,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.core.graphics.scale
 import edu.wisc.cameramate.R
 import edu.wisc.cameramate.camera.CameraSession
+import edu.wisc.cameramate.camera.VideoRecorder
 import edu.wisc.cameramate.data.local.AnalysisHistoryRepository
 import edu.wisc.cameramate.data.local.CameraMateDatabase
 import edu.wisc.cameramate.data.local.PhotoImport
@@ -44,6 +48,9 @@ import edu.wisc.cameramate.data.ml.ShotScorers
 import edu.wisc.cameramate.data.remote.CloudTipsClient
 import edu.wisc.cameramate.data.remote.EnhancementClient
 import edu.wisc.cameramate.domain.logic.AiTips
+import edu.wisc.cameramate.domain.logic.CaptureMode
+import edu.wisc.cameramate.domain.logic.RecordingFormat
+import edu.wisc.cameramate.domain.logic.TurnRateCheck
 import edu.wisc.cameramate.domain.logic.CameraMotionFilter
 import edu.wisc.cameramate.domain.logic.CameraFeedback
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
@@ -98,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 Sensor.TYPE_GYROSCOPE -> {
                     screen.observeMotion(motion.rotating(v[0], v[1], v[2], event.timestamp))
                     trackTarget(v[0], v[1], event.timestamp)
+                    watchTurnRate(v[0], v[1], event.timestamp)
                 }
                 Sensor.TYPE_ACCELEROMETER -> screen.observeMotion(motion.accelerating(v[0], v[1], v[2], event.timestamp))
             }
@@ -168,7 +176,11 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) {
+        if (!allowed && scanMode) {
+            // T-39: without the camera there is no scan; Walk In imports nothing.
+            setResult(RESULT_CANCELED)
+            finish()
+        } else if (allowed) {
             screen.closePage()
             startCamera()
         } else {
@@ -178,8 +190,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-39: asked once a video with sound starts; a refusal records without sound. */
+    private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (!allowed) {
+            session.message = getString(R.string.video_no_sound)
+            Toast.makeText(this, R.string.video_no_sound, Toast.LENGTH_SHORT).show()
+        }
+        if (ready && session.captureMode == CaptureMode.VIDEO) startRecording()
+    }
+
+    /** T-39: this camera was opened by Walk In's New scan to record a walk, and returns the video to it. */
+    private var scanMode = false
+    private val turnCheck = TurnRateCheck()
+
+    /** The scan being recorded, and whether Back or Cancel asked to throw it away. */
+    private var scanFile: File? = null
+    private var discardScan = false
+
+    /** The focal length and sensor facts of the scan being recorded, read while its camera is bound. */
+    private var scanCalibration: org.json.JSONObject? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Only CameraMate's own Walk In may open scan mode: it hands back a path in the app's private files.
+        scanMode = intent?.action == ACTION_RECORD_SCAN && callingActivity?.packageName == packageName
+        if (scanMode) session.captureMode = CaptureMode.SCAN
+        else if (session.captureMode == CaptureMode.SCAN) session.captureMode = CaptureMode.PHOTO
         camera = CameraSession(this)
         // T-33: offer the on-device AI only on phones with enough memory; the model check reads two small file facts.
         session.aiDeviceSupported = GemmaExplainer.deviceCanRun(this)
@@ -223,7 +260,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { scoringModel.state.collect { render() } }
         }
-        lifecycleScope.launch {
+        // Scan mode never scores, so the model is not loaded for it.
+        if (!scanMode) lifecycleScope.launch {
             // A failed preload is not shown; the first score request reports its own error.
             runCatching { ShotScorers.get(this@MainActivity).warmUp() }
         }
@@ -246,6 +284,9 @@ class MainActivity : ComponentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     when {
+                        // T-39: Back leaves scan mode without a video; in Video mode it stops and keeps the video.
+                        scanMode -> cancelScan()
+                        camera.recorder.isRecording -> camera.recorder.stop()
                         session.beautifying -> {
                             session.cancelBeautify()
                             render()
@@ -275,6 +316,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         )
+        if (scanMode) {
+            // A second camera screen over Walk In: the photos of the camera screen behind it are not its to prune,
+            // and the welcome is not shown.
+            session.message = getString(R.string.scan_ready_status)
+            render()
+            if (!hasPermission()) permission.launch(Manifest.permission.CAMERA)
+            return
+        }
         pruneShots()
         render()
         if (!getPreferences(MODE_PRIVATE).getBoolean("welcomeSeen", false)) {
@@ -325,6 +374,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // T-39: a video stops when the camera goes away; Video mode keeps it in the gallery, scan mode returns it.
+        if (camera.recorder.isRecording) camera.recorder.stop()
+        turnCheck.reset()
+        setTurning(false)
         orientationListener.disable()
         sensors.unregisterListener(ambientListener)
         screen.useSceneLight(false)
@@ -358,8 +411,10 @@ class MainActivity : ComponentActivity() {
         binding = lifecycleScope.launch {
             try {
                 val desired = session.desiredCamera
-                camera.bind(this@MainActivity, screen.preview, session.lensFacing, session.flashMode)
-                if (desired != CameraAdjustments(1.0, 0.0, null)) {
+                val mode = session.captureMode
+                camera.bind(this@MainActivity, screen.preview, session.lensFacing, session.flashMode, mode)
+                // T-39: scan mode records at 1x; the user's zoom and exposure are not carried into it.
+                if (mode != CaptureMode.SCAN && desired != CameraAdjustments(1.0, 0.0, null)) {
                     val results = camera.apply(desired)
                     if (hasControlFailure(results)) session.message = "Some camera adjustments could not be restored. You can still take a photo."
                 }
@@ -368,7 +423,11 @@ class MainActivity : ComponentActivity() {
                 lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.STARTED) }
                 updateCameraState()
                 ready = true
-                if (session.message == "Starting camera...") session.message = "Camera ready. Find your frame."
+                if (session.message == "Starting camera...") session.message = when (mode) {
+                    CaptureMode.PHOTO -> "Camera ready. Find your frame."
+                    CaptureMode.VIDEO -> getString(R.string.video_ready_status)
+                    CaptureMode.SCAN -> getString(R.string.scan_ready_status)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -393,9 +452,9 @@ class MainActivity : ComponentActivity() {
                 capture = ::requestCapture, compose = ::compose, score = { scoreCurrent(recordHistory = true) },
                 mode = ::selectGuidanceMode,
                 pauseGuidance = ::toggleLiveGuidance,
-                previewZoom = camera::previewZoom,
+                previewZoom = { value -> if (session.captureMode != CaptureMode.SCAN) camera.previewZoom(value) },
                 zoom = { value ->
-                    cameraAction("Changing framing...") {
+                    if (session.captureMode != CaptureMode.SCAN) cameraAction("Changing framing...") {
                         camera.cancelFocus()
                         camera.setZoom(value)
                         session.fixBefore = null
@@ -448,7 +507,9 @@ class MainActivity : ComponentActivity() {
                 film = { film ->
                     session.film = film
                     render()
-                }
+                },
+                captureMode = ::selectCaptureMode,
+                cancelScan = ::cancelScan
             )
         )
         val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
@@ -477,6 +538,7 @@ class MainActivity : ComponentActivity() {
 
     private fun requestCapture() {
         when {
+            ready && session.captureMode != CaptureMode.PHOTO -> toggleRecording()
             ready -> capture()
             hasPermission() -> startCamera()
             getPreferences(MODE_PRIVATE).getBoolean("cameraRequested", false) && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) ->
@@ -508,12 +570,12 @@ class MainActivity : ComponentActivity() {
     /* Generated with the assistance of Anthropic Claude */
     /** Opens spherical panorama capture (T-18); this screen releases the camera in onStop and rebinds in onStart. */
     private fun openSphereCapture() {
-        if (busy || session.saving || !hasPermission()) return
+        if (busy || session.saving || !hasPermission() || scanMode || camera.recorder.isRecording) return
         startActivity(Intent(this, edu.wisc.cameramate.ui.panorama.SphereCaptureActivity::class.java))
     }
 
     private fun openWalkIn() {
-        if (busy || session.saving) return
+        if (busy || session.saving || scanMode || camera.recorder.isRecording) return
         val message = com.splats.app.WalkInActivity.getUnavailableReason(this)
         if (message != 0) {
             AlertDialog.Builder(this)
@@ -1133,7 +1195,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun flipCamera() {
-        if (!ready || busy || session.saving) return
+        if (!ready || busy || session.saving || camera.recorder.isRecording || session.captureMode == CaptureMode.SCAN) return
         val target = if (session.lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
         if (!camera.hasCamera(target)) return
         stopTapFocus()
@@ -1397,15 +1459,196 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private companion object {
-        const val TAG = "CameraMate"
-        const val RESULT_KIND = "ON_DEVICE_FRAMESENSE"
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-39: Photo <-> Video on the main camera. The camera is bound again with or without the video use case. */
+    private fun selectCaptureMode(mode: CaptureMode) {
+        if (scanMode || mode == CaptureMode.SCAN || mode == session.captureMode) return
+        if (busy || session.saving || camera.recorder.isRecording) return
+        cancelScoring()
+        stopTapFocus()
+        session.shotScore = null
+        session.fixBefore = null
+        session.captureMode = mode
+        binding?.cancel()
+        if (ready) session.desiredCamera = camera.effective
+        camera.close()
+        ready = false
+        session.message = "Starting camera..."
+        startCamera()
+    }
+
+    /** The red button: starts a video, or stops the one recording. */
+    private fun toggleRecording() {
+        if (camera.recorder.isRecording) {
+            camera.recorder.stop()
+            return
+        }
+        if (busy || session.saving) return
+        // Sound is asked for only when the first video with sound starts; a refusal records without it.
+        val format = RecordingFormat.forMode(session.captureMode) ?: return
+        if (format.audio && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED &&
+            !getPreferences(MODE_PRIVATE).getBoolean(MIC_ASKED_KEY, false)
+        ) {
+            getPreferences(MODE_PRIVATE).edit { putBoolean(MIC_ASKED_KEY, true) }
+            microphone.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startRecording()
+    }
+
+    private fun startRecording() {
+        if (!ready || camera.recorder.isRecording) return
+        cancelScoring()
+        val target = if (session.captureMode == CaptureMode.SCAN) {
+            val folder = File(filesDir, SCAN_FOLDER).apply { mkdirs() }
+            val file = File(folder, "scan-${System.currentTimeMillis()}.mp4")
+            scanFile = file
+            discardScan = false
+            scanCalibration = runCatching { camera.scanCalibration() }
+                .onFailure { android.util.Log.w(TAG, "Could not read the camera's focal length", it) }.getOrNull()
+            VideoRecorder.Target.PrivateFile(file)
+        } else {
+            VideoRecorder.Target.Gallery(RecordingFormat.galleryName(System.currentTimeMillis()))
+        }
+        val started = camera.recorder.start(target, captureRotation ?: screen.display?.rotation) { event -> onRecordEvent(event) }
+        if (!started) {
+            session.message = getString(if (session.captureMode == CaptureMode.SCAN) R.string.scan_failed else R.string.video_failed)
+            render()
+        }
+    }
+
+    private fun onRecordEvent(event: VideoRecordEvent) {
+        when (event) {
+            is VideoRecordEvent.Start -> {
+                session.recordingMillis = 0L
+                session.message = getString(R.string.video_recording_status)
+                // The screen stays on while recording, as in a stock camera.
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                render()
+            }
+            is VideoRecordEvent.Status -> {
+                val millis = event.recordingStats.recordedDurationNanos / 1_000_000
+                // Redraw once a second, when the timer changes.
+                if (millis / 1000 != (session.recordingMillis ?: -1000) / 1000) {
+                    session.recordingMillis = millis
+                    render()
+                } else {
+                    session.recordingMillis = millis
+                }
+            }
+            is VideoRecordEvent.Finalize -> onRecordingFinished(event)
+            else -> Unit
+        }
+    }
+
+    private fun onRecordingFinished(event: VideoRecordEvent.Finalize) {
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        session.recordingMillis = null
+        val millis = event.recordingStats.recordedDurationNanos / 1_000_000
+        // The duration limit, leaving the camera and a full phone still end in a playable file.
+        val usable = !event.hasError() || event.error in KEPT_ERRORS
+        if (!usable) android.util.Log.w(TAG, "Recording failed with error ${event.error}", event.cause)
+        if (session.captureMode != CaptureMode.SCAN) {
+            session.message = getString(if (usable) R.string.video_saved else R.string.video_failed)
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                Toast.makeText(this, session.message, Toast.LENGTH_SHORT).show()
+            }
+            render()
+            return
+        }
+        val file = scanFile
+        scanFile = null
+        when {
+            discardScan || file == null -> {
+                file?.delete()
+                setResult(RESULT_CANCELED)
+                finish()
+            }
+            !usable || !file.isFile || file.length() == 0L -> {
+                file.delete()
+                session.message = getString(R.string.scan_failed)
+                render()
+            }
+            millis < RecordingFormat.SCAN_MIN_MILLIS -> {
+                file.delete()
+                session.message = getString(R.string.scan_too_short)
+                Toast.makeText(this, R.string.scan_too_short, Toast.LENGTH_SHORT).show()
+                render()
+            }
+            else -> returnScan(file, millis)
+        }
+    }
+
+    /** Saves the camera's focal length beside the scan, logs it and hands the video back to Walk In. */
+    private fun returnScan(file: File, millis: Long) {
+        val calibration = scanCalibration
+        scanCalibration = null
+        if (calibration != null) {
+            calibration.put("durationMillis", millis)
+            runCatching { File(file.path.removeSuffix(".mp4") + ".json").writeText(calibration.toString(2)) }
+            android.util.Log.i(
+                TAG,
+                String.format(
+                    Locale.US, "Scan %s: %d x %d, focal %.1f px (%.1f px at 960, %s), %.1f s",
+                    file.name, calibration.optInt("videoWidth"), calibration.optInt("videoHeight"),
+                    calibration.optDouble("focalPx"), calibration.optDouble("focalPxAt960"),
+                    calibration.optString("focalSource"), millis / 1000.0
+                )
+            )
+        }
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_VIDEO_PATH, file.absolutePath))
+        finish()
+    }
+
+    /** Leaves scan mode without a video; a recording in progress is stopped and thrown away. */
+    private fun cancelScan() {
+        if (!scanMode) return
+        if (camera.recorder.isRecording) {
+            discardScan = true
+            camera.recorder.stop()
+            return
+        }
+        setResult(RESULT_CANCELED)
+        finish()
+    }
+
+    /** T-39: scan mode's fast-turn warning, redrawn only when it comes or goes. */
+    private fun watchTurnRate(x: Float, y: Float, nanos: Long) {
+        if (session.captureMode != CaptureMode.SCAN) return
+        setTurning(turnCheck.update(x, y, nanos))
+    }
+
+    private fun setTurning(fast: Boolean) {
+        if (session.turningFast == fast) return
+        session.turningFast = fast
+        if (fast) screen.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        render()
+    }
+
+    companion object {
+        /** T-39: Walk In opens the camera with this action, for a result carrying [EXTRA_VIDEO_PATH]. */
+        const val ACTION_RECORD_SCAN = "edu.wisc.cameramate.action.RECORD_SCAN"
+        const val EXTRA_VIDEO_PATH = "edu.wisc.cameramate.extra.VIDEO_PATH"
+
+        /** Private folder of scan recordings, which Walk In deletes once imported. */
+        const val SCAN_FOLDER = "walkin-recordings"
+
+        private const val TAG = "CameraMate"
+        private const val RESULT_KIND = "ON_DEVICE_FRAMESENSE"
 
         /** Longest edge of the image given to the on-device AI (T-33). */
-        const val AI_IMAGE_EDGE = 768
+        private const val AI_IMAGE_EDGE = 768
 
         /** Time for the preview to show the new zoom before the view is scored again (T-38). */
-        const val ALIGN_SETTLE_MS = 500L
-        const val AI_ENGINE_KEY = "aiEngine"
+        private const val ALIGN_SETTLE_MS = 500L
+        private const val AI_ENGINE_KEY = "aiEngine"
+        private const val MIC_ASKED_KEY = "microphoneAsked"
+
+        /** Finalize errors after which the file is still a playable recording. */
+        private val KEPT_ERRORS = setOf(
+            VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED,
+            VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE,
+            VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE
+        )
     }
 }

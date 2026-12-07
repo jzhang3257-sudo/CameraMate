@@ -23,11 +23,14 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import edu.wisc.cameramate.domain.logic.CaptureMode
 import edu.wisc.cameramate.domain.logic.CompositionGeometry
+import edu.wisc.cameramate.domain.logic.RecordingFormat
 import edu.wisc.cameramate.domain.model.CameraAdjustments
 import edu.wisc.cameramate.domain.model.ComposePlan
 import edu.wisc.cameramate.domain.model.FocusPoint
@@ -71,6 +74,13 @@ class CameraSession(private val context: Context) {
     private var capture: ImageCapture? = null
     private var previewUseCase: Preview? = null
 
+    /** T-39: the recorder of Video and Scan mode; one implementation for the camera and Walk In. */
+    val recorder = VideoRecorder(context)
+
+    /** What the bound use cases shoot (T-39). */
+    var mode: CaptureMode = CaptureMode.PHOTO
+        private set
+
     private var owner: LifecycleOwner? = null
     private var primary: CameraInfo? = null
     private var wide: CameraInfo? = null
@@ -94,11 +104,14 @@ class CameraSession(private val context: Context) {
         owner: LifecycleOwner,
         view: PreviewView,
         lensFacing: Int = CameraSelector.LENS_FACING_BACK,
-        flashMode: Int = ImageCapture.FLASH_MODE_OFF
+        flashMode: Int = ImageCapture.FLASH_MODE_OFF,
+        mode: CaptureMode = CaptureMode.PHOTO
     ) {
         val cameraProvider = ProcessCameraProvider.getInstance(context).await()
         provider = cameraProvider
-        this.lensFacing = lensFacing
+        val format = RecordingFormat.forMode(mode)
+        this.lensFacing = RecordingFormat.lensFacing(mode, lensFacing, CameraSelector.LENS_FACING_BACK)
+        this.mode = mode
         val preview = Preview.Builder().setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9)
             .setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0)
             .build().also { it.surfaceProvider = view.surfaceProvider }
@@ -106,15 +119,26 @@ class CameraSession(private val context: Context) {
             .setTargetAspectRatio(androidx.camera.core.AspectRatio.RATIO_16_9)
             .setTargetRotation(view.display?.rotation ?: Surface.ROTATION_0).build()
         cameraProvider.unbindAll()
-        camera = cameraProvider.bindToLifecycle(owner, selectorFor(lensFacing), preview, imageCapture)
+        val selector = selectorFor(this.lensFacing)
+        val video = format?.let { recorder.useCase(it, this.lensFacing == CameraSelector.LENS_FACING_FRONT) }
+        val photo = imageCapture.takeIf { format == null || format.keepPhotoCapture }
+        camera = try {
+            cameraProvider.bindToLifecycle(owner, selector, *listOfNotNull<UseCase>(preview, photo, video).toTypedArray())
+        } catch (failure: IllegalArgumentException) {
+            // T-39: a camera that cannot stream the preview, a photo and a video together records without photos.
+            if (video == null || photo == null) throw failure
+            android.util.Log.i("CameraMate", "Preview, photo and video cannot be bound together; recording without photos", failure)
+            cameraProvider.bindToLifecycle(owner, selector, preview, video)
+        }
+        val photoBound = photo != null && cameraProvider.isBound(photo)
         this.owner = owner
         val main = checkNotNull(camera).cameraInfo
         primary = main
         nativeScale = 1f
         val mainMin = main.zoomState.value?.minZoomRatio ?: 1f
-        // Some phones expose the ultrawide as a separate CameraX camera.
-        wide = if (lensFacing == CameraSelector.LENS_FACING_BACK && mainMin > 0.5f) {
-            selectorFor(lensFacing).filter(cameraProvider.availableCameraInfos)
+        // Some phones expose the ultrawide as a separate CameraX camera. Scan mode keeps to the main camera.
+        wide = if (this.lensFacing == CameraSelector.LENS_FACING_BACK && mainMin > 0.5f && format?.backMainOnly != true) {
+            selectorFor(this.lensFacing).filter(cameraProvider.availableCameraInfos)
                 .filter { candidate ->
                     val scale = candidate.intrinsicZoomRatio
                     val limits = candidate.zoomState.value
@@ -122,7 +146,7 @@ class CameraSession(private val context: Context) {
                         scale * limits.minZoomRatio < mainMin && scale * limits.maxZoomRatio >= mainMin
                 }.minByOrNull { it.intrinsicZoomRatio * it.zoomState.value!!.minZoomRatio }
         } else null
-        capture = imageCapture
+        capture = imageCapture.takeIf { photoBound }
         previewUseCase = preview
         effective = CameraAdjustments(1.0, 0.0, null)
         setFlash(flashMode)
@@ -131,8 +155,10 @@ class CameraSession(private val context: Context) {
 
     fun close() {
         // Unbind only this screen's use cases: another screen (360° capture) may already own the camera.
-        listOfNotNull<androidx.camera.core.UseCase>(previewUseCase, capture).takeIf { it.isNotEmpty() }
+        recorder.stop()
+        listOfNotNull(previewUseCase, capture, recorder.bound).takeIf { it.isNotEmpty() }
             ?.let { provider?.unbind(*it.toTypedArray()) }
+        recorder.release()
         owner = null
         primary = null
         wide = null
@@ -143,6 +169,9 @@ class CameraSession(private val context: Context) {
     }
 
     fun hasFlash(): Boolean = camera?.cameraInfo?.hasFlashUnit() == true
+
+    /** T-39: the bound camera's focal length in pixels for the video size, and what it came from; see [VideoRecorder]. */
+    fun scanCalibration(): JSONObject? = camera?.cameraInfo?.let { recorder.calibration(it) }
 
     /** True when the provider reports a camera for [lensFacing], without binding it. */
     fun hasCamera(lensFacing: Int): Boolean {
@@ -347,14 +376,16 @@ class CameraSession(private val context: Context) {
         val provider = provider ?: return active
         val lifecycle = owner ?: return active
         val preview = previewUseCase ?: return active
-        val image = capture ?: return active
-        provider.unbind(preview, image)
+        // T-39: changing lens would end a recording, so the zoom stays on the lens it started on.
+        if (recorder.isRecording) return active
+        val useCases = listOfNotNull(preview, capture, recorder.bound).toTypedArray()
+        provider.unbind(*useCases)
         camera = try {
-            provider.bindToLifecycle(lifecycle, target.cameraSelector, preview, image)
+            provider.bindToLifecycle(lifecycle, target.cameraSelector, *useCases)
         } catch (failure: IllegalArgumentException) {
             wide = null
             nativeScale = 1f
-            return provider.bindToLifecycle(lifecycle, main.cameraSelector, preview, image).also { camera = it }
+            return provider.bindToLifecycle(lifecycle, main.cameraSelector, *useCases).also { camera = it }
         }
         nativeScale = scale
         return camera

@@ -1380,10 +1380,10 @@ index 0000000..b8910f0
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..1558ffe
+index 0000000..f4a0cb7
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,3045 @@
+@@ -0,0 +1,3059 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -1974,6 +1974,8 @@ index 0000000..1558ffe
 +    Open(String),
 +    Enter,
 +    NewScan(Quality),
++    /// Record a walk with CameraMate's camera in scan mode, then import it like a chosen video.
++    RecordScan(Quality),
 +    StopTraining,
 +    TrainAgain(String, Quality),
 +    Delete(String),
@@ -2523,7 +2525,8 @@ index 0000000..1558ffe
 +        self.start_training(process, id);
 +    }
 +
-+    fn import(&mut self, quality: Quality) {
++    /// Imports a chosen file, or with [record] a walk recorded now in CameraMate's camera.
++    fn import(&mut self, quality: Quality, record: bool) {
 +        let Some(store) = self.store.as_mut() else {
 +            self.say("Storage is unavailable");
 +            return;
@@ -2536,7 +2539,11 @@ index 0000000..1558ffe
 +        tokio_wasm::task::spawn(async move {
 +            use tokio::io::AsyncReadExt;
 +            let result: Result<bool, Option<String>> = async {
-+                let mut reader = rrfd::pick_file().await.map_err(|_| None)?;
++                let mut reader: Box<dyn tokio::io::AsyncRead + Unpin + Send> = if record {
++                    Box::new(rrfd::record_video().await.map_err(|_| None)?)
++                } else {
++                    Box::new(rrfd::pick_file().await.map_err(|_| None)?)
++                };
 +                let incoming = dir.join("incoming.part");
 +                let mut head = [0u8; 12];
 +                let mut read = 0;
@@ -2749,7 +2756,11 @@ index 0000000..1558ffe
 +                Action::Enter => self.screen = Screen::Scene,
 +                Action::NewScan(quality) => {
 +                    self.new_scan = None;
-+                    self.import(quality);
++                    self.import(quality, false);
++                }
++                Action::RecordScan(quality) => {
++                    self.new_scan = None;
++                    self.import(quality, true);
 +                }
 +                Action::StopTraining => self.stop_training(process),
 +                Action::TrainAgain(id, quality) => {
@@ -3177,15 +3188,18 @@ index 0000000..1558ffe
 +                ui.label(RichText::new("New scan").size(21.0).strong().color(TEXT));
 +                ui.add_space(4.0);
 +                ui.label(
-+                    RichText::new("Pick a video of the room from your camera. The phone finds the camera path and trains a model you can walk into.")
++                    RichText::new("Record a slow walk through the room, or pick a video from your camera. The phone finds the camera path and trains a model you can walk into.")
 +                        .size(13.0)
 +                        .color(MUTED),
 +                );
 +                ui.add_space(14.0);
 +                Self::quality_list(ui, width, &mut choice, &mut custom);
 +                ui.add_space(10.0);
-+                ui.horizontal(|ui| {
-+                    if pill(ui, "Choose file", PillKind::Primary, time * 0.05).clicked() {
++                ui.horizontal_wrapped(|ui| {
++                    if pill(ui, "Record", PillKind::Primary, time * 0.05).clicked() {
++                        self.actions.push(Action::RecordScan(choice));
++                    }
++                    if pill(ui, "Choose file", PillKind::Plain, 0.0).clicked() {
 +                        self.actions.push(Action::NewScan(choice));
 +                    }
 +                    if pill(ui, "Cancel", PillKind::Plain, 0.0).clicked() {
@@ -4447,7 +4461,7 @@ index 67eab51..66329f7 100644
  lazy_static = "1.5.0"
  
 diff --git a/crates/rrfd/src/android.rs b/crates/rrfd/src/android.rs
-index 30494db..89ffbf5 100644
+index 30494db..364273e 100644
 --- a/crates/rrfd/src/android.rs
 +++ b/crates/rrfd/src/android.rs
 @@ -1,9 +1,8 @@
@@ -4470,7 +4484,7 @@ index 30494db..89ffbf5 100644
      static ref FILE_PICKER_CLASS: RwLock<Option<GlobalRef>> = RwLock::new(None);
  }
  
-@@ -20,80 +18,115 @@ lazy_static! {
+@@ -20,80 +18,145 @@ lazy_static! {
  pub fn jni_initialize(vm: Arc<jni::JavaVM>) {
      let mut env = vm.get_env().expect("Cannot get reference to the JNIEnv");
      let class = env.find_class("com/splats/app/FilePicker").unwrap();
@@ -4488,19 +4502,6 @@ index 30494db..89ffbf5 100644
  }
  
 -#[allow(unused)]
--pub(crate) async fn pick_file() -> std::io::Result<File> {
--    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
--    {
--        let channel = CHANNEL.write();
--        if let Ok(mut channel) = channel {
--            *channel = Some(sender);
--        } else {
--            return Err(std::io::Error::new(
--                std::io::ErrorKind::Other,
--                "Failed to initialize file picker channel",
--            ));
--        }
--    }
 +/// Closes the hosting activity, through `FilePicker.finishActivity()`.
 +pub fn finish_activity() {
 +    let finish = || -> jni::errors::Result<()> {
@@ -4514,17 +4515,7 @@ index 30494db..89ffbf5 100644
 +    // Without the bridge there is nothing to close; the system back button still works.
 +    let _ = finish();
 +}
- 
--    // Call method. Be sure this is scoped so we drop all guards before waiting.
--    {
--        let java_vm = VM
--            .read()
--            .unwrap()
--            .clone()
--            .expect("Failed to initialize Java VM");
--        let mut env = java_vm.attach_current_thread().map_err(|e| {
--            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
--        })?;
++
 +/// Tells the hosting activity that the first frame is drawn, through `FilePicker.firstFrameDrawn()`, so it
 +/// can take away the cover it shows until then.
 +pub fn first_frame_drawn() {
@@ -4538,13 +4529,7 @@ index 30494db..89ffbf5 100644
 +    };
 +    let _ = call();
 +}
- 
--        let class = FILE_PICKER_CLASS
--            .read()
--            .expect("Failed to initialize FilePicker class");
--        let method = START_FILE_PICKER
--            .read()
--            .expect("Failed to initialize FilePicker method");
++
 +/// How far, in pixels, the window's centre lies below the centre of the drawing area, through
 +/// `FilePicker.introOffset()`. The splash screen is centred on the window.
 +pub fn intro_offset() -> f32 {
@@ -4557,16 +4542,7 @@ index 30494db..89ffbf5 100644
 +    };
 +    call().unwrap_or(0.0)
 +}
- 
--        // SAFETY: This is safe as long as we cached the method in the right way, and
--        // this matches the Java side. Not much more we can do here.
--        let _ = unsafe {
--            env.call_static_method_unchecked(
--                class.as_ref().expect("Failed to get class reference"),
--                method.as_ref().expect("Failed to get method reference"),
--                jni::signature::ReturnType::Primitive(Primitive::Void),
--                &[],
--            )
++
 +/// Turns the video at [video] into `dataset.zip` in [out_dir], through `FilePicker.buildVideoDataset`.
 +/// Blocks for as long as that takes (minutes for a long video): call it off the async runtime.
 +pub fn build_video_dataset(video: &str, out_dir: &str) -> Result<(), String> {
@@ -4587,10 +4563,7 @@ index 30494db..89ffbf5 100644
 +            .l()?;
 +        if result.is_null() {
 +            return Ok(None);
-         }
--        .map_err(|e| {
--            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
--        })?;
++        }
 +        let text = jni::objects::JString::from(result);
 +        let message: String = env.get_string(&text)?.into();
 +        Ok(Some(message))
@@ -4599,6 +4572,88 @@ index 30494db..89ffbf5 100644
 +        Ok(None) => Ok(()),
 +        Ok(Some(message)) => Err(message),
 +        Err(err) => Err(err.to_string()),
++    }
++}
++
+ pub(crate) async fn pick_file() -> std::io::Result<File> {
++    pick_document(None).await
++}
++
++/// Opens CameraMate's camera in scan mode, through `FilePicker.startRecorder()`, and waits for the recorded
++/// video. It arrives through the same callback as a picked document.
++pub(crate) async fn record_video() -> std::io::Result<File> {
+     let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+     {
+-        let channel = CHANNEL.write();
+-        if let Ok(mut channel) = channel {
+-            *channel = Some(sender);
+-        } else {
+-            return Err(std::io::Error::new(
+-                std::io::ErrorKind::Other,
+-                "Failed to initialize file picker channel",
+-            ));
++        let mut channel = CHANNEL.write().unwrap();
++        if channel.is_some() {
++            return Err(std::io::Error::other("A document picker is already open"));
+         }
++        *channel = Some(sender);
+     }
++    let launch = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        env.call_static_method(class, "startRecorder", "()V", &[])?;
++        Ok(())
++    };
++    if let Err(err) = launch() {
++        CHANNEL.write().unwrap().take();
++        return Err(std::io::Error::other(err));
++    }
++    receiver
++        .recv()
++        .await
++        .flatten()
++        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "No video recorded"))
++}
+ 
+-    // Call method. Be sure this is scoped so we drop all guards before waiting.
++pub(crate) async fn pick_document(save_name: Option<&str>) -> std::io::Result<File> {
++    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+     {
+-        let java_vm = VM
+-            .read()
+-            .unwrap()
+-            .clone()
+-            .expect("Failed to initialize Java VM");
+-        let mut env = java_vm.attach_current_thread().map_err(|e| {
+-            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
+-        })?;
+-
+-        let class = FILE_PICKER_CLASS
+-            .read()
+-            .expect("Failed to initialize FilePicker class");
+-        let method = START_FILE_PICKER
+-            .read()
+-            .expect("Failed to initialize FilePicker method");
+-
+-        // SAFETY: This is safe as long as we cached the method in the right way, and
+-        // this matches the Java side. Not much more we can do here.
+-        let _ = unsafe {
+-            env.call_static_method_unchecked(
+-                class.as_ref().expect("Failed to get class reference"),
+-                method.as_ref().expect("Failed to get method reference"),
+-                jni::signature::ReturnType::Primitive(Primitive::Void),
+-                &[],
+-            )
++        let mut channel = CHANNEL.write().unwrap();
++        if channel.is_some() {
++            return Err(std::io::Error::other("A document picker is already open"));
+         }
+-        .map_err(|e| {
+-            std::io::Error::new(std::io::ErrorKind::Other, format!("JNI error: {:?}", e))
+-        })?;
++        *channel = Some(sender);
      }
 -    let file = receiver.recv().await.ok_or_else(|| {
 -        std::io::Error::new(
@@ -4606,12 +4661,7 @@ index 30494db..89ffbf5 100644
 -            "Failed to receive file picker result",
 -        )
 -    });
-+}
-+
-+pub(crate) async fn pick_file() -> std::io::Result<File> {
-+    pick_document(None).await
-+}
- 
+-
 -    match file {
 -        Ok(Some(file)) => Ok(file),
 -        Ok(None) => Err(std::io::Error::new(
@@ -4619,15 +4669,6 @@ index 30494db..89ffbf5 100644
 -            "No file selected",
 -        )),
 -        Err(e) => Err(e),
-+pub(crate) async fn pick_document(save_name: Option<&str>) -> std::io::Result<File> {
-+    let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
-+    {
-+        let mut channel = CHANNEL.write().unwrap();
-+        if channel.is_some() {
-+            return Err(std::io::Error::other("A document picker is already open"));
-+        }
-+        *channel = Some(sender);
-+    }
 +    let launch = || -> jni::errors::Result<()> {
 +        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
 +        let mut env = vm.attach_current_thread()?;
@@ -4650,7 +4691,7 @@ index 30494db..89ffbf5 100644
  }
  
  #[unsafe(no_mangle)]
-@@ -105,17 +138,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
+@@ -105,17 +168,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
      let file = if fd < 0 {
          None
      } else {
@@ -4674,10 +4715,32 @@ index 30494db..89ffbf5 100644
      }
  }
 diff --git a/crates/rrfd/src/lib.rs b/crates/rrfd/src/lib.rs
-index 00a067f..d7f85b2 100644
+index 00a067f..944f785 100644
 --- a/crates/rrfd/src/lib.rs
 +++ b/crates/rrfd/src/lib.rs
-@@ -55,6 +55,11 @@ pub async fn pick_directory() -> Result<PathBuf, PickFileError> {
+@@ -44,6 +44,21 @@ pub async fn pick_file() -> Result<impl AsyncRead + Unpin, PickFileError> {
+     }
+ }
+ 
++/// Records a video with CameraMate's camera and returns it like a picked file. Only Android has that camera;
++/// elsewhere this picks a file.
++pub async fn record_video() -> Result<impl AsyncRead + Unpin, PickFileError> {
++    #[cfg(target_os = "android")]
++    {
++        let file = android::record_video().await?;
++        Ok(tokio::io::BufReader::new(file))
++    }
++
++    #[cfg(not(target_os = "android"))]
++    {
++        pick_file().await
++    }
++}
++
+ pub async fn pick_directory() -> Result<PathBuf, PickFileError> {
+     #[cfg(all(not(target_os = "android"), not(target_family = "wasm")))]
+     {
+@@ -55,6 +70,11 @@ pub async fn pick_directory() -> Result<PathBuf, PickFileError> {
          Ok(dir.path().to_path_buf())
      }
  
@@ -4689,7 +4752,7 @@ index 00a067f..d7f85b2 100644
      #[cfg(target_family = "wasm")]
      {
          wasm::pick_directory().await
-@@ -63,7 +68,6 @@ pub async fn pick_directory() -> Result<PathBuf, PickFileError> {
+@@ -63,7 +83,6 @@ pub async fn pick_directory() -> Result<PathBuf, PickFileError> {
  
  /// Saves data to a file and returns the filename the data was saved too.
  ///
@@ -4697,7 +4760,7 @@ index 00a067f..d7f85b2 100644
  pub async fn save_file(default_name: &str, data: Vec<u8>) -> Result<(), PickFileError> {
      #[cfg(all(not(target_os = "android"), not(target_family = "wasm")))]
      {
-@@ -85,8 +89,10 @@ pub async fn save_file(default_name: &str, data: Vec<u8>) -> Result<(), PickFile
+@@ -85,8 +104,10 @@ pub async fn save_file(default_name: &str, data: Vec<u8>) -> Result<(), PickFile
  
      #[cfg(target_os = "android")]
      {

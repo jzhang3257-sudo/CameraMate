@@ -19,20 +19,31 @@ class CameraControls(context: Context) : LinearLayout(context) {
 
     private val filmIcon = FilmIconDrawable(resources.displayMetrics.density)
 
-    fun render(model: SessionViewModel, enabled: Boolean, events: CameraScreen.Events, filmOpen: Boolean, onFilm: () -> Unit, onMore: () -> Unit) {
+    fun render(
+        model: SessionViewModel,
+        enabled: Boolean,
+        recording: Boolean,
+        events: CameraScreen.Events,
+        filmOpen: Boolean,
+        onFilm: () -> Unit,
+        onMore: () -> Unit
+    ) {
+        // T-39: in Video mode the flash and film act on photos only, and nothing that rebinds the camera works
+        // while a video records.
+        val photo = model.captureMode == edu.wisc.cameramate.domain.logic.CaptureMode.PHOTO
         removeAllViews()
         val flash = when (model.flashMode) {
             ImageCapture.FLASH_MODE_AUTO -> "Auto"
             ImageCapture.FLASH_MODE_ON -> "On"
             else -> "Off"
         }
-        tool("ϟ", "Flash $flash", enabled && model.hasFlash, events.flash)
+        tool("ϟ", "Flash $flash", enabled && photo && model.hasFlash, events.flash)
         tool("▦", if (model.grid) "Grid on" else "Grid off", enabled, events.grid)
         tool("⊕", if (model.levelEnabled) "Horizon level on" else "Horizon level off", enabled && events.levelAvailable, events.level)
             .setTextColor(if (model.levelEnabled) CameraPalette.accent else Color.WHITE)
-        tool("⇄", if (model.lensFacing == CameraSelector.LENS_FACING_BACK) "Switch to front camera" else "Switch to back camera", enabled && model.canFlip, events.flip)
-        filmTool(model, enabled, filmOpen, onFilm)
-        tool("☷", "Camera controls", enabled, onMore)
+        tool("⇄", if (model.lensFacing == CameraSelector.LENS_FACING_BACK) "Switch to front camera" else "Switch to back camera", enabled && !recording && model.canFlip, events.flip)
+        filmTool(model, enabled && photo, filmOpen, onFilm)
+        tool("☷", "Camera controls", enabled && !recording, onMore)
     }
 
     /* Generated with the assistance of Anthropic Claude */

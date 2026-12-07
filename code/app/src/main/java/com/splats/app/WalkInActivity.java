@@ -144,8 +144,13 @@ public final class WalkInActivity extends GameActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FilePicker.REQUEST_RECORD) {
+            onRecorded(resultCode, data);
+            return;
+        }
         boolean saving = requestCode == FilePicker.REQUEST_SAVE;
         if (!saving && requestCode != FilePicker.REQUEST_OPEN) return;
+        if (!saving) FilePicker.onFileChosen();
 
         Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
         int fd = -1;
@@ -154,6 +159,23 @@ public final class WalkInActivity extends GameActivity {
                 if (file != null) fd = file.detachFd();
             } catch (IOException | SecurityException error) {
                 Toast.makeText(this, R.string.walk_in_file_error, Toast.LENGTH_SHORT).show();
+            }
+        }
+        FilePicker.onPicked(fd);
+    }
+
+    /* Generated with the assistance of Anthropic Claude */
+    /** T-39: the camera's scan recording goes to the import like a picked file; no recording cancels it. */
+    private void onRecorded(int resultCode, Intent data) {
+        String path = resultCode == RESULT_OK && data != null
+                ? data.getStringExtra(edu.wisc.cameramate.ui.MainActivity.EXTRA_VIDEO_PATH) : null;
+        int fd = -1;
+        if (path != null) {
+            try {
+                fd = ParcelFileDescriptor.open(new File(path), ParcelFileDescriptor.MODE_READ_ONLY).detachFd();
+                FilePicker.onRecorded(path);
+            } catch (IOException error) {
+                Toast.makeText(this, R.string.walk_in_record_error, Toast.LENGTH_SHORT).show();
             }
         }
         FilePicker.onPicked(fd);
