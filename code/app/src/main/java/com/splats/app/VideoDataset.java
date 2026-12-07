@@ -457,20 +457,31 @@ final class VideoDataset {
     }
 
     /**
-     * Picks the frames to keep from their timestamps, in decoding order: the first, then each frame at least 90% of
-     * [stepUs] after the last one kept, so a frame a little early still counts as the next one.
+     * Picks the frames to keep from their timestamps, in decoding order: the first, then the first frame in each later
+     * slot of [stepUs], counted from the first frame. A frame up to 10% of a step early still fills its slot. The
+     * slots are counted from the start rather than from the last kept frame, so frames do not drift closer than the
+     * step and [MAX_FRAMES] of them reach the end of a long video.
      */
     static final class FrameSampler {
         private final long stepUs;
+        private final long earlyUs;
+        private boolean started;
         private long nextUs;
 
         FrameSampler(long stepUs) {
             this.stepUs = stepUs;
+            this.earlyUs = stepUs / 10;
         }
 
         boolean keep(long timestampUs) {
-            if (timestampUs < nextUs) return false;
-            nextUs = timestampUs + stepUs * 9 / 10;
+            if (!started) {
+                started = true;
+                nextUs = timestampUs + stepUs;
+                return true;
+            }
+            if (timestampUs < nextUs - earlyUs) return false;
+            // Skip the slots a gap in the video left empty, so the frames after it are not kept in a burst.
+            while (nextUs - earlyUs <= timestampUs) nextUs += stepUs;
             return true;
         }
     }

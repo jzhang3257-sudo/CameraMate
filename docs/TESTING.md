@@ -82,6 +82,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 - vivo iQOO Z1 (V1986A, from the shots' EXIF) for 360° capture, stitching and saving (T-18, T-19, T-21), 2026-11-16 to 2026-11-18; Walk In on Android 12 with a Mali-G77 GPU (T-37), 2026-12-06.
 - Samsung Galaxy S24 Ultra (SM-S928U1, from the shots' EXIF): one 360° set taken with an app build from before T-22, re-stitched on the emulator (T-22), 2026-11-19.
 - Samsung Galaxy S24 Ultra (SM-S928U1, Snapdragon 8 Gen 3, Adreno, Android 17), over USB: camera, Score, Back and Walk In training and viewing (T-36, T-37, T-38), 2026-12-05; Walk In with COLMAP, its crash fix, leaving and video reading (T-37), 2026-12-06.
+- HUAWEI P60 (LNA-AL00, Snapdragon, Adreno, Android 12 / API 31), over USB: Walk In video reading, COLMAP settings and frame sampling (T-37), 2026-12-07.
 - OnePlus 13R for historical prototype testing before the import (see [code/README.md](../code/README.md#validation-and-limits)).
 
 ## Known Issues
@@ -92,7 +93,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 - `DirectAiRequestTest.directCompositionUsesHttpsAndValidatesProviderEnvelope` fails in local runs ("Can't reach photo enhancement"); it needs network access.
 - `detekt` and `ktlintCheck` report pre-existing issues in older files.
 - Once, the main camera switched to the front camera after the controls panel was opened; not reproduced (T-18 log).
-- Walk In: COLMAP can split a long video into several models when the camera turns quickly, and only the largest is trained. IMG_8726 (142 s, rooms) is kept at about two frames a second (at most 300 frames), and COLMAP placed 160 of them in three models; the trained room is blurred (6.8k splats at Quick). Keeping more frames for long videos may join them; not yet tried.
+- Walk In: COLMAP can split a long video into several models when the camera turns quickly, and only the largest is trained. IMG_8726 (142 s, rooms) is kept at about two frames a second (at most 300 frames), and COLMAP placed 160 of them in three models; the trained room is blurred (6.8k splats at Quick). With the sampling fix of 2026-12-07 the frames reach the end of the video and COLMAP placed 172, still in three models. Every frame of 64 to 90 s, or every pair among frames 130 to 200, did not join them either in desktop COLMAP runs: the camera turns past white walls and doors with too few features.
 - Walk In: the S24 Ultra throttles under COLMAP. Warm (thermal status 2 to 3, battery about 40 °C), the backpack video's matching took 322 s instead of about 95 to 150 s and its mapping 660 s instead of about 250 s; a scan right after another is slower than the first.
 - Walk In: COLMAP places the room video (IMG_8726) differently from run to run (159 to 163 frames, up to 1.7° apart), so changes to its settings can only be judged on it within that spread.
 - Walk In: pinch zoom has not been checked on a phone; adb cannot inject a two-finger pinch on the S24 Ultra.
@@ -117,6 +118,16 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 
 Newest first. These are the detailed records behind the tables above.
+
+### T-37 Walk In frame sampling of long videos on the HUAWEI P60 — 2026-12-07
+
+Assisted by Anthropic Claude. Branch `feature/T-37-walkin-faster-import` after 32e5e7a, built for arm64-v8a and installed over USB on the HUAWEI P60 (LNA-AL00, Snapdragon, Adreno, Android 12), phone at thermal status 0; driven with adb. The room video IMG_8726 (1080p, 30 fps, 142.38 s) was picked with New scan at Quick, read with MediaCodec (`debug.walkin.decoder=mediacodec`) and its frames kept (`debug.walkin.keep_frames=1`).
+
+- **Bug.** For a video longer than a minute the step between kept frames is its length over 300 (474.6 ms here), but `FrameSampler` kept each frame at least 90% of a step after the last one kept. At 30 fps that was every 13th frame (433 ms), so the 300 frames ran out at 129.6 s and the last 12.8 s of the room video, the walk back toward the start, were never read.
+- **Fix.** `FrameSampler` now counts slots of one step from the first frame and keeps the first frame in each slot, up to 10% of a step early; after a gap in the video it skips the empty slots. Kept frames are 441 to 508 ms apart at 30 fps, and the 300th is at 141.9 s.
+- **On the phone.** 300 frames in 18.3 s. The last saved frame matches the video at 141.9 s (PSNR 24.3 dB against an FFmpeg frame there, 12 to 16 dB at 129.6, 135.0, 141.0 and 142.33 s). COLMAP placed 172 of 300 frames in three models at 0.865 px (6,293 points); before the fix it placed 159 to 160 in two or three models. Features 12.8 s, matching 15.9 s, mapping 24.8 s, undistortion 5.4 s.
+- **Not fixed by this.** The video still splits where the camera turns quickly past white walls and doors (about 66 to 76 s and 122 to 128 s), so only the largest model is trained.
+- **Checks.** `testDebugUnitTest` (250 tests, 0 failed, including frame sampler tests for an early frame, a gap and the room video's length) and `lintDebug` (0 errors, 69 warnings as before) pass.
 
 ### T-37 Walk In imports on the iQOO Z1 with two-pass mapping — 2026-12-06
 
