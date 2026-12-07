@@ -1380,10 +1380,10 @@ index 0000000..b8910f0
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..f4a0cb7
+index 0000000..edfc7f8
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,3059 @@
+@@ -0,0 +1,3072 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
@@ -1941,7 +1941,8 @@ index 0000000..f4a0cb7
 +
 +enum ShellEvent {
 +    Imported { job: Job, model: bool, quality: Quality },
-+    ImportFailed { dir: PathBuf, message: Option<String> },
++    /// [reopen] puts the New scan sheet back, for a recording the user cancelled in the camera.
++    ImportFailed { dir: PathBuf, message: Option<String>, reopen: Option<Quality> },
 +    ReplayLoaded { id: String, index: usize, splats: Splats<MainBackend> },
 +    /// Bounds of a model that has no saved view, to place the camera.
 +    Framed { id: String, bounds: BoundingBox },
@@ -2538,12 +2539,21 @@ index 0000000..f4a0cb7
 +        let dir = job.dir.clone();
 +        tokio_wasm::task::spawn(async move {
 +            use tokio::io::AsyncReadExt;
++            let reader: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>> = if record {
++                rrfd::record_video().await.ok().map(|file| Box::new(file) as _)
++            } else {
++                rrfd::pick_file().await.ok().map(|file| Box::new(file) as _)
++            };
++            let Some(mut reader) = reader else {
++                // Nothing was chosen or recorded: a cancelled recording returns to the sheet as it was.
++                let reopen = record.then_some(quality);
++                let _ = sender.send(ShellEvent::ImportFailed { dir, message: None, reopen });
++                if let Some(ctx) = EGUI_CTX.get() {
++                    ctx.request_repaint();
++                }
++                return;
++            };
 +            let result: Result<bool, Option<String>> = async {
-+                let mut reader: Box<dyn tokio::io::AsyncRead + Unpin + Send> = if record {
-+                    Box::new(rrfd::record_video().await.map_err(|_| None)?)
-+                } else {
-+                    Box::new(rrfd::pick_file().await.map_err(|_| None)?)
-+                };
 +                let incoming = dir.join("incoming.part");
 +                let mut head = [0u8; 12];
 +                let mut read = 0;
@@ -2579,7 +2589,7 @@ index 0000000..f4a0cb7
 +            .await;
 +            let event = match result {
 +                Ok(model) => ShellEvent::Imported { job, model, quality },
-+                Err(message) => ShellEvent::ImportFailed { dir, message },
++                Err(message) => ShellEvent::ImportFailed { dir, message, reopen: None },
 +            };
 +            let _ = sender.send(event);
 +            if let Some(ctx) = EGUI_CTX.get() {
@@ -2683,11 +2693,14 @@ index 0000000..f4a0cb7
 +                        self.start_training(process, &id);
 +                    }
 +                }
-+                ShellEvent::ImportFailed { dir, message } => {
++                ShellEvent::ImportFailed { dir, message, reopen } => {
 +                    self.importing = None;
 +                    let _ = std::fs::remove_dir_all(dir);
 +                    if let Some(message) = message {
 +                        self.say(message);
++                    }
++                    if reopen.is_some() {
++                        self.new_scan = reopen;
 +                    }
 +                }
 +                ShellEvent::ReplayLoaded { id, index, splats } => {

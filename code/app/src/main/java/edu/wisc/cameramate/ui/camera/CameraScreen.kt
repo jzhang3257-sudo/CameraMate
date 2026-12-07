@@ -257,6 +257,28 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             cornerRadius = dp(12).toFloat()
         }
     }
+    /** T-39: where the video just recorded went, with Open; it replaces the timer for a few seconds after Stop. */
+    private val savedText = label("", 13)
+    private val savedOpen = label("", 13).apply {
+        setTypeface(typeface, Typeface.BOLD)
+        setTextColor(CameraPalette.accent)
+        setPadding(dp(14), 0, 0, 0)
+    }
+    private val savedChip = LinearLayout(context).apply {
+        visibility = GONE
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14), 0, dp(14), 0)
+        isClickable = true
+        isFocusable = true
+        background = GradientDrawable().apply {
+            setColor(Color.argb(200, 12, 12, 12))
+            cornerRadius = dp(18).toFloat()
+        }
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        addView(savedText)
+        addView(savedOpen)
+    }
     private val turnWarning = label("", 17).apply {
         visibility = GONE
         gravity = Gravity.CENTER
@@ -565,6 +587,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         frame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeFilmChip(animate = false) }
         frame.addView(filmPicker)
         frame.addView(recordChip, FrameLayout.LayoutParams(-2, dp(32), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
+        frame.addView(savedChip, FrameLayout.LayoutParams(-2, dp(40), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
         frame.addView(turnWarning, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { setMargins(dp(24), 0, dp(24), 0) })
         frame.addView(scanHint, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(16), 0, dp(16), dp(14)) })
         placeFilmColumn()
@@ -1478,7 +1501,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         renderAi(model, events)
         renderGuidanceModes(model, busy, events, live)
         renderCaptureModes(model, busy, ready, live, events)
-        renderRecording(model, live)
+        renderRecording(model, live, events)
         renderQuickActions(model, busy, ready, live, events)
         tabs.removeAllViews()
         tabs.visibility = GONE
@@ -2102,7 +2125,7 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     }
 
     /** T-39: the timer while recording; in scan mode the hint to walk and the warning when the phone turns fast. */
-    private fun renderRecording(model: SessionViewModel, live: Boolean) {
+    private fun renderRecording(model: SessionViewModel, live: Boolean, events: Events) {
         val elapsed = model.recordingMillis
         val scan = model.captureMode == CaptureMode.SCAN
         recordChip.visibility = if (live && elapsed != null) VISIBLE else GONE
@@ -2116,6 +2139,12 @@ class CameraScreen(context: Context) : LinearLayout(context) {
             recordChip.setTextColor(Color.rgb(255, 82, 82))
             recordChip.contentDescription = context.getString(R.string.video_recording_status) + " " + clock
         }
+        val saved = model.savedVideo
+        savedChip.visibility = if (live && saved != null && elapsed == null && model.captureMode == CaptureMode.VIDEO) VISIBLE else GONE
+        savedText.text = context.getString(R.string.video_saved_notice)
+        savedOpen.text = context.getString(R.string.video_open)
+        savedChip.contentDescription = context.getString(R.string.video_saved_notice) + ". " + context.getString(R.string.video_open_description)
+        savedChip.setOnClickListener { saved?.let(events.openVideo) }
         scanHint.text = context.getString(R.string.scan_hint)
         scanHint.visibility = if (live && scan) VISIBLE else GONE
         turnWarning.text = context.getString(R.string.scan_too_fast)
@@ -2335,7 +2364,9 @@ class CameraScreen(context: Context) : LinearLayout(context) {
         /** T-39: switches the main camera between Photo and Video. */
         val captureMode: (CaptureMode) -> Unit = {},
         /** T-39: leaves scan mode without a recording. */
-        val cancelScan: () -> Unit = {}
+        val cancelScan: () -> Unit = {},
+        /** T-39: opens a video just saved to the gallery. */
+        val openVideo: (android.net.Uri) -> Unit = {}
     )
 }
 

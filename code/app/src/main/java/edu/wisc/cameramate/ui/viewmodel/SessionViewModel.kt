@@ -428,6 +428,9 @@ class SessionViewModel(private val savedState: SavedStateHandle) : ViewModel() {
     /** T-39: scan mode's warning that the phone turns too fast for Walk In. */
     var turningFast = false
 
+    /** T-39: the video just saved to the gallery, shown with an Open action for a few seconds. */
+    var savedVideo: android.net.Uri? = null
+
     /* Generated with the assistance of Anthropic Claude */
     /** T-34: the film roll loaded on the viewfinder; null shoots without a film look. */
     var film: edu.wisc.cameramate.image.FilmStock?

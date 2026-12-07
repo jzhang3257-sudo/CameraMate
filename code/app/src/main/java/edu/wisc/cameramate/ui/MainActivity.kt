@@ -207,6 +207,7 @@ class MainActivity : ComponentActivity() {
     /** The scan being recorded, and whether Back or Cancel asked to throw it away. */
     private var scanFile: File? = null
     private var discardScan = false
+    private var discardDialog: AlertDialog? = null
 
     /** The focal length and sensor facts of the scan being recorded, read while its camera is bound. */
     private var scanCalibration: org.json.JSONObject? = null
@@ -509,7 +510,8 @@ class MainActivity : ComponentActivity() {
                     render()
                 },
                 captureMode = ::selectCaptureMode,
-                cancelScan = ::cancelScan
+                cancelScan = ::cancelScan,
+                openVideo = ::openVideo
             )
         )
         val file = if (session.showAdjusted) session.adjusted ?: session.original else session.original
@@ -1499,6 +1501,7 @@ class MainActivity : ComponentActivity() {
     private fun startRecording() {
         if (!ready || camera.recorder.isRecording) return
         cancelScoring()
+        hideSavedVideo()
         val target = if (session.captureMode == CaptureMode.SCAN) {
             val folder = File(filesDir, SCAN_FOLDER).apply { mkdirs() }
             val file = File(folder, "scan-${System.currentTimeMillis()}.mp4")
@@ -1550,12 +1553,17 @@ class MainActivity : ComponentActivity() {
         if (!usable) android.util.Log.w(TAG, "Recording failed with error ${event.error}", event.cause)
         if (session.captureMode != CaptureMode.SCAN) {
             session.message = getString(if (usable) R.string.video_saved else R.string.video_failed)
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            val uri = event.outputResults.outputUri.takeIf { usable && it != android.net.Uri.EMPTY }
+            if (uri != null && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                // Where the video went stays on the frame for a few seconds, with Open.
+                showSavedVideo(uri)
+            } else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 Toast.makeText(this, session.message, Toast.LENGTH_SHORT).show()
             }
             render()
             return
         }
+        discardDialog?.dismiss()
         val file = scanFile
         scanFile = null
         when {
@@ -1600,16 +1608,54 @@ class MainActivity : ComponentActivity() {
         finish()
     }
 
-    /** Leaves scan mode without a video; a recording in progress is stopped and thrown away. */
+    /**
+     * Leaves scan mode without a video. Cancel, Back and the back gesture all come here; while recording they first
+     * ask, and Keep recording carries on with the same recording.
+     */
     private fun cancelScan() {
         if (!scanMode) return
         if (camera.recorder.isRecording) {
-            discardScan = true
-            camera.recorder.stop()
+            if (discardDialog?.isShowing == true) return
+            discardDialog = AlertDialog.Builder(this)
+                .setTitle(R.string.scan_discard_title)
+                .setMessage(R.string.scan_discard_message)
+                .setPositiveButton(R.string.scan_discard) { _, _ ->
+                    discardScan = true
+                    camera.recorder.stop()
+                }
+                .setNegativeButton(R.string.scan_keep_recording, null)
+                .setOnDismissListener { discardDialog = null }
+                .show()
             return
         }
         setResult(RESULT_CANCELED)
         finish()
+    }
+
+    private fun showSavedVideo(uri: android.net.Uri) {
+        session.savedVideo = uri
+        screen.removeCallbacks(hideSavedVideoLater)
+        screen.postDelayed(hideSavedVideoLater, SAVED_VIDEO_MS)
+    }
+
+    private val hideSavedVideoLater = Runnable { hideSavedVideo() }
+
+    private fun hideSavedVideo() {
+        screen.removeCallbacks(hideSavedVideoLater)
+        if (session.savedVideo == null) return
+        session.savedVideo = null
+        render()
+    }
+
+    /** Opens the video just saved in the phone's gallery or video player. */
+    private fun openVideo(uri: android.net.Uri) {
+        hideSavedVideo()
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            startActivity(view)
+        } catch (_: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, R.string.video_open_failed, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** T-39: scan mode's fast-turn warning, redrawn only when it comes or goes. */
@@ -1634,6 +1680,9 @@ class MainActivity : ComponentActivity() {
         const val SCAN_FOLDER = "walkin-recordings"
 
         private const val TAG = "CameraMate"
+
+        /** How long the frame says where a video was saved. */
+        private const val SAVED_VIDEO_MS = 6_000L
         private const val RESULT_KIND = "ON_DEVICE_FRAMESENSE"
 
         /** Longest edge of the image given to the on-device AI (T-33). */
