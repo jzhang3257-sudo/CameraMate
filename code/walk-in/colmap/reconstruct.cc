@@ -206,9 +206,12 @@ std::vector<std::string> Keyframes(const std::vector<std::string>& names, int st
 
 namespace {
 
-// COLMAP's sequential matching (what CreateSequentialFeatureMatcher runs), driven here so that its parts can be timed.
+int OrDefault(int value, int fallback) { return value > 0 ? value : fallback; }
+
+// COLMAP's sequential matching (what CreateSequentialFeatureMatcher runs), driven here so that its parts can be timed
+// and the matcher can be handed the pairs of several frames at once.
 void MatchSequential(const fs::path& database_path, const Settings& settings, Result& result) {
-  const int threads = settings.threads;
+  const int threads = OrDefault(settings.match_threads, settings.threads);
   colmap::SequentialPairingOptions pairing;
   pairing.overlap = settings.overlap;
   pairing.quadratic_overlap = settings.quadratic_overlap;
@@ -225,7 +228,8 @@ void MatchSequential(const fs::path& database_path, const Settings& settings, Re
   colmap::TwoViewGeometryOptions geometry;
 
   auto database = colmap::Database::Open(database_path);
-  auto cache = std::make_shared<colmap::FeatureMatcherCache>(pairing.CacheSize(), database);
+  const size_t cache_size = settings.match_cache > 0 ? settings.match_cache : pairing.CacheSize();
+  auto cache = std::make_shared<colmap::FeatureMatcherCache>(cache_size, database);
   colmap::FeatureMatcherController matcher(matching, geometry, cache);
   if (!matcher.Setup()) throw std::runtime_error("COLMAP's feature matcher did not start");
   colmap::TakeFeatureMatcherWorkerSeconds();
@@ -238,12 +242,19 @@ void MatchSequential(const fs::path& database_path, const Settings& settings, Re
   // The generator gives each frame's sequential pairs, one frame a call, then the pairs of one loop detection query
   // a call.
   const size_t sequential_calls = cache->GetImageIds().size();
+  const int batch = std::max(settings.match_batch, 1);
   size_t calls = 0;
+  std::vector<std::pair<colmap::image_t, colmap::image_t>> batch_pairs;
   timer.Restart();
   while (!pairs.HasFinished()) {
     const bool sequential = calls < sequential_calls;
-    matcher.Match(pairs.Next());
-    ++calls;
+    batch_pairs.clear();
+    for (int i = 0; i < batch && !pairs.HasFinished() && (calls < sequential_calls) == sequential; ++i) {
+      const auto next = pairs.Next();
+      ++calls;
+      batch_pairs.insert(batch_pairs.end(), next.begin(), next.end());
+    }
+    matcher.Match(batch_pairs);
     if (sequential && calls == sequential_calls) {
       result.sequential_seconds = timer.ElapsedSeconds();
       timer.Restart();
@@ -379,7 +390,8 @@ Result Reconstruct(const std::string& frames_dir,
     fs::create_directories(workspace);
     const fs::path database_path = fs::path(workspace) / "database.db";
     const bool reuse = settings.reuse_database && fs::exists(database_path);
-    if (!reuse) {
+    const bool reuse_features = !reuse && settings.reuse_features && fs::exists(database_path);
+    if (!reuse && !reuse_features) {
       fs::remove(database_path);
       fs::remove(fs::path(workspace) / "database.db-wal");
       fs::remove(fs::path(workspace) / "database.db-shm");
@@ -389,7 +401,7 @@ Result Reconstruct(const std::string& frames_dir,
     // Features: one shared SIMPLE_RADIAL camera, as every frame comes from the same video.
     progress.Set("Finding features", 0.0, true);
     timer.Start();
-    if (!reuse) {
+    if (!reuse && !reuse_features) {
       colmap::ImageReaderOptions reader;
       reader.image_path = frames_dir;
       reader.camera_model = "SIMPLE_RADIAL";
@@ -407,6 +419,11 @@ Result Reconstruct(const std::string& frames_dir,
     // Sequential matching, with loop detection when a vocabulary tree is given.
     progress.Set("Matching frames", kFeaturesEnd, true);
     timer.Restart();
+    if (reuse_features) {
+      auto database = colmap::Database::Open(database_path);
+      database->ClearMatches();
+      database->ClearTwoViewGeometries();
+    }
     if (!reuse) MatchSequential(database_path, settings, result);
     result.matching_seconds = timer.ElapsedSeconds();
     result.pair_stats = PairStats(*colmap::Database::Open(database_path), settings);
@@ -419,14 +436,15 @@ Result Reconstruct(const std::string& frames_dir,
       auto database = colmap::Database::Open(database_path);
       if (settings.global_mapper) {
         colmap::GlobalPipelineOptions options;
-        options.num_threads = settings.threads;
+        options.num_threads = OrDefault(settings.mapper_threads, settings.threads);
         options.image_path = frames_dir;
         colmap::GlobalPipeline mapper(options, database, models);
         mapper.Run();
       } else {
         auto options = std::make_shared<colmap::IncrementalPipelineOptions>();
-        options->num_threads = settings.threads;
+        options->num_threads = OrDefault(settings.mapper_threads, settings.threads);
         options->image_path = frames_dir;
+        options->ba_max_num_images_direct_dense_cpu_solver = settings.ba_dense_max_images;
         options->ba_global_frames_ratio = settings.ba_global_ratio;
         options->ba_global_points_ratio = settings.ba_global_ratio;
         options->ba_global_max_refinements = settings.ba_global_refinements;
@@ -449,6 +467,13 @@ Result Reconstruct(const std::string& frames_dir,
           options->ba_global_points_ratio = 1e9;
           options->ba_global_frames_freq = 1 << 30;
           options->ba_global_points_freq = 1 << 30;
+          if (settings.rest_local_ba_images > 0) options->mapper.ba_local_num_images = settings.rest_local_ba_images;
+          if (settings.rest_local_ba_iterations >= 0) {
+            options->ba_local_max_num_iterations = settings.rest_local_ba_iterations;
+          }
+          if (settings.rest_local_ba_refinements > 0) {
+            options->ba_local_max_refinements = settings.rest_local_ba_refinements;
+          }
           pass.Restart();
           MapIncrementally(options, database, models, result.second_pass);
           result.rest_seconds = pass.ElapsedSeconds();

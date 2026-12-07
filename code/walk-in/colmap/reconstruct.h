@@ -41,11 +41,36 @@ struct Settings {
   // For measuring the mapping alone: keep workspace/database.db from an earlier run of the same frames and skip
   // feature extraction and matching.
   bool reuse_database = false;
+  // For measuring the matching alone: keep the features in workspace/database.db from an earlier run of the same
+  // frames, and match them again.
+  bool reuse_features = false;
   // Log COLMAP's messages to standard error.
   bool verbose = false;
   // Worker threads; -1 uses every core.
   int threads = -1;
 
+  // The settings below are for measuring on a phone; their defaults keep COLMAP's behaviour.
+  //
+  // Threads for matching and geometric verification (each kind of worker gets this many) and for mapping (pose
+  // estimation and Ceres); -1 uses threads. On a big.LITTLE phone, fewer threads than cores keep the work on the
+  // big cores.
+  int match_threads = -1;
+  int mapper_threads = -1;
+  // Sequential matching hands COLMAP's matcher the pairs of this many frames at once. COLMAP waits for every pair of
+  // one call before the next, so with one frame's 8 pairs a call lasts as long as its slowest pair on a slow core.
+  // The same pairs are matched in the same way either way.
+  int match_batch = 1;
+  // Frames whose features (and descriptor index) the matcher keeps in memory; -1 uses COLMAP's 5 * max(overlap,
+  // loop_images), which is fewer than the 129 frames a quadratic overlap of 8 spans, so indexes are built again.
+  int match_cache = -1;
+  // Bundle adjustments of at most this many frames use Ceres' dense Schur solver, larger ones its sparse Schur solver
+  // (Eigen's sparse Cholesky, as Ceres is built without SuiteSparse); -1 keeps COLMAP's 50.
+  int ba_dense_max_images = -1;
+  // Local bundle adjustment of the second mapping pass (keyframe_step > 1): the frames adjusted around each new one
+  // (COLMAP: 6), the Ceres iterations (25) and the refinements (2); -1 keeps COLMAP's.
+  int rest_local_ba_images = -1;
+  int rest_local_ba_iterations = -1;
+  int rest_local_ba_refinements = -1;
 };
 
 // Where the time of one incremental mapping pass went, in seconds of wall time.

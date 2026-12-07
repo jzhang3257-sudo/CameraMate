@@ -171,7 +171,7 @@ index a4386b6..f9ca475 100644
   public:
    using Input = FeatureMatcherData;
 diff --git a/src/colmap/controllers/incremental_pipeline.cc b/src/colmap/controllers/incremental_pipeline.cc
-index 38051ac..23ac272 100644
+index 38051ac..e797dfb 100644
 --- a/src/colmap/controllers/incremental_pipeline.cc
 +++ b/src/colmap/controllers/incremental_pipeline.cc
 @@ -37,6 +37,8 @@
@@ -183,7 +183,7 @@ index 38051ac..23ac272 100644
  namespace colmap {
  namespace {
  
-@@ -47,6 +49,18 @@ namespace {
+@@ -47,6 +49,29 @@ namespace {
  constexpr int kDefaultCeresLocalMaxNumIterations = 25;
  constexpr int kDefaultCeresGlobalMaxNumIterations = 50;
  
@@ -199,10 +199,21 @@ index 38051ac..23ac272 100644
 +  Timer timer_;
 +};
 +
++void SetDirectDenseSolverLimit(const IncrementalPipelineOptions& options,
++                               BundleAdjustmentOptions& ba_options) {
++  const int limit = options.ba_max_num_images_direct_dense_cpu_solver;
++  if (limit < 0 || !ba_options.ceres) {
++    return;
++  }
++  ba_options.ceres->max_num_images_direct_dense_cpu_solver = limit;
++  ba_options.ceres->max_num_images_direct_sparse_cpu_solver = std::max(
++      ba_options.ceres->max_num_images_direct_sparse_cpu_solver, limit + 1);
++}
++
  void CustomizeIncrementalPipelineOptions(const DatabaseCache& database_cache,
                                           IncrementalPipelineOptions& options) {
    // If the total number of images is small then do not enforce the
-@@ -84,7 +98,10 @@ DatabaseCache::Options CreateDatabaseCacheOptions(
+@@ -84,7 +109,10 @@ DatabaseCache::Options CreateDatabaseCacheOptions(
  void IterativeGlobalRefinement(const IncrementalPipelineOptions& options,
                                 const IncrementalMapper::Options& mapper_options,
                                 IncrementalMapper& mapper,
@@ -214,7 +225,7 @@ index 38051ac..23ac272 100644
    LOG(INFO) << "Retriangulation and Global bundle adjustment";
    BundleAdjustmentOptions ba_options = options.GlobalBundleAdjustment();
    ba_options.check_if_stopped = std::move(check_if_stopped);
-@@ -96,6 +113,9 @@ void IterativeGlobalRefinement(const IncrementalPipelineOptions& options,
+@@ -96,6 +124,9 @@ void IterativeGlobalRefinement(const IncrementalPipelineOptions& options,
    if (!ba_options.check_if_stopped || !ba_options.check_if_stopped()) {
      mapper.FilterFrames(mapper_options);
    }
@@ -224,7 +235,23 @@ index 38051ac..23ac272 100644
  }
  
  void ExtractColors(const std::filesystem::path& image_path,
-@@ -569,8 +589,10 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+@@ -235,6 +266,7 @@ BundleAdjustmentOptions IncrementalPipelineOptions::LocalBundleAdjustment()
+     }
+     options.caspar->gpu_index = ba_gpu_index;
+   }
++  SetDirectDenseSolverLimit(*this, options);
+   return options;
+ }
+ 
+@@ -283,6 +315,7 @@ BundleAdjustmentOptions IncrementalPipelineOptions::GlobalBundleAdjustment()
+     }
+     options.caspar->gpu_index = ba_gpu_index;
+   }
++  SetDirectDenseSolverLimit(*this, options);
+   return options;
+ }
+ 
+@@ -569,8 +602,10 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
    ////////////////////////////////////////////////////////////////////////////
  
    if (reconstruction->NumRegFrames() == 0) {
@@ -235,7 +262,7 @@ index 38051ac..23ac272 100644
      if (init_status != Status::SUCCESS) {
        return init_status;
      }
-@@ -611,8 +633,11 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+@@ -611,8 +646,11 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
      // first, and if that fails, try (less reliable) structure-less
      // registration.
      for (const bool structure_less : structure_less_flags) {
@@ -247,7 +274,7 @@ index 38051ac..23ac272 100644
  
        for (size_t reg_trial = 0; reg_trial < next_images.size(); ++reg_trial) {
          next_image_id = next_images[reg_trial];
-@@ -625,6 +650,7 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+@@ -625,6 +663,7 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
              mapper.ObservationManager().NumVisiblePoints3D(next_image_id),
              mapper.ObservationManager().NumObservations(next_image_id));
  
@@ -255,7 +282,7 @@ index 38051ac..23ac272 100644
          if (structure_less) {
            LOG(INFO) << StringPrintf(
                "Registering image with structure-less fallback");
-@@ -663,17 +689,26 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+@@ -663,17 +702,26 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
  
      if (reg_next_success) {
        const Image& image = reconstruction->Image(next_image_id);
@@ -292,7 +319,7 @@ index 38051ac..23ac272 100644
  
        if (CheckIfStopped() || CheckReachedMaxRuntime()) {
          break;
-@@ -681,9 +716,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+@@ -681,9 +729,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
  
        if (CheckRunGlobalRefinement(
                *reconstruction, ba_prev_num_reg_frames, ba_prev_num_points)) {
@@ -308,7 +335,7 @@ index 38051ac..23ac272 100644
          if (CheckIfStopped() || CheckReachedMaxRuntime()) {
            break;
          }
-@@ -692,6 +730,7 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+@@ -692,6 +743,7 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
        }
  
        if (options_->extract_colors) {
@@ -316,7 +343,7 @@ index 38051ac..23ac272 100644
          for (const data_t& data_id : image.FramePtr()->ImageIds()) {
            ExtractColors(options_->image_path, data_id.id, *reconstruction);
          }
-@@ -717,9 +756,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+@@ -717,9 +769,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
      // bundle adjustment and try again to register one image. If this fails
      // once, then exit the incremental mapping.
      if (!reg_next_success && prev_reg_next_success) {
@@ -332,7 +359,7 @@ index 38051ac..23ac272 100644
      }
    } while (reg_next_success || prev_reg_next_success);
  
-@@ -731,9 +773,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
+@@ -731,9 +786,12 @@ IncrementalPipeline::Status IncrementalPipeline::ReconstructSubModel(
    if (reconstruction->NumRegFrames() > 0 &&
        reconstruction->NumRegFrames() != ba_prev_num_reg_frames &&
        reconstruction->NumPoints3D() != ba_prev_num_points) {
@@ -349,10 +376,22 @@ index 38051ac..23ac272 100644
    return Status::SUCCESS;
  }
 diff --git a/src/colmap/controllers/incremental_pipeline.h b/src/colmap/controllers/incremental_pipeline.h
-index 7cacc54..2f37dea 100644
+index 7cacc54..20e9250 100644
 --- a/src/colmap/controllers/incremental_pipeline.h
 +++ b/src/colmap/controllers/incremental_pipeline.h
-@@ -246,6 +246,31 @@ class IncrementalPipeline : public BaseController {
+@@ -137,6 +137,11 @@ struct IncrementalPipelineOptions {
+   int ba_global_max_refinements = 5;
+   double ba_global_max_refinement_change = 0.0005;
+ 
++  // Walk In (Android): local and global bundle adjustments of at most this
++  // many images use Ceres' dense Schur solver, larger ones its sparse Schur
++  // solver. If -1, the default of CeresBundleAdjustmentOptions is used.
++  int ba_max_num_images_direct_dense_cpu_solver = -1;
++
+   // Whether to use Ceres' CUDA sparse linear algebra library, if available.
+   bool ba_use_gpu = false;
+   // GPU device index for bundle adjustment (-1 = auto-select).
+@@ -246,6 +251,31 @@ class IncrementalPipeline : public BaseController {
  
    void Run() override;
  
@@ -384,7 +423,7 @@ index 7cacc54..2f37dea 100644
    // Getter functions for python pipelines.
    std::shared_ptr<const IncrementalPipelineOptions> Options() const {
      return options_;
-@@ -288,6 +313,7 @@ class IncrementalPipeline : public BaseController {
+@@ -288,6 +318,7 @@ class IncrementalPipeline : public BaseController {
    std::shared_ptr<class ReconstructionManager> reconstruction_manager_;
    std::shared_ptr<class DatabaseCache> database_cache_;
    std::shared_ptr<Timer> total_run_timer_;
