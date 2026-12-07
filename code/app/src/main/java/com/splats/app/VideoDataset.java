@@ -212,6 +212,29 @@ final class VideoDataset {
         return null;
     }
 
+    /** The video track's width and height as the file records them, before rotation, or null if unknown. */
+    private static int[] trackSize(String path) {
+        android.media.MediaExtractor extractor = new android.media.MediaExtractor();
+        try {
+            extractor.setDataSource(path);
+            for (int i = 0; i < extractor.getTrackCount(); i++) {
+                android.media.MediaFormat format = extractor.getTrackFormat(i);
+                String mime = format.getString(android.media.MediaFormat.KEY_MIME);
+                if (mime != null && mime.startsWith("video/")) {
+                    return new int[] {
+                        format.getInteger(android.media.MediaFormat.KEY_WIDTH),
+                        format.getInteger(android.media.MediaFormat.KEY_HEIGHT)
+                    };
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // The size cannot be checked; trust the decoder.
+        } finally {
+            extractor.release();
+        }
+        return null;
+    }
+
     private static boolean javaVmGiven;
 
     private static int decode(String path, File frames, Progress progress, String decoder) throws IOException {
@@ -235,6 +258,15 @@ final class VideoDataset {
             int sourceWidth = grabber.getImageWidth();
             int sourceHeight = grabber.getImageHeight();
             if (sourceWidth <= 0 || sourceHeight <= 0) throw new IOException("The file has no video track");
+            if (decoder != null) {
+                // The MediaTek decoder of the iQOO Z1 reports a 1920 × 1080 HEVC video as 319 × 239, and its frames
+                // come out that small; decoding in software then gives the full frames.
+                int[] track = trackSize(path);
+                if (track != null && (track[0] != sourceWidth || track[1] != sourceHeight)) {
+                    throw new IOException(decoder + " reports " + sourceWidth + "x" + sourceHeight + " for a "
+                            + track[0] + "x" + track[1] + " video");
+                }
+            }
             // Frames are saved at SAVE_SIDE at most; scaling while converting saves work.
             double scale = Math.min(1.0, SAVE_SIDE / (double) Math.max(sourceWidth, sourceHeight));
             grabber.setImageWidth((int) Math.round(sourceWidth * scale) & ~1);

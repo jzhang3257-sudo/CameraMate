@@ -118,6 +118,16 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 Newest first. These are the detailed records behind the tables above.
 
+### T-37 Walk In imports on the iQOO Z1 with two-pass mapping — 2026-12-06
+
+Assisted by Anthropic Claude. Branch `fix/T-37-walkin-speed-and-crash` at 00ff3d5 (two-pass mapping, shared OpenMP runtime, Android 12 fix), COLMAP built from it for arm64-v8a, on the iQOO Z1 (MediaTek Dimensity, Mali-G77, Android 12) over USB, phone cool (thermal status 0, CPU 63 °C during the backpack). Each video was picked with New scan at Quick; times are from the app's log.
+
+- **MediaTek decoder.** The first room import gave a scan that would not open ("Failed to load format … early eof"). The phone's HEVC decoder (`c2.mtk.hevc.decoder`) reported the 1920 × 1080 room video as 319 × 239, and the frames were saved at 310 × 232: COLMAP placed 147 of 300 in three models, and 12 of the JPEGs were under the 16,387 bytes Brush reads first to find an image's size. It reported 319 × 239 for the 3840 × 2160 backpack video too. `VideoDataset` now compares the decoder's size with the video track's size and decodes in software when they differ; the log then reads "hevc_mediacodec reports 319x239 for a 3840x2160 video" and "Decoder: FFmpeg (software) … 3840x2160".
+- **Room video (IMG_8726, 1080p, 142 s).** Reading 32.0 s in software; features 15.7 s, matching 33.2 s, mapping 55.0 s (keyframes 7.7 s, the rest 47.3 s), undistortion 8.9 s. 160 of 300 frames in two models at 0.839 px, the same 160 frames as on the S24 Ultra. Quick trained in 192 s to 6.8k splats.
+- **Backpack video (IMG_8767, 4K HDR, 67 s).** Reading 131.9 s in software; features 43.5 s, matching 213.2 s, mapping 485.2 s (keyframes 73.4 s, the rest 411.8 s), undistortion 24.1 s: about 15 minutes from picking the video to training. 300 of 300 frames in one model at 0.491 px. Quick trained in 204 s to 53.4k splats; Orbit showed the backpack, the bottle and the carpet. The one-pass import of the same video on this phone earlier that day mapped in 611 s (features 40 s, matching 203 s, undistortion 23 s), so mapping took about 21% less; one run each, not alternated.
+- **Not done.** A one-pass run of the room video on this phone, so the room's mapping is not compared; hardware decoding on a MediaTek phone (the decoder's size is wrong, so reading is slower than on the S24 Ultra); the S24 Ultra with the decoder check.
+- **Checks.** `assembleDebug`, `testDebugUnitTest` (246 tests, 0 failed) and `lintDebug` (0 errors, 69 warnings as before) pass.
+
 ### T-37 Walk In on Android 12 (iQOO Z1) — 2026-12-06
 
 Assisted by Anthropic Claude. Branch `fix/T-37-walkin-speed-and-crash` at 6c7a449 (before the two-pass mapping) with the Walk In requirement lowered to Android 12, built for arm64-v8a and installed over USB on the iQOO Z1 (Mali-G77 MC9, Android 12, API 31); driven with adb. The video is the backpack video IMG_8767, at Quick.
