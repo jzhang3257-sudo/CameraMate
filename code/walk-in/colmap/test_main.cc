@@ -66,6 +66,10 @@ int main(int argc, char** argv) {
     if (settings.keyframe_step > 1) {
       std::printf("mapping passes: keyframes %.1f s, rest %.1f s\n", r.keyframe_seconds, r.rest_seconds);
     }
+    // The split timings, one part a line.
+    std::string details = walkin::TimingDetails(r);
+    for (size_t at; (at = details.find(" | ")) != std::string::npos;) details.replace(at, 3, "\n  ");
+    std::printf("  %s\n", details.c_str());
     std::fflush(stdout);
     if (!r.error.empty()) {
       std::printf("error: %s\n", r.error.c_str());

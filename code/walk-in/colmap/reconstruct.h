@@ -15,8 +15,8 @@ struct Settings {
   // SIFT's first octave: -1 doubles the image first, as COLMAP does by default; 0 starts at full size, which
   // finds features four times faster and places the frames as well.
   int first_octave = 0;
-  // Each frame is matched with this many frames on either side, and with frames 2, 4, 8, ... away when
-  // quadratic_overlap is set.
+  // Each frame is matched with the frames 1, 2, 4, ..., 2^(overlap-1) after it when quadratic_overlap is set (COLMAP
+  // 4.2.1 pairs either these or the overlap frames that follow, not both), so 8 reaches 128 frames ahead.
   int overlap = 8;
   bool quadratic_overlap = true;
   // A COLMAP vocabulary tree (faiss format). When set, every loop_period-th frame is also matched with the frames
@@ -45,6 +45,31 @@ struct Settings {
   bool verbose = false;
   // Worker threads; -1 uses every core.
   int threads = -1;
+
+};
+
+// Where the time of one incremental mapping pass went, in seconds of wall time.
+struct MappingTimes {
+  // Loading the database's matches into COLMAP's cache.
+  double load = 0;
+  // Registering the initial pair, with its bundle adjustment.
+  double initialization = 0;
+  // Choosing the next frames to register, and estimating their poses (failed trials included).
+  double find_next = 0;
+  double register_next = 0;
+  // Triangulating the points of each new frame.
+  double triangulate = 0;
+  // Local bundle adjustment with track merging and filtering, and how many ran.
+  double local_ba = 0;
+  int local_ba_count = 0;
+  // Retriangulation and global bundle adjustment, how many ran, and the last one alone.
+  double global_ba = 0;
+  int global_ba_count = 0;
+  double last_global_ba = 0;
+  // Reading the points' colours from the frames.
+  double colors = 0;
+  // The whole pass, loading included.
+  double total = 0;
 };
 
 struct Result {
@@ -63,6 +88,25 @@ struct Result {
   double keyframe_seconds = 0;
   double rest_seconds = 0;
   double undistortion_seconds = 0;
+
+  // Matching, split. loop_index_seconds builds the vocabulary tree index of every frame; sequential_seconds matches
+  // and verifies the sequential pairs; loop_seconds finds and matches the loop detection pairs. Matching and
+  // verification run at the same time on different threads, so their cost is given as the thread time the matcher
+  // and verifier workers spent on pairs, summed over the workers.
+  double loop_index_seconds = 0;
+  double sequential_seconds = 0;
+  double loop_seconds = 0;
+  double match_cpu_seconds = 0;
+  double verify_cpu_seconds = 0;
+  // The matched pairs by frame distance, as "distance:verified/matched/median inliers of the verified", and the pairs
+  // at other distances (from loop detection) as "loop:...". A pair is verified when its geometry has enough inliers.
+  std::string pair_stats;
+  // Mapping, split: the keyframe pass (or the only pass), then the pass adding the rest of the frames.
+  MappingTimes first_pass;
+  MappingTimes second_pass;
+  // The Ceres linear solvers the bundle adjustments used, with counts, and the largest adjustment's solver.
+  std::string ba_solvers;
+
   // Empty on success.
   std::string error;
 };
@@ -79,6 +123,9 @@ Result Reconstruct(const std::string& frames_dir,
                    const std::string& progress_file,
                    double progress_from,
                    double progress_to);
+
+// The split timings of a result (matching, both mapping passes, pairs and solvers) on one line, for the log.
+std::string TimingDetails(const Result& result);
 
 // The keyframes of Settings::keyframe_step: every step-th of names (in video order), and the last.
 std::vector<std::string> Keyframes(const std::vector<std::string>& names, int step);

@@ -2,9 +2,11 @@
 
 #include "colmap/controllers/feature_extraction.h"
 #include "colmap/controllers/feature_matching.h"
+#include "colmap/controllers/feature_matching_utils.h"
 #include "colmap/controllers/global_pipeline.h"
 #include "colmap/controllers/image_reader.h"
 #include "colmap/controllers/incremental_pipeline.h"
+#include "colmap/controllers/matcher_cache.h"
 #include "colmap/controllers/pairing.h"
 #include "colmap/estimators/two_view_geometry.h"
 #include "colmap/feature/extractor.h"
@@ -22,10 +24,15 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <regex>
+#include <set>
+#include <sstream>
+#include <unordered_map>
 
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -95,6 +102,10 @@ class ProgressSink : public google::LogSink {
 #else
     (void)severity;
 #endif
+    if (text.rfind(kSolverPrefix, 0) == 0) {
+      CountSolver(text.substr(sizeof(kSolverPrefix) - 1));
+      return;
+    }
     std::smatch match;
     if (std::regex_search(text, match, processed_)) {
       const int done = std::stoi(match[1]);
@@ -113,9 +124,39 @@ class ProgressSink : public google::LogSink {
     }
   }
 
+  // The linear solvers of the bundle adjustments, with counts, and the largest adjustment's.
+  std::string Solvers() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::ostringstream out;
+    for (const auto& [solver, count] : solver_counts_) out << solver << " x" << count << ", ";
+    out << "largest " << largest_images_ << " images " << largest_solver_;
+    return out.str();
+  }
+
  private:
+  static constexpr char kSolverPrefix[] = "Bundle adjustment solver: ";
+
+  // [text] is "N images, LINEAR_SOLVER SPARSE_LIBRARY DENSE_LIBRARY", as COLMAP (patched) logs it.
+  void CountSolver(const std::string& text) {
+    const size_t comma = text.find(", ");
+    if (comma == std::string::npos) return;
+    const int images = std::atoi(text.c_str());
+    const std::string solver = text.substr(comma + 2);
+    const std::string linear = solver.substr(0, solver.find(' '));
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++solver_counts_[linear];
+    if (images >= largest_images_) {
+      largest_images_ = images;
+      largest_solver_ = solver;
+    }
+  }
+
   Progress* progress_;
   const int frames_;
+  std::mutex mutex_;
+  std::map<std::string, int> solver_counts_;
+  int largest_images_ = 0;
+  std::string largest_solver_;
   const std::regex processed_{R"(Processed file \[(\d+)/(\d+)\])"};
   const std::regex matching_{R"(Processing image \[(\d+)/(\d+)\])"};
   const std::regex registering_{R"(num_reg_frames=(\d+))"};
@@ -165,6 +206,120 @@ std::vector<std::string> Keyframes(const std::vector<std::string>& names, int st
 
 namespace {
 
+// COLMAP's sequential matching (what CreateSequentialFeatureMatcher runs), driven here so that its parts can be timed.
+void MatchSequential(const fs::path& database_path, const Settings& settings, Result& result) {
+  const int threads = settings.threads;
+  colmap::SequentialPairingOptions pairing;
+  pairing.overlap = settings.overlap;
+  pairing.quadratic_overlap = settings.quadratic_overlap;
+  pairing.num_threads = threads;
+  if (!settings.vocab_tree.empty()) {
+    pairing.loop_detection = true;
+    pairing.vocab_tree_path = settings.vocab_tree;
+    pairing.loop_detection_period = settings.loop_period;
+    pairing.loop_detection_num_images = settings.loop_images;
+  }
+  colmap::FeatureMatchingOptions matching(colmap::FeatureMatcherType::SIFT_BRUTEFORCE);
+  matching.num_threads = threads;
+  matching.use_gpu = false;
+  colmap::TwoViewGeometryOptions geometry;
+
+  auto database = colmap::Database::Open(database_path);
+  auto cache = std::make_shared<colmap::FeatureMatcherCache>(pairing.CacheSize(), database);
+  colmap::FeatureMatcherController matcher(matching, geometry, cache);
+  if (!matcher.Setup()) throw std::runtime_error("COLMAP's feature matcher did not start");
+  colmap::TakeFeatureMatcherWorkerSeconds();
+
+  colmap::Timer timer;
+  timer.Start();
+  // With loop detection, this indexes every frame in the vocabulary tree.
+  colmap::SequentialPairGenerator pairs(pairing, cache);
+  result.loop_index_seconds = timer.ElapsedSeconds();
+  // The generator gives each frame's sequential pairs, one frame a call, then the pairs of one loop detection query
+  // a call.
+  const size_t sequential_calls = cache->GetImageIds().size();
+  size_t calls = 0;
+  timer.Restart();
+  while (!pairs.HasFinished()) {
+    const bool sequential = calls < sequential_calls;
+    matcher.Match(pairs.Next());
+    ++calls;
+    if (sequential && calls == sequential_calls) {
+      result.sequential_seconds = timer.ElapsedSeconds();
+      timer.Restart();
+    }
+  }
+  if (calls > sequential_calls) result.loop_seconds = timer.ElapsedSeconds();
+  const colmap::FeatureMatcherWorkerSeconds workers = colmap::TakeFeatureMatcherWorkerSeconds();
+  result.match_cpu_seconds = workers.matching;
+  result.verify_cpu_seconds = workers.verification;
+}
+
+// The matched pairs by frame distance: how many were matched and verified, and their median inliers. Distances the
+// sequential matching does not pair are loop detection's.
+std::string PairStats(const colmap::Database& database, const Settings& settings) {
+  std::vector<colmap::Image> images = database.ReadAllImages();
+  std::sort(images.begin(), images.end(),
+            [](const colmap::Image& a, const colmap::Image& b) { return a.Name() < b.Name(); });
+  std::unordered_map<colmap::image_t, int> order;
+  for (size_t i = 0; i < images.size(); ++i) order[images[i].ImageId()] = static_cast<int>(i);
+  std::set<int> sequential;
+  for (int i = 0; i < settings.overlap; ++i) sequential.insert(settings.quadratic_overlap ? 1 << i : i + 1);
+  // -1 for loop detection's pairs.
+  const auto kind = [&](colmap::image_pair_t pair_id) {
+    const auto [image1, image2] = colmap::PairIdToImagePair(pair_id);
+    const int distance = std::abs(order[image1] - order[image2]);
+    return sequential.count(distance) ? distance : -1;
+  };
+  struct Counts {
+    int matched = 0;
+    std::vector<int> inliers;
+  };
+  std::map<int, Counts> counts;
+  for (const auto& [pair_id, num_matches] : database.ReadNumMatches()) ++counts[kind(pair_id)].matched;
+  for (const auto& [pair_id, num_inliers] : database.ReadTwoViewGeometryNumInliers()) {
+    counts[kind(pair_id)].inliers.push_back(num_inliers);
+  }
+  std::ostringstream out;
+  for (auto& [distance, count] : counts) {
+    if (distance != -1) out << distance;
+    else out << "loop";
+    int median = 0;
+    if (!count.inliers.empty()) {
+      std::nth_element(count.inliers.begin(), count.inliers.begin() + count.inliers.size() / 2, count.inliers.end());
+      median = count.inliers[count.inliers.size() / 2];
+    }
+    out << ":" << count.inliers.size() << "/" << count.matched << "/" << median << " ";
+  }
+  std::string text = out.str();
+  if (!text.empty()) text.pop_back();
+  return text;
+}
+
+// Runs one incremental mapping pass and times its parts.
+void MapIncrementally(const std::shared_ptr<colmap::IncrementalPipelineOptions>& options,
+                      const std::shared_ptr<colmap::Database>& database,
+                      const std::shared_ptr<colmap::ReconstructionManager>& models,
+                      MappingTimes& times) {
+  colmap::Timer timer;
+  timer.Start();
+  colmap::IncrementalPipeline mapper(options, database, models);
+  times.load = timer.ElapsedSeconds();
+  mapper.Run();
+  times.total = timer.ElapsedSeconds();
+  const colmap::IncrementalPipeline::PhaseSeconds& phases = mapper.Phases();
+  times.initialization = phases.initialization;
+  times.find_next = phases.find_next;
+  times.register_next = phases.register_next;
+  times.triangulate = phases.triangulate;
+  times.local_ba = phases.local_refinement;
+  times.local_ba_count = phases.num_local_refinements;
+  times.global_ba = phases.global_refinement;
+  times.global_ba_count = phases.num_global_refinements;
+  times.last_global_ba = phases.last_global_refinement;
+  times.colors = phases.colors;
+}
+
 // Deletes every model but the one with the most registered frames.
 void KeepLargest(colmap::ReconstructionManager& models) {
   size_t largest = 0;
@@ -177,6 +332,33 @@ void KeepLargest(colmap::ReconstructionManager& models) {
 }
 
 }  // namespace
+
+namespace {
+
+std::string Describe(const MappingTimes& t) {
+  const double other = t.total - t.load - t.initialization - t.find_next - t.register_next - t.triangulate -
+                       t.local_ba - t.global_ba - t.colors;
+  char text[320];
+  std::snprintf(text, sizeof(text),
+                "load=%.1fs init=%.1fs find=%.1fs register=%.1fs triangulate=%.1fs local-ba=%.1fs/%d "
+                "global-ba=%.1fs/%d (last %.1fs) colors=%.1fs other=%.1fs",
+                t.load, t.initialization, t.find_next, t.register_next, t.triangulate, t.local_ba, t.local_ba_count,
+                t.global_ba, t.global_ba_count, t.last_global_ba, t.colors, other);
+  return text;
+}
+
+}  // namespace
+
+std::string TimingDetails(const Result& r) {
+  char matching[256];
+  std::snprintf(matching, sizeof(matching),
+                "matching: loop-index=%.1fs sequential=%.1fs loop=%.1fs match-cpu=%.1fs verify-cpu=%.1fs",
+                r.loop_index_seconds, r.sequential_seconds, r.loop_seconds, r.match_cpu_seconds,
+                r.verify_cpu_seconds);
+  return std::string(matching) + " | pairs (distance:verified/matched/median inliers): " + r.pair_stats +
+         " | pass1: " + Describe(r.first_pass) + " | pass2: " + Describe(r.second_pass) + " | solvers: " +
+         r.ba_solvers;
+}
 
 Result Reconstruct(const std::string& frames_dir,
                    const std::string& workspace,
@@ -225,25 +407,9 @@ Result Reconstruct(const std::string& frames_dir,
     // Sequential matching, with loop detection when a vocabulary tree is given.
     progress.Set("Matching frames", kFeaturesEnd, true);
     timer.Restart();
-    if (!reuse) {
-      colmap::SequentialPairingOptions pairing;
-      pairing.overlap = settings.overlap;
-      pairing.quadratic_overlap = settings.quadratic_overlap;
-      pairing.num_threads = settings.threads;
-      if (!settings.vocab_tree.empty()) {
-        pairing.loop_detection = true;
-        pairing.vocab_tree_path = settings.vocab_tree;
-        pairing.loop_detection_period = settings.loop_period;
-        pairing.loop_detection_num_images = settings.loop_images;
-      }
-      colmap::FeatureMatchingOptions matching(colmap::FeatureMatcherType::SIFT_BRUTEFORCE);
-      matching.num_threads = settings.threads;
-      matching.use_gpu = false;
-      colmap::TwoViewGeometryOptions geometry;
-      auto matcher = colmap::CreateSequentialFeatureMatcher(pairing, matching, geometry, database_path);
-      RunThread(*matcher);
-    }
+    if (!reuse) MatchSequential(database_path, settings, result);
     result.matching_seconds = timer.ElapsedSeconds();
+    result.pair_stats = PairStats(*colmap::Database::Open(database_path), settings);
 
     // Mapping. Several models come out when the chain of matches breaks; the largest is kept.
     progress.Set("Placing frames", kMatchingEnd, true);
@@ -271,10 +437,7 @@ Result Reconstruct(const std::string& frames_dir,
           options->image_names = Keyframes(FrameNames(frames_dir), settings.keyframe_step);
           colmap::Timer pass;
           pass.Start();
-          {
-            colmap::IncrementalPipeline mapper(options, database, models);
-            mapper.Run();
-          }
+          MapIncrementally(options, database, models, result.first_pass);
           // COLMAP continues from one model only: keep the largest, as the result would.
           KeepLargest(*models);
           result.keyframe_seconds = pass.ElapsedSeconds();
@@ -287,12 +450,10 @@ Result Reconstruct(const std::string& frames_dir,
           options->ba_global_frames_freq = 1 << 30;
           options->ba_global_points_freq = 1 << 30;
           pass.Restart();
-          colmap::IncrementalPipeline mapper(options, database, models);
-          mapper.Run();
+          MapIncrementally(options, database, models, result.second_pass);
           result.rest_seconds = pass.ElapsedSeconds();
         } else {
-          colmap::IncrementalPipeline mapper(options, database, models);
-          mapper.Run();
+          MapIncrementally(options, database, models, result.first_pass);
         }
       }
     }
@@ -348,6 +509,7 @@ Result Reconstruct(const std::string& frames_dir,
     result.error = error.what();
   }
   google::RemoveLogSink(&sink);
+  result.ba_solvers = sink.Solvers();
   return result;
 }
 
