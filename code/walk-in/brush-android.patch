@@ -108,10 +108,10 @@ index e799d8b..19adafa 100644
                  Bindings::new().with_buffers(vec![
                      uniforms_buffer.handle.clone().binding(),
 diff --git a/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl b/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
-index 1ed9ca9..681e5c6 100644
+index 1ed9ca9..a90cf65 100644
 --- a/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
 +++ b/crates/brush-render-bwd/src/shaders/rasterize_backwards.wgsl
-@@ -68,7 +68,9 @@ var<workgroup> range_uniform: vec2u;
+@@ -68,13 +68,16 @@ var<workgroup> range_uniform: vec2u;
  fn main(
      @builtin(global_invocation_id) global_id: vec3u,
      @builtin(local_invocation_index) local_idx: u32,
@@ -121,7 +121,45 @@ index 1ed9ca9..681e5c6 100644
  ) {
      var pix_locs = array<vec2u, PIXELS_PER_THREAD>();
      var pix_ids = array<u32, PIXELS_PER_THREAD>();
-@@ -199,6 +201,11 @@ fn main(
+     var v_outs = array<vec4f, PIXELS_PER_THREAD>();
+     var pix_outs = array<vec4f, PIXELS_PER_THREAD>();
+-    var dones = array<bool, PIXELS_PER_THREAD>();
++    // u32 rather than bool: the Mali-G77 driver of Android 12 (iQOO Z1) crashes compiling a bool array read in a loop.
++    var dones = array<u32, PIXELS_PER_THREAD>();
+     var rgb_pixel_finals = array<vec3f, PIXELS_PER_THREAD>();
+ 
+     for (var i = 0u; i < PIXELS_PER_THREAD; i++) {
+@@ -90,9 +93,9 @@ fn main(
+             let T_final = 1.0f - final_color.a;
+             rgb_pixel_finals[i] = final_color.rgb - T_final * uniforms.background.rgb;
+             v_outs[i] = vec4f(v_out.rgb, (v_out.a - dot(uniforms.background.rgb, v_out.rgb)) * T_final);
+-            dones[i] = false;
++            dones[i] = 0u;
+         } else {
+-            dones[i] = true;
++            dones[i] = 1u;
+         }
+ 
+         pix_outs[i] = vec4f(0.0, 0.0, 0.0, 1.0);
+@@ -143,7 +146,7 @@ fn main(
+             let clamped_rgb = max(color.rgb, vec3f(0.0f));
+ 
+             for (var i = 0u; i < PIXELS_PER_THREAD; i++) {
+-                if dones[i] { continue; }
++                if dones[i] != 0u { continue; }
+ 
+                 let pixel_coord = vec2f(pix_locs[i]) + 0.5f;
+                 let delta = xy - pixel_coord;
+@@ -157,7 +160,7 @@ fn main(
+ 
+                 let next_T = pix_outs[i].a * (1.0f - alpha);
+                 if next_T <= 1e-4f {
+-                    dones[i] = true;
++                    dones[i] = 1u;
+                     continue;
+                 }
+ 
+@@ -199,6 +202,11 @@ fn main(
                  pix_outs[i].a = next_T;
              }
  
@@ -133,7 +171,7 @@ index 1ed9ca9..681e5c6 100644
              #ifdef WEBGPU
                  let anyGrad = true;
                  let doAdd = subgroupAny(hasGrad) && subgroup_invocation_id == 0u;
-@@ -206,14 +213,23 @@ fn main(
+@@ -206,14 +214,23 @@ fn main(
                  let anyGrad = subgroupAny(hasGrad);
                  let doAdd = subgroup_invocation_id == 0u;
              #endif

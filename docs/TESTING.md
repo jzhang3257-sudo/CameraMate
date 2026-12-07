@@ -79,7 +79,7 @@ Refer to criteria by ID; do not restate them here. Every must-have criterion nee
 - Medium Phone emulator, API 36, x86_64, virtual-scene back camera (zoom 1.0x only); JDK 21 builds (T-06 to T-11, T-17).
 - Pixel_10 emulator, Android 17 / API 37, arm64; Java 17 builds (T-15).
 - CS407_Pixel10 emulator, API 37, x86_64, virtual-scene back camera; JDK 21 builds (T-18 to T-21). Its camera reports an 88° × 104° field of view, but its pictures span about 52° × 66°, so 360° stitch quality cannot be judged on it.
-- vivo iQOO Z1 (V1986A, from the shots' EXIF) for 360° capture, stitching and saving (T-18, T-19, T-21), 2026-11-16 to 2026-11-18.
+- vivo iQOO Z1 (V1986A, from the shots' EXIF) for 360° capture, stitching and saving (T-18, T-19, T-21), 2026-11-16 to 2026-11-18; Walk In on Android 12 with a Mali-G77 GPU (T-37), 2026-12-06.
 - Samsung Galaxy S24 Ultra (SM-S928U1, from the shots' EXIF): one 360° set taken with an app build from before T-22, re-stitched on the emulator (T-22), 2026-11-19.
 - Samsung Galaxy S24 Ultra (SM-S928U1, Snapdragon 8 Gen 3, Adreno, Android 17), over USB: camera, Score, Back and Walk In training and viewing (T-36, T-37, T-38), 2026-12-05; Walk In with COLMAP, its crash fix, leaving and video reading (T-37), 2026-12-06.
 - OnePlus 13R for historical prototype testing before the import (see [code/README.md](../code/README.md#validation-and-limits)).
@@ -117,6 +117,16 @@ Branch `feature/T-23-ai-beautify`, based on `main` at c223ab2. Assisted by DeepS
 
 
 Newest first. These are the detailed records behind the tables above.
+
+### T-37 Walk In on Android 12 (iQOO Z1) — 2026-12-06
+
+Assisted by Anthropic Claude. Branch `fix/T-37-walkin-speed-and-crash` at 6c7a449 (before the two-pass mapping) with the Walk In requirement lowered to Android 12, built for arm64-v8a and installed over USB on the iQOO Z1 (Mali-G77 MC9, Android 12, API 31); driven with adb. The video is the backpack video IMG_8767, at Quick.
+
+- **Import.** COLMAP placed 300 of 300 frames at 0.490 px: features 40 s, matching 203 s, mapping 611 s (one pass), undistortion 23 s, about 17 minutes in all. The camera, the library and the viewer worked; `libmain.so`'s Android 13 functions are weak symbols, so it loads on Android 12.
+- **Training crash.** Training then crashed at once, every time, with SIGSEGV in the Mali driver's shader compiler (`libGLES_mali.so`, `cmpbe_v2_compile_multiple_shaders`), while compiling Brush's backward rasterizer (`rasterize_backwards.wgsl`, found by writing each WGSL shader to a file before it was compiled). Turning off subgroups, SSIM or the compare-exchange loops did not help. A small wgpu program that compiles one WGSL file on the phone crashed the same way in about a second, and cutting the shader down found the cause: the per-pixel `dones` array of `bool`, read inside the loop over pixels. Without that read, or with `dones` as `u32`, `vec4<u32>` or a bit mask, the full shader compiled.
+- **Fix.** `walk-in/brush-android.patch` stores `dones` as `u32` (0 or 1), which gives the same result on every GPU. With it, Quick training of the backpack scan finished twice without a crash: 249 s with 53,387 splats, and 194 s with 53,359 splats from a clean build. The viewer showed the backpack on the carpet.
+- **Not done.** The S24 Ultra and other Android 12 phones with this change; the two-pass mapping on the iQOO Z1; a new import with the final build (both trainings used the scan imported before the fix).
+- **Checks.** On top of the two-pass mapping commits, `assembleDebug`, `testDebugUnitTest` (246 tests, 0 failed) and `lintDebug` (0 errors, 69 warnings as before) pass.
 
 ### T-37 Walk In crash, leaving and speed on the S24 Ultra — 2026-12-06
 
