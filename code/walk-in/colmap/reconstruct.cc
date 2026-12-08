@@ -1,3 +1,4 @@
+/* Generated with the assistance of Anthropic Claude */
 #include "reconstruct.h"
 
 #include "colmap/controllers/feature_extraction.h"
