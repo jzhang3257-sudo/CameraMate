@@ -1,3 +1,4 @@
+/* Generated with the assistance of Anthropic Claude */
 package com.splats.app;
 
 import android.annotation.SuppressLint;

@@ -1,3 +1,4 @@
+/* Generated with the assistance of Anthropic Claude */
 // COLMAP's Bitmap on Android, with stb in place of OpenImageIO.
 //
 // This replaces colmap/sensor/bitmap.cc in the Walk In build. Walk In only reads and writes plain sRGB JPEG and PNG
