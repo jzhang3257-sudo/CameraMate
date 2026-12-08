@@ -410,4 +410,10 @@
     <string name="scan_failed">The recording failed. Try again.</string>
     <string name="scan_ready_status">Scan: back camera, 1080p, 30 fps, no sound. Up to 2 minutes.</string>
     <string name="walk_in_record_error">Could not open the recorded scan.</string>
+    <!-- T-40: Walk In keeps training with its activity in the background. -->
+    <string name="walk_in_training_channel">Walk In training</string>
+    <string name="walk_in_training_channel_description">Progress of a Walk In scan that trains while you use other apps</string>
+    <string name="walk_in_stop_training">Stop</string>
+    <string name="walk_in_ready_channel">Walk In scan ready</string>
+    <string name="walk_in_ready_channel_description">A Walk In scan finished training while you used other apps</string>
 </resources>

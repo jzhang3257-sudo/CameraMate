@@ -1,5 +1,5 @@
 diff --git a/crates/brush-app/src/lib.rs b/crates/brush-app/src/lib.rs
-index e743c32..5d8fc8c 100644
+index e743c32..157a691 100644
 --- a/crates/brush-app/src/lib.rs
 +++ b/crates/brush-app/src/lib.rs
 @@ -1,10 +1,9 @@
@@ -14,7 +14,7 @@ index e743c32..5d8fc8c 100644
  use std::os::raw::c_void;
  use std::sync::Arc;
  
-@@ -16,11 +15,31 @@ pub extern "system" fn JNI_OnLoad(vm: jni::JavaVM, _: *mut c_void) -> jint {
+@@ -16,11 +15,52 @@ pub extern "system" fn JNI_OnLoad(vm: jni::JavaVM, _: *mut c_void) -> jint {
      JNI_VERSION_1_6
  }
  
@@ -26,6 +26,27 @@ index e743c32..5d8fc8c 100644
 +    _class: jni::objects::JClass,
 +) -> jboolean {
 +    if brush_ui::walk_shell::on_system_back() { JNI_TRUE } else { JNI_FALSE }
++}
++
++/// Stop in Walk In's training notification (T-40).
++#[allow(non_snake_case)]
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_com_splats_app_WalkInActivity_nativeStopWork(
++    _env: jni::JNIEnv,
++    _class: jni::objects::JClass,
++) {
++    brush_ui::walk_shell::on_stop_work();
++}
++
++/// Walk In's activity came on screen or went off it (T-40).
++#[allow(non_snake_case)]
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_com_splats_app_WalkInActivity_nativeVisible(
++    _env: jni::JNIEnv,
++    _class: jni::objects::JClass,
++    visible: jboolean,
++) {
++    brush_ui::walk_shell::set_visible(visible != JNI_FALSE);
 +}
 +
  #[unsafe(no_mangle)]
@@ -47,7 +68,7 @@ index e743c32..5d8fc8c 100644
      let runtime = tokio::runtime::Builder::new_multi_thread()
          .enable_all()
          .build()
-@@ -44,3 +63,13 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
+@@ -44,3 +84,13 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
          .unwrap();
      });
  }
@@ -61,6 +82,42 @@ index e743c32..5d8fc8c 100644
 +    let length = unsafe { __system_property_get(c"ro.kernel.qemu".as_ptr(), value.as_mut_ptr()) };
 +    length == 1 && value[0] == b'1' as std::ffi::c_char
 +}
+diff --git a/crates/brush-dataset/src/config.rs b/crates/brush-dataset/src/config.rs
+index 5c5af2e..5760b38 100644
+--- a/crates/brush-dataset/src/config.rs
++++ b/crates/brush-dataset/src/config.rs
+@@ -24,4 +24,8 @@ pub struct LoadDataseConfig {
+     /// Load only every nth point from the initial sfm data
+     #[arg(long, help_heading = "Dataset Options")]
+     pub subsample_points: Option<u32>,
++    /// A .ply file on disk to start training from instead of the dataset's own points, such as a model saved
++    /// earlier in the same training. A ply inside the dataset is then ignored.
++    #[arg(long, help_heading = "Dataset Options")]
++    pub init_ply: Option<String>,
+ }
+diff --git a/crates/brush-dataset/src/formats/mod.rs b/crates/brush-dataset/src/formats/mod.rs
+index 5b82190..672bb18 100644
+--- a/crates/brush-dataset/src/formats/mod.rs
++++ b/crates/brush-dataset/src/formats/mod.rs
+@@ -60,6 +60,18 @@ pub async fn load_dataset(
+ 
+     let (data_splat_init, dataset) = dataset?;
+ 
++    // A model to continue from, kept outside the dataset.
++    #[cfg(not(target_family = "wasm"))]
++    if let Some(path) = &load_args.init_ply {
++        log::info!("Using ply {path:?} as the model to start from.");
++        let file = tokio::fs::File::open(path)
++            .await
++            .map_err(DeserializeError)?;
++        let reader = tokio::io::BufReader::new(file);
++        let init = load_splat_from_ply(reader, None, device.clone()).await?;
++        return Ok((Some(init), dataset));
++    }
++
+     // If there's an initial ply file, override the init stream with that.
+     let ply_paths: Vec<_> = vfs.files_with_extension("ply").collect();
+ 
 diff --git a/crates/brush-prefix-sum/src/shaders/prefix_sum_helpers.wgsl b/crates/brush-prefix-sum/src/shaders/prefix_sum_helpers.wgsl
 index 14b8baf..da8690c 100644
 --- a/crates/brush-prefix-sum/src/shaders/prefix_sum_helpers.wgsl
@@ -75,6 +132,87 @@ index 14b8baf..da8690c 100644
  
  var<workgroup> bucket: array<u32, THREADS_PER_GROUP>;
  
+diff --git a/crates/brush-process/src/train_stream.rs b/crates/brush-process/src/train_stream.rs
+index 3e94dce..4389aec 100644
+--- a/crates/brush-process/src/train_stream.rs
++++ b/crates/brush-process/src/train_stream.rs
+@@ -76,11 +76,13 @@ pub(crate) async fn train_stream(
+     log::info!("Loading initial splats if any.");
+ 
+     if let Some(init) = &initial_splats {
++        // A training that continues from its own saved model keeps the level the viewer already uses for it.
++        let continuing = process_args.process_config.start_iter > 0;
+         emitter
+             .emit(ProcessMessage::ViewSplats {
+                 // If the metadata has an up axis prefer that, otherwise estimate
+                 // the up direction.
+-                up_axis: init.meta.up_axis.or(Some(estimated_up)),
++                up_axis: if continuing { None } else { init.meta.up_axis.or(Some(estimated_up)) },
+                 splats: Box::new(init.splats.clone()),
+                 frame: 0,
+                 total_frames: 0,
+@@ -110,9 +112,19 @@ pub(crate) async fn train_stream(
+     let mut train_duration = Duration::from_secs(0);
+     let mut dataloader = SceneLoader::new(&dataset.train, 42, &device);
+     let mut trainer = SplatTrainer::new(&process_args.train_config, &device, splats.clone()).await;
++    let start_iter = process_args.process_config.start_iter;
++    if start_iter > 0 {
++        // Continuing from a model saved at start_iter: the learning rates pick up where they were.
++        log::info!("Continuing training at step {start_iter}");
++        trainer.resume_at(start_iter);
++    }
++    // Mean loss over the last LOSS_EVERY steps, logged to compare a continued training with the steps before it.
++    const LOSS_EVERY: u32 = 50;
++    let mut loss_sum: Option<burn::tensor::Tensor<MainBackend, 1>> = None;
++    let mut loss_count: u32 = 0;
+ 
+     log::info!("Start training loop.");
+-    for iter in process_args.process_config.start_iter..process_args.train_config.total_steps {
++    for iter in start_iter..process_args.train_config.total_steps {
+         let step_time = Instant::now();
+ 
+         let batch = dataloader
+@@ -122,11 +134,21 @@ pub(crate) async fn train_stream(
+ 
+         let (new_splats, stats) = trainer.step(iter, &batch, splats);
+         splats = new_splats;
+-        let (new_splats, refine) = trainer
+-            .refine_if_needed(iter, splats)
+-            .instrument(trace_span!("Refine splats"))
+-            .await;
++        // Right after continuing, the refine statistics cover only a few steps: wait for the next refine.
++        let (new_splats, refine) = if start_iter > 0 && iter - start_iter < brush_train::train::RESUME_WARMUP {
++            (splats, None)
++        } else {
++            trainer
++                .refine_if_needed(iter, splats)
++                .instrument(trace_span!("Refine splats"))
++                .await
++        };
+         splats = new_splats;
++        loss_sum = Some(match loss_sum.take() {
++            Some(sum) => sum + stats.loss.clone(),
++            None => stats.loss.clone(),
++        });
++        loss_count += 1;
+ 
+         // We just finished iter 'iter', now starting iter + 1.
+         let iter = iter + 1;
+@@ -135,6 +157,14 @@ pub(crate) async fn train_stream(
+         // Add up time from this step.
+         train_duration += step_time.elapsed();
+ 
++        if (iter % LOSS_EVERY == 0 || is_last_step)
++            && let Some(sum) = loss_sum.take()
++        {
++            let mean = sum.into_scalar_async().await / loss_count as f32;
++            log::info!("Training loss {mean:.5} over steps {} to {iter}", iter + 1 - loss_count);
++            loss_count = 0;
++        }
++
+         // Check if we want to evaluate _next iteration_. Small detail, but this ensures we evaluate
+         // before doing a refine.
+         if (iter % process_config.eval_every == 0 || is_last_step)
 diff --git a/crates/brush-render-bwd/src/render_bwd.rs b/crates/brush-render-bwd/src/render_bwd.rs
 index e799d8b..19adafa 100644
 --- a/crates/brush-render-bwd/src/render_bwd.rs
@@ -208,8 +346,104 @@ index 1e215e8..9d2d5e4 100644
          let num_vis_map_wg = create_dispatch_buffer(num_intersections.clone(), [256, 1, 1]);
          let cube_count = CubeCount::Dynamic(num_vis_map_wg.handle.binding());
  
+diff --git a/crates/brush-train/src/train.rs b/crates/brush-train/src/train.rs
+index 47aa071..eba1d4b 100644
+--- a/crates/brush-train/src/train.rs
++++ b/crates/brush-train/src/train.rs
+@@ -48,6 +48,8 @@ pub struct SplatTrainer {
+     config: TrainConfig,
+     sched_mean: ExponentialLrScheduler,
+     sched_scale: ExponentialLrScheduler,
++    /// The step training continued from, when it did: the learning rates ramp up again from there.
++    resumed_at: Option<u32>,
+     refine_record: Option<RefineRecord<MainBackend>>,
+     optim: Option<OptimizerType>,
+ 
+@@ -69,6 +71,16 @@ fn create_default_optimizer() -> OptimizerType {
+ 
+ const BOUND_PERCENTILE: f32 = 0.75;
+ 
++/// Steps over which the learning rates ramp up again after training continues from a saved model.
++pub const RESUME_WARMUP: u32 = 25;
++
++/// Learning-rate factor at [iter] for a training that continued at [resumed_at]: from 1/[RESUME_WARMUP] up to 1.
++pub fn resume_warmup(resumed_at: Option<u32>, iter: u32) -> f64 {
++    resumed_at.map_or(1.0, |start| {
++        (f64::from(iter.saturating_sub(start) + 1) / f64::from(RESUME_WARMUP)).min(1.0)
++    })
++}
++
+ impl SplatTrainer {
+     pub async fn new<B: Backend>(
+         config: &TrainConfig,
+@@ -90,6 +102,7 @@ impl SplatTrainer {
+             config: config.clone(),
+             sched_mean: lr_mean.init().expect("Mean lr schedule must be valid."),
+             sched_scale: lr_scale.init().expect("Scale lr schedule must be valid."),
++            resumed_at: None,
+             optim: None,
+             refine_record: None,
+             ssim,
+@@ -99,6 +112,17 @@ impl SplatTrainer {
+         }
+     }
+ 
++    /// Continues a training stopped at [iter] from the model it had then: the learning-rate schedules move on to
++    /// that step. The optimizer's moments were not kept, and Adam's first steps without them move every value by
++    /// about its whole learning rate, so the rates ramp up over [RESUME_WARMUP] steps instead of jumping back.
++    pub fn resume_at(&mut self, iter: u32) {
++        for _ in 0..iter {
++            self.sched_mean.step();
++            self.sched_scale.step();
++        }
++        self.resumed_at = (iter > 0).then_some(iter);
++    }
++
+     pub fn step(
+         &mut self,
+         iter: u32,
+@@ -226,14 +250,15 @@ impl SplatTrainer {
+             record.gather_stats(refine_weight, visible.clone().inner());
+         });
+ 
++        let warmup = resume_warmup(self.resumed_at, iter);
+         let (lr_mean, lr_rotation, lr_scale, lr_coeffs, lr_opac) = (
+-            self.sched_mean.step() * median_scale as f64,
+-            self.config.lr_rotation,
++            self.sched_mean.step() * median_scale as f64 * warmup,
++            self.config.lr_rotation * warmup,
+             // Scale is relative to the scene scale, but the exp() activation function
+             // means "offsetting" all values also solves the learning rate scaling.
+-            self.sched_scale.step(),
+-            self.config.lr_coeffs_dc,
+-            self.config.lr_opac,
++            self.sched_scale.step() * warmup,
++            self.config.lr_coeffs_dc * warmup,
++            self.config.lr_opac * warmup,
+         );
+ 
+         let optimizer = self.optim.get_or_insert_with(|| {
+@@ -652,3 +677,18 @@ async fn prune_points(
+     }
+     (splats, refiner, start_splats - new_points)
+ }
++
++#[cfg(test)]
++mod resume_tests {
++    use super::{RESUME_WARMUP, resume_warmup};
++
++    #[test]
++    fn learning_rates_ramp_up_after_continuing() {
++        assert_eq!(resume_warmup(None, 0), 1.0);
++        assert_eq!(resume_warmup(None, 700), 1.0);
++        assert!((resume_warmup(Some(600), 600) - 1.0 / f64::from(RESUME_WARMUP)).abs() < 1e-12);
++        assert!(resume_warmup(Some(600), 610) < 1.0);
++        assert_eq!(resume_warmup(Some(600), 600 + RESUME_WARMUP - 1), 1.0);
++        assert_eq!(resume_warmup(Some(600), 900), 1.0);
++    }
++}
 diff --git a/crates/brush-ui/src/app.rs b/crates/brush-ui/src/app.rs
-index fcb94e7..f1540d3 100644
+index fcb94e7..6208a3f 100644
 --- a/crates/brush-ui/src/app.rs
 +++ b/crates/brush-ui/src/app.rs
 @@ -1,6 +1,7 @@
@@ -319,7 +553,22 @@ index fcb94e7..f1540d3 100644
                      for (_, pane) in self.tree.tiles.iter_mut() {
                          match pane {
                              Tile::Pane(pane) => {
-@@ -216,6 +242,18 @@ impl eframe::App for App {
+@@ -164,6 +190,14 @@ impl App {
+ }
+ 
+ impl eframe::App for App {
++    /// With no window (Walk In's activity in the background) there are no frames: drain the process's messages
++    /// here, so a scan keeps training, and let Walk In do its frame's work without drawing.
++    fn background(&mut self, _ctx: &egui::Context) -> Option<std::time::Duration> {
++        self.receive_messages();
++        let process = self.tree_ctx.process.clone();
++        self.shell.as_mut()?.background(&process).map(|wait| std::time::Duration::from_millis(wait.as_millis() as u64))
++    }
++
+     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+         let _span = trace_span!("Update UI").entered();
+ 
+@@ -216,6 +250,18 @@ impl eframe::App for App {
              );
          }
  
@@ -339,7 +588,7 @@ index fcb94e7..f1540d3 100644
              .frame(egui::Frame::central_panel(ctx.style().as_ref()).inner_margin(0.0))
              .show(ctx, |ui| {
 diff --git a/crates/brush-ui/src/camera_controls.rs b/crates/brush-ui/src/camera_controls.rs
-index 4ed5471..eb8ef12 100644
+index 4ed5471..e130fb6 100644
 --- a/crates/brush-ui/src/camera_controls.rs
 +++ b/crates/brush-ui/src/camera_controls.rs
 @@ -1,7 +1,7 @@
@@ -351,7 +600,7 @@ index 4ed5471..eb8ef12 100644
  
  use crate::app::CameraSettings;
  
-@@ -103,6 +103,22 @@ fn smooth_clamp(val: f32, min: Option<f32>, max: Option<f32>, dt: f32, lambda: f
+@@ -103,6 +103,40 @@ fn smooth_clamp(val: f32, min: Option<f32>, max: Option<f32>, dt: f32, lambda: f
      exp_lerp(val, target, dt, lambda)
  }
  
@@ -371,10 +620,28 @@ index 4ed5471..eb8ef12 100644
 +    Quat::from_mat3(&Mat3::from_cols(right, forward.cross(right), forward)).normalize()
 +}
 +
++/// Orbit inertia (radians a frame) and fly speed (units a second) below which the camera counts as at rest.
++const ORBIT_REST: f32 = 1e-5;
++const FLY_REST: f32 = 1e-3;
++/// Smallest change of the camera that counts as a move: an angle in radians, or a distance relative to the
++/// distance to the pivot. 1e-5 radians is about a fortieth of a pixel on a phone screen.
++pub(crate) const MOVE_EPSILON: f32 = 1e-5;
++
++/// Whether two camera poses (position, rotation, distance to the pivot) look the same on screen.
++pub(crate) fn same_pose(a: (Vec3, Quat, f32), b: (Vec3, Quat, f32)) -> bool {
++    let scale = a.2.abs().max(b.2.abs()).max(1e-3);
++    // The vector part of the rotation between them is half its angle, exact for small angles where acos of the
++    // dot product is not.
++    let turn = 2.0 * (a.1.conjugate() * b.1).xyz().length();
++    a.0.distance(b.0) <= MOVE_EPSILON * scale
++        && turn <= MOVE_EPSILON
++        && (a.2 - b.2).abs() <= MOVE_EPSILON * scale
++}
++
  impl CameraController {
      pub fn new(position: Vec3, rotation: Quat, mut settings: CameraSettings) -> Self {
          if settings.clamping.min_pitch.is_none() {
-@@ -125,6 +141,30 @@ impl CameraController {
+@@ -125,7 +159,52 @@ impl CameraController {
          }
      }
  
@@ -403,9 +670,31 @@ index 4ed5471..eb8ef12 100644
 +    }
 +
      pub fn tick(&mut self, response: &Response, ui: &egui::Ui) {
++        let before = (self.position, self.rotation, self.focus_distance);
++        self.tick_inner(response, ui);
++        // Inertia fades over frames and never quite reaches zero, and turning around the pivot rounds the position
++        // a little differently each frame: both kept the view "moving", so it never rendered sharp again. Stop the
++        // inertia once it no longer shows, and keep the old pose when a frame changed it by less than can be seen.
++        if self.orbit_velocity.length() < ORBIT_REST {
++            self.orbit_velocity = Vec2::ZERO;
++        }
++        if self.fly_velocity.length() < FLY_REST {
++            self.fly_velocity = Vec3::ZERO;
++        }
++        if same_pose(before, (self.position, self.rotation, self.focus_distance)) {
++            (self.position, self.rotation, self.focus_distance) = before;
++        } else {
++            // Inertia and the spring back from the zoom limits move the camera without any input: draw the next
++            // frame now rather than whenever something else asks for one.
++            ui.ctx().request_repaint();
++        }
++    }
++
++    fn tick_inner(&mut self, response: &Response, ui: &egui::Ui) {
          let delta_time = ui.input(|r| r.predicted_dt);
  
-@@ -367,10 +407,10 @@ impl CameraController {
+         // Check for two-finger touch panning
+@@ -367,10 +446,10 @@ impl CameraController {
          // Handle pinch-to-zoom from multi-touch
          let mut zoom_delta = 0.0;
          if let Some(multi_touch) = multi_touch {
@@ -419,6 +708,33 @@ index 4ed5471..eb8ef12 100644
              }
          }
  
+@@ -409,3 +488,26 @@ impl CameraController {
+         self.grid_fade_timer.powf(2.0)
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use glam::{Quat, Vec3};
++
++    use super::same_pose;
++
++    #[test]
++    fn float_noise_is_not_a_move_but_a_small_turn_is() {
++        let rotation = Quat::from_rotation_y(0.7) * Quat::from_rotation_x(-0.3);
++        let pose = (Vec3::new(0.4, -1.2, 3.0), rotation, 2.5);
++        // Recomputing the position from the pivot every frame leaves noise of a few ulps.
++        let noisy = (pose.0 + Vec3::splat(2e-7), (rotation * Quat::from_rotation_z(1e-7)).normalize(), 2.5 + 1e-7);
++        assert!(same_pose(pose, noisy));
++        // A tenth of a pixel's turn on a 1,000 pixel wide view is still a move.
++        let turned = (pose.0, rotation * Quat::from_rotation_y(1e-4), pose.2);
++        assert!(!same_pose(pose, turned));
++        let stepped = (pose.0 + Vec3::X * 1e-3, rotation, pose.2);
++        assert!(!same_pose(pose, stepped));
++        let zoomed = (pose.0, rotation, 2.51);
++        assert!(!same_pose(pose, zoomed));
++    }
++}
 diff --git a/crates/brush-ui/src/lib.rs b/crates/brush-ui/src/lib.rs
 index 82fb576..cc0af31 100644
 --- a/crates/brush-ui/src/lib.rs
@@ -435,10 +751,10 @@ index 82fb576..cc0af31 100644
  
  use eframe::egui_wgpu::WgpuConfiguration;
 diff --git a/crates/brush-ui/src/scene.rs b/crates/brush-ui/src/scene.rs
-index 254f611..b1eb703 100644
+index 254f611..c98d761 100644
 --- a/crates/brush-ui/src/scene.rs
 +++ b/crates/brush-ui/src/scene.rs
-@@ -11,10 +11,21 @@ use brush_render::{
+@@ -11,13 +11,26 @@ use brush_render::{
  };
  use eframe::egui_wgpu::Renderer;
  use egui::{Color32, Rect, Slider, collapsing_header::CollapsingState};
@@ -461,8 +777,14 @@ index 254f611..b1eb703 100644
 +const MIN_MOTION_SCALE: f32 = 0.5;
  
  use crate::{
-     UiMode, app::CameraSettings, burn_texture::BurnTexture, draw_checkerboard, panels::AppPane,
-@@ -88,6 +99,72 @@ fn box_ui<R>(
+-    UiMode, app::CameraSettings, burn_texture::BurnTexture, draw_checkerboard, panels::AppPane,
++    UiMode,
++    app::CameraSettings,
++    camera_controls::{MOVE_EPSILON, same_pose}, burn_texture::BurnTexture, draw_checkerboard, panels::AppPane,
+     ui_process::UiProcess, widget_3d::Widget3D,
+ };
+ 
+@@ -88,6 +101,72 @@ fn box_ui<R>(
          });
  }
  
@@ -535,7 +857,7 @@ index 254f611..b1eb703 100644
  pub struct ScenePanel {
      pub(crate) backbuffer: BurnTexture,
      pub(crate) last_draw: Option<Instant>,
-@@ -101,6 +178,11 @@ pub struct ScenePanel {
+@@ -101,6 +180,11 @@ pub struct ScenePanel {
      // Ui state.
      live_update: bool,
      paused: bool,
@@ -547,7 +869,7 @@ index 254f611..b1eb703 100644
      err: Option<ErrorDisplay>,
      warnings: Vec<ErrorDisplay>,
  
-@@ -111,6 +193,13 @@ pub struct ScenePanel {
+@@ -111,6 +195,15 @@ pub struct ScenePanel {
  
      // Keep track of what was last rendered.
      last_state: Option<RenderState>,
@@ -558,10 +880,12 @@ index 254f611..b1eb703 100644
 +    motion_scale: f32,
 +    last_pose: Option<(Vec3, glam::Quat, f64)>,
 +    last_move: Option<Instant>,
++    /// Render scale of the picture on screen, to render it again at full size once the view is still.
++    rendered_scale: Option<f32>,
  
      // 3D widgets for visualization
      widget_3d: Option<Widget3D>,
-@@ -135,7 +224,16 @@ impl ScenePanel {
+@@ -135,7 +228,17 @@ impl ScenePanel {
              view_splats: vec![],
              live_update: true,
              paused: false,
@@ -575,10 +899,11 @@ index 254f611..b1eb703 100644
 +            motion_scale: 1.0,
 +            last_pose: None,
 +            last_move: None,
++            rendered_scale: None,
              frame_count: 0,
              frame: 0.0,
              fully_loaded: false,
-@@ -168,10 +266,26 @@ impl ScenePanel {
+@@ -168,10 +271,26 @@ impl ScenePanel {
              egui::Sense::drag(),
          );
  
@@ -607,7 +932,7 @@ index 254f611..b1eb703 100644
          // Get camera after modifying the controls.
          let mut camera = process.current_camera();
  
-@@ -180,6 +294,35 @@ impl ScenePanel {
+@@ -180,6 +299,41 @@ impl ScenePanel {
          camera.position = position;
          camera.rotation = rotation;
  
@@ -615,7 +940,13 @@ index 254f611..b1eb703 100644
 +        // full size. Walking stays fluid on a weak GPU and the still view stays sharp.
 +        let now = Instant::now();
 +        let pose = (camera.position, camera.rotation, camera.fov_y);
-+        if self.last_pose != Some(pose) {
++        // A change too small to see is not a move: float rounding alone must not keep the view at the lower size.
++        let focus = process.focus_distance();
++        let moved = self.last_pose.is_none_or(|(position, rotation, fov)| {
++            !same_pose((position, rotation, focus), (camera.position, camera.rotation, focus))
++                || (fov - camera.fov_y).abs() > f64::from(MOVE_EPSILON)
++        });
++        if moved {
 +            if let Some(previous) = self.last_move {
 +                let gap = (now - previous).as_secs_f32();
 +                if gap < MOTION_GAP {
@@ -643,13 +974,16 @@ index 254f611..b1eb703 100644
          let settings = process.get_cam_settings();
  
          let focal_y = fov_to_focal(camera.fov_y, size.y) as f32;
-@@ -194,14 +337,23 @@ impl ScenePanel {
+@@ -194,14 +348,26 @@ impl ScenePanel {
              grid_opacity,
          };
  
 -        let dirty = self.last_state != Some(state.clone());
 +        let refresh = self.splats_stale && self.last_render.is_none_or(|t| now - t >= LIVE_REFRESH);
-+        let dirty = refresh || self.last_state.as_ref() != Some(&state);
++        // Once still, a picture rendered at the lower size while moving is rendered again at full size, whatever
++        // frame comes first: the settle timer's, a tap's, or a training refresh's.
++        let sharpen = !moving && self.rendered_scale.is_some_and(|rendered| rendered < scale);
++        let dirty = refresh || sharpen || self.last_state.as_ref() != Some(&state);
  
          if dirty {
              self.last_state = Some(state);
@@ -668,7 +1002,22 @@ index 254f611..b1eb703 100644
          if let Some(splats) = splats {
              // If this viewport is re-rendering.
              if size.x > 8 && size.y > 8 && dirty {
-@@ -248,7 +400,7 @@ impl ScenePanel {
+@@ -214,6 +380,14 @@ impl ScenePanel {
+                     settings.splat_scale,
+                 );
+                 self.backbuffer.update_texture(img);
++                if self.rendered_scale != Some(scale) {
++                    log::info!(
++                        "Scene renders at {:.0}% of full size, {} ms after the last move",
++                        100.0 * scale / self.render_scale,
++                        since_move.map_or(0, |d| d.as_millis())
++                    );
++                }
++                self.rendered_scale = Some(scale);
+ 
+                 // Render 3D widgets directly onto the splat backbuffer
+                 if let Some(widget_3d) = &mut self.widget_3d
+@@ -248,7 +422,7 @@ impl ScenePanel {
                  ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
              }
  
@@ -677,7 +1026,7 @@ index 254f611..b1eb703 100644
                  ui.painter().image(
                      id,
                      rect,
-@@ -260,8 +412,97 @@ impl ScenePanel {
+@@ -260,8 +434,97 @@ impl ScenePanel {
                  );
              }
          });
@@ -776,7 +1125,7 @@ index 254f611..b1eb703 100644
      }
  
      fn controls_box(
-@@ -319,6 +560,28 @@ impl ScenePanel {
+@@ -319,6 +582,28 @@ impl ScenePanel {
                      ui.set_max_width(180.0);
                      ui.spacing_mut().item_spacing.y = 6.0;
  
@@ -805,7 +1154,7 @@ index 254f611..b1eb703 100644
                      // Training controls
                      if process.is_training() {
                          let label = if self.paused {
-@@ -521,6 +784,17 @@ impl ScenePanel {
+@@ -521,6 +806,17 @@ impl ScenePanel {
  }
  
  impl ScenePanel {
@@ -823,7 +1172,7 @@ index 254f611..b1eb703 100644
      fn reset_splats(&mut self) {
          self.last_draw = None;
          self.last_state = None;
-@@ -540,6 +814,10 @@ impl AppPane for ScenePanel {
+@@ -540,6 +836,10 @@ impl AppPane for ScenePanel {
              ProcessMessage::NewSource => {
                  self.live_update = true;
                  self.err = None;
@@ -834,7 +1183,7 @@ index 254f611..b1eb703 100644
              }
              ProcessMessage::StartLoading { training } => {
                  // If training reset. Otherwise, keep existing splats until new ones are fully loaded.
-@@ -583,17 +861,21 @@ impl AppPane for ScenePanel {
+@@ -583,17 +883,21 @@ impl AppPane for ScenePanel {
                      self.fully_loaded = true;
                  }
  
@@ -931,18 +1280,19 @@ index b7ea107..8efa9da 100644
          inner.controls.model_local_to_world = Affine3A::from_rotation_translation(
 diff --git a/crates/brush-ui/src/walk_jobs.rs b/crates/brush-ui/src/walk_jobs.rs
 new file mode 100644
-index 0000000..b8910f0
+index 0000000..87a1f63
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_jobs.rs
-@@ -0,0 +1,443 @@
+@@ -0,0 +1,709 @@
 +//! Walk In storage: every scan is one folder under `<app files>/walkin/jobs/<id>/`.
 +//!
 +//! - `job.txt`: name, status and progress as `key=value` lines, rewritten atomically.
 +//! - `dataset.zip`: the imported COLMAP dataset, kept so a scan can be trained again.
-+//! - `model.ply`: the newest model; training refreshes it at every snapshot and at the last step.
++//! - `model.ply`: the newest model; training saves it every [MODEL_SAVE_EVERY] steps, at every snapshot, when it
++//!   stops or pauses, and at the last step. `job.txt` keeps the step it was saved at, to continue from there.
 +//! - `snapshots/step_NNNNN.ply`: the model at chosen steps, for replaying blurry to sharp.
-+//! - `previous/`: while a finished scan trains again, its `model.ply`, `snapshots/` and `job.txt`, put back if
-+//!   that training stops early.
++//! - `previous/`: while a finished scan trains again, its `model.ply` and `job.txt` (and its `snapshots/` when it
++//!   trains from the start), put back if that training stops early.
 +//! - `view.txt`: where the camera starts, in the model's own coordinates (the dataset's photo, or a framing).
 +//!
 +//! Only this process writes these files, so no locking is needed.
@@ -955,6 +1305,8 @@ index 0000000..b8910f0
 +#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 +pub(crate) enum JobStatus {
 +    Training,
++    /// Training was interrupted by leaving Walk In or by the process ending, and can continue.
++    Paused,
 +    Stopped,
 +    Done,
 +    Failed,
@@ -964,6 +1316,7 @@ index 0000000..b8910f0
 +    fn key(self) -> &'static str {
 +        match self {
 +            Self::Training => "training",
++            Self::Paused => "paused",
 +            Self::Stopped => "stopped",
 +            Self::Done => "done",
 +            Self::Failed => "failed",
@@ -973,6 +1326,7 @@ index 0000000..b8910f0
 +    fn parse(value: &str) -> Self {
 +        match value {
 +            "training" => Self::Training,
++            "paused" => Self::Paused,
 +            "done" => Self::Done,
 +            "failed" => Self::Failed,
 +            _ => Self::Stopped,
@@ -1079,6 +1433,12 @@ index 0000000..b8910f0
 +    pub splats: u32,
 +    pub train_seconds: u32,
 +    pub error: String,
++    /// Step at which `model.ply` was saved by the training in progress, 0 when unknown.
++    pub saved_step: u32,
++    /// Training seconds up to [Self::saved_step].
++    pub saved_seconds: u32,
++    /// The training in progress continues the model in `previous/` (Train more) rather than starting over.
++    pub extends: bool,
 +}
 +
 +impl Job {
@@ -1155,33 +1515,83 @@ index 0000000..b8910f0
 +        previous.join("job.txt").is_file() && previous.join("model.ply").is_file()
 +    }
 +
-+    /// Moves the finished model and its snapshots aside, so that training again cannot lose them.
-+    pub(crate) fn keep_previous(&self) -> io::Result<()> {
++    /// Keeps the finished model aside, so that training again cannot lose it. Training from the start moves the
++    /// model and its snapshots away; training more copies the model, which it starts from, and leaves the
++    /// snapshots, which it carries on.
++    pub(crate) fn keep_previous(&self, more: bool) -> io::Result<()> {
 +        let previous = self.previous_dir();
 +        let _ = fs::remove_dir_all(&previous);
 +        fs::create_dir_all(&previous)?;
 +        fs::copy(self.dir.join("job.txt"), previous.join("job.txt"))?;
-+        fs::rename(self.model(), previous.join("model.ply"))?;
-+        if self.snapshot_dir().is_dir() {
-+            fs::rename(self.snapshot_dir(), previous.join("snapshots"))?;
++        if more {
++            fs::copy(self.model(), previous.join("model.ply"))?;
++        } else {
++            fs::rename(self.model(), previous.join("model.ply"))?;
++            if self.snapshot_dir().is_dir() {
++                fs::rename(self.snapshot_dir(), previous.join("snapshots"))?;
++            }
 +        }
 +        Ok(())
 +    }
 +
-+    /// Puts back what [Self::keep_previous] moved aside, and returns the job as it was then.
++    /// Puts back what [Self::keep_previous] kept aside, and returns the job as it was then.
 +    pub(crate) fn restore_previous(&self) -> Option<Self> {
 +        if !self.has_previous() {
 +            return None;
 +        }
 +        let previous = self.previous_dir();
-+        let _ = fs::remove_dir_all(self.snapshot_dir());
++        let before = Self::load(&previous)?;
 +        if previous.join("snapshots").is_dir() {
++            let _ = fs::remove_dir_all(self.snapshot_dir());
 +            fs::rename(previous.join("snapshots"), self.snapshot_dir()).ok()?;
++        } else {
++            // Training more added snapshots after the previous model's step: they belong to the training undone.
++            for (step, path) in self.snapshots() {
++                if step > before.step {
++                    let _ = fs::remove_file(path);
++                }
++            }
 +        }
 +        fs::rename(previous.join("model.ply"), self.model()).ok()?;
 +        fs::rename(previous.join("job.txt"), self.dir.join("job.txt")).ok()?;
 +        let _ = fs::remove_dir_all(&previous);
 +        Self::load(&self.dir)
++    }
++
++    /// The model to show: while a training that replaces a finished model is paused or stopped, the finished one.
++    pub(crate) fn view_model(&self) -> PathBuf {
++        if self.status != JobStatus::Training && self.has_previous() {
++            self.previous_dir().join("model.ply")
++        } else {
++            self.model()
++        }
++    }
++
++    /// The step a stopped or paused training can continue from with `model.ply`, if it can. Scans stopped before
++    /// the step was kept saved their model with each snapshot, so their last snapshot gives it.
++    pub(crate) fn resume_step(&self) -> Option<u32> {
++        if !self.has_model() || self.total == 0 {
++            return None;
++        }
++        let step = if self.saved_step > 0 {
++            self.saved_step
++        } else {
++            self.snapshots().last().map(|(step, _)| *step)?
++        };
++        (step < self.total).then_some(step)
++    }
++
++    /// Whether Continue training applies: training was interrupted and its dataset is here.
++    pub(crate) fn can_continue(&self) -> bool {
++        matches!(self.status, JobStatus::Paused | JobStatus::Stopped)
++            && self.has_dataset()
++            && self.total > 0
++            && self.step < self.total
++    }
++
++    /// Step of the finished model kept aside in `previous/`, if there is one.
++    pub(crate) fn previous_step(&self) -> Option<u32> {
++        self.has_previous().then(|| Self::load(&self.previous_dir()).map(|job| job.step)).flatten()
 +    }
 +
 +    /// The new training finished, so the model it replaces is no longer needed.
@@ -1199,7 +1609,7 @@ index 0000000..b8910f0
 +
 +    pub(crate) fn save(&self) -> io::Result<()> {
 +        let text = format!(
-+            "name={}\ncreated={}\nstatus={}\nstep={}\ntotal={}\nsplats={}\nseconds={}\nerror={}\n",
++            "name={}\ncreated={}\nstatus={}\nstep={}\ntotal={}\nsplats={}\nseconds={}\nerror={}\nsaved={}\nsaved_seconds={}\nextends={}\n",
 +            one_line(&self.name),
 +            self.created,
 +            self.status.key(),
@@ -1208,6 +1618,9 @@ index 0000000..b8910f0
 +            self.splats,
 +            self.train_seconds,
 +            one_line(&self.error),
++            self.saved_step,
++            self.saved_seconds,
++            u8::from(self.extends),
 +        );
 +        write_atomic(&self.dir.join("job.txt"), text.as_bytes())
 +    }
@@ -1232,6 +1645,9 @@ index 0000000..b8910f0
 +            splats: number("splats") as u32,
 +            train_seconds: number("seconds") as u32,
 +            error: value("error"),
++            saved_step: number("saved") as u32,
++            saved_seconds: number("saved_seconds") as u32,
++            extends: value("extends") == "1",
 +        })
 +    }
 +}
@@ -1252,6 +1668,45 @@ index 0000000..b8910f0
 +        .duration_since(UNIX_EPOCH)
 +        .map(|d| d.as_secs())
 +        .unwrap_or(0)
++}
++
++/// [job], left marked as training by a process that ended, as it is listed again: paused at the step its model
++/// was saved at; a training from the start that saved nothing yet gives the finished model back.
++pub(crate) fn interrupted(mut job: Job) -> Job {
++    let saved = job.has_model() && job.saved_step > 0;
++    if !saved
++        && !job.extends
++        && let Some(previous) = job.restore_previous()
++    {
++        return previous;
++    }
++    job.status = JobStatus::Paused;
++    job.step = if saved { job.saved_step } else { 0 };
++    job.train_seconds = if saved { job.saved_seconds } else { 0 };
++    let _ = job.save();
++    job
++}
++
++/// Steps between two saves of the model during training, so that leaving, stopping or a crash loses little.
++pub(crate) const MODEL_SAVE_EVERY: u32 = 50;
++
++/// Whether training at [step] saves the model, last saved at [saved].
++pub(crate) fn model_save_due(step: u32, saved: u32) -> bool {
++    step >= saved + MODEL_SAVE_EVERY
++}
++
++/// The snapshots still to take for a training that continues at [start] up to [total]: those of [total] after
++/// [start], so the replay goes on from the snapshots kept so far.
++pub(crate) fn snapshot_steps_after(total: u32, start: u32) -> Vec<u32> {
++    snapshot_steps(total).into_iter().filter(|&step| step > start).collect()
++}
++
++/// Steps the Train more sheet offers to add.
++pub(crate) const MORE_STEPS: [u32; 3] = [600, 1_000, 2_000];
++
++/// Steps a finished scan of [total] steps trains to when [more] are added, within [`Quality::MAX_STEPS`].
++pub(crate) fn more_total(total: u32, more: u32) -> u32 {
++    total.saturating_add(more).min(Quality::MAX_STEPS)
 +}
 +
 +/// Steps at which training keeps a snapshot: dense early, where the model changes fastest.
@@ -1294,16 +1749,11 @@ index 0000000..b8910f0
 +        remove_unfinished_imports(&root);
 +        let mut store = Self { root, jobs: vec![] };
 +        store.reload();
-+        // A job still marked as training lost its process: training never outlives the screen.
-+        // A scan that was training again goes back to the model it had.
++        // A job still marked as training lost its process: training never outlives the screen. It comes back
++        // paused at the model saved last, and a scan that was training again keeps its finished model meanwhile.
 +        for job in &mut store.jobs {
 +            if job.status == JobStatus::Training {
-+                if let Some(previous) = job.restore_previous() {
-+                    *job = previous;
-+                } else {
-+                    job.status = JobStatus::Stopped;
-+                    let _ = job.save();
-+                }
++                *job = interrupted(job.clone());
 +            }
 +        }
 +        store
@@ -1343,6 +1793,9 @@ index 0000000..b8910f0
 +            splats: 0,
 +            train_seconds: 0,
 +            error: String::new(),
++            saved_step: 0,
++            saved_seconds: 0,
++            extends: false,
 +        }
 +    }
 +
@@ -1378,23 +1831,189 @@ index 0000000..b8910f0
 +        self.jobs.retain(|job| job.id != id);
 +    }
 +}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A fresh scan folder under the system temp directory, removed when dropped.
++    struct TempScan(PathBuf);
++
++    impl TempScan {
++        fn new(name: &str) -> Self {
++            let dir = std::env::temp_dir().join(format!("walkin-test-{name}-{}", std::process::id()));
++            let _ = fs::remove_dir_all(&dir);
++            fs::create_dir_all(&dir).expect("temp dir");
++            Self(dir)
++        }
++
++        fn job(&self, status: JobStatus, step: u32, total: u32) -> Job {
++            Job {
++                id: "1".to_owned(),
++                dir: self.0.clone(),
++                name: "Scan 1".to_owned(),
++                created: 1,
++                status,
++                step,
++                total,
++                splats: 10,
++                train_seconds: step,
++                error: String::new(),
++                saved_step: 0,
++                saved_seconds: 0,
++                extends: false,
++            }
++        }
++    }
++
++    impl Drop for TempScan {
++        fn drop(&mut self) {
++            let _ = fs::remove_dir_all(&self.0);
++        }
++    }
++
++    fn touch(path: &Path, text: &str) {
++        fs::create_dir_all(path.parent().expect("parent")).expect("dir");
++        fs::write(path, text).expect("write");
++    }
++
++    #[test]
++    fn saves_the_model_every_fifty_steps() {
++        assert!(!model_save_due(45, 0));
++        assert!(model_save_due(50, 0));
++        assert!(!model_save_due(345, 300));
++        assert!(model_save_due(355, 300));
++    }
++
++    #[test]
++    fn a_continued_training_takes_only_the_later_snapshots() {
++        assert_eq!(snapshot_steps(600), vec![12, 30, 54, 90, 138, 198, 276, 372, 480, 600]);
++        assert_eq!(snapshot_steps_after(600, 300), vec![372, 480, 600]);
++        assert_eq!(snapshot_steps_after(1_600, 600), vec![736, 992, 1_280, 1_600]);
++        assert!(snapshot_steps_after(600, 600).is_empty());
++    }
++
++    #[test]
++    fn training_more_stays_within_the_longest_training() {
++        assert_eq!(more_total(600, 1_000), 1_600);
++        assert_eq!(more_total(29_500, 2_000), Quality::MAX_STEPS);
++    }
++
++    #[test]
++    fn job_file_keeps_the_saved_step_and_reads_older_files() {
++        let scan = TempScan::new("roundtrip");
++        let mut job = scan.job(JobStatus::Paused, 300, 600);
++        job.saved_step = 300;
++        job.saved_seconds = 95;
++        job.extends = true;
++        job.save().expect("save");
++        let loaded = Job::load(&scan.0).expect("load");
++        assert_eq!(loaded.status, JobStatus::Paused);
++        assert_eq!((loaded.saved_step, loaded.saved_seconds, loaded.extends), (300, 95, true));
++
++        // A job.txt written before T-40 has none of the new keys.
++        touch(&scan.0.join("job.txt"), "name=Scan 11\ncreated=5\nstatus=stopped\nstep=4425\ntotal=10000\n");
++        let old = Job::load(&scan.0).expect("load old");
++        assert_eq!((old.status, old.saved_step, old.extends), (JobStatus::Stopped, 0, false));
++    }
++
++    #[test]
++    fn an_older_stopped_scan_continues_from_its_last_snapshot() {
++        let scan = TempScan::new("legacy");
++        let job = scan.job(JobStatus::Stopped, 4_425, 10_000);
++        touch(&job.model(), "ply");
++        // Scan 11 on the P60 stopped at 4,425 of 10,000; its last snapshot, and model, was at 33%.
++        touch(&job.snapshot_path(3_300), "ply");
++        touch(&job.snapshot_path(900), "ply");
++        assert_eq!(job.resume_step(), Some(3_300));
++        assert!(!job.can_continue(), "no dataset here");
++        touch(&job.dataset(), "zip");
++        assert!(job.can_continue());
++        let mut saved = job.clone();
++        saved.saved_step = 4_400;
++        assert_eq!(saved.resume_step(), Some(4_400));
++    }
++
++    #[test]
++    fn a_training_cut_off_comes_back_paused_at_its_saved_model() {
++        let scan = TempScan::new("crash");
++        let mut job = scan.job(JobStatus::Training, 337, 600);
++        job.saved_step = 300;
++        job.saved_seconds = 90;
++        touch(&job.model(), "ply");
++        job.save().expect("save");
++        let back = interrupted(job);
++        assert_eq!((back.status, back.step, back.train_seconds), (JobStatus::Paused, 300, 90));
++        assert_eq!(Job::load(&scan.0).expect("reload").status, JobStatus::Paused);
++    }
++
++    #[test]
++    fn training_again_that_saved_nothing_gives_the_finished_model_back() {
++        let scan = TempScan::new("again");
++        let done = scan.job(JobStatus::Done, 600, 600);
++        touch(&done.model(), "old");
++        touch(&done.snapshot_path(600), "old");
++        done.save().expect("save");
++        done.keep_previous(false).expect("keep");
++        let mut job = done.clone();
++        job.status = JobStatus::Training;
++        job.step = 20;
++        job.total = 2_500;
++        job.save().expect("save");
++        let back = interrupted(job);
++        assert_eq!((back.status, back.step, back.total), (JobStatus::Done, 600, 600));
++        assert_eq!(fs::read_to_string(back.model()).expect("model"), "old");
++        assert_eq!(back.snapshots().len(), 1);
++    }
++
++    #[test]
++    fn undoing_train_more_drops_only_its_snapshots() {
++        let scan = TempScan::new("more");
++        let done = scan.job(JobStatus::Done, 600, 600);
++        touch(&done.model(), "600");
++        touch(&done.snapshot_path(480), "480");
++        touch(&done.snapshot_path(600), "600");
++        done.save().expect("save");
++        done.keep_previous(true).expect("keep");
++        // Training more starts from a copy of the model and carries the snapshots on.
++        assert_eq!(fs::read_to_string(done.model()).expect("copy"), "600");
++        let mut job = done.clone();
++        job.status = JobStatus::Training;
++        job.total = 1_600;
++        job.extends = true;
++        assert_eq!(job.view_model(), job.model());
++        job.status = JobStatus::Paused;
++        assert_eq!(job.view_model(), job.previous_dir().join("model.ply"));
++        assert_eq!(job.previous_step(), Some(600));
++        touch(&job.snapshot_path(736), "736");
++        touch(&job.model(), "736");
++        let back = job.restore_previous().expect("restore");
++        assert_eq!((back.status, back.total), (JobStatus::Done, 600));
++        assert_eq!(back.snapshots().iter().map(|(s, _)| *s).collect::<Vec<_>>(), vec![480, 600]);
++        assert_eq!(fs::read_to_string(back.model()).expect("model"), "600");
++    }
++}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..edfc7f8
+index 0000000..f4660fb
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,3072 @@
+@@ -0,0 +1,3622 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
-+//! messages. Brush's own panels stay reachable under "Stats & dataset".
++//! messages; with the activity in the background, eframe's background hook drains them instead
++//! ([`WalkShell::background`]). Brush's own panels stay reachable under "Stats & dataset".
 +
 +#![allow(float_literal_f32_fallback)]
 +
 +use crate::panels::AppPane;
 +use crate::scene::{ScenePanel, WalkInput};
 +use crate::ui_process::UiProcess;
-+use crate::walk_jobs::{Job, JobStatus, JobStore, Quality, group_digits, now_seconds, snapshot_steps, write_atomic};
++use crate::walk_jobs::{
++    Job, JobStatus, JobStore, MORE_STEPS, Quality, group_digits, model_save_due, more_total, now_seconds,
++    snapshot_steps_after, write_atomic,
++};
 +use brush_process::{config::ProcessArgs, message::ProcessMessage};
 +use brush_render::{MainBackend, bounding_box::BoundingBox, camera::Camera, gaussian_splats::Splats};
 +use brush_vfs::DataSource;
@@ -1420,8 +2039,37 @@ index 0000000..edfc7f8
 +static HANDLES_BACK: AtomicBool = AtomicBool::new(false);
 +static BACK_PENDING: AtomicBool = AtomicBool::new(false);
 +static SOFTWARE_GPU: AtomicBool = AtomicBool::new(false);
++/// Stop was tapped in the training notification.
++static STOP_WORK_PENDING: AtomicBool = AtomicBool::new(false);
++/// Whether the activity is on screen; it starts so.
++static VISIBLE: AtomicBool = AtomicBool::new(true);
++/// Counts the times the activity came on screen, to tell when Walk In is opened again after leaving.
++static SHOWN: AtomicU64 = AtomicU64::new(0);
 +/// Changes whenever training starts or stops, so a snapshot still being written for an older run is dropped.
 +static TRAINING_RUN: AtomicU64 = AtomicU64::new(0);
++/// The step of the newest model written to each scan's `model.ply`, by scan id: a slower write of an older step
++/// that finishes later must not replace it.
++static MODEL_WRITTEN: std::sync::Mutex<Option<HashMap<String, u32>>> = std::sync::Mutex::new(None);
++
++/// Writes [data], the model at [step], as the `model.ply` of the scan [id] unless a newer step is already there.
++fn write_model(id: &str, path: &std::path::Path, step: u32, data: &[u8]) -> bool {
++    let mut written = MODEL_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
++    let written = written.get_or_insert_with(HashMap::new);
++    if written.get(id).is_some_and(|&newest| newest > step) {
++        return false;
++    }
++    if write_atomic(path, data).is_err() {
++        return false;
++    }
++    written.insert(id.to_owned(), step);
++    true
++}
++
++/// Forgets which step [id]'s model was written at: a training from the start writes from step 0 again.
++fn reset_model_written(id: &str, step: u32) {
++    let mut written = MODEL_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
++    written.get_or_insert_with(HashMap::new).insert(id.to_owned(), step);
++}
 +
 +/// Set when Vulkan runs on the CPU (SwiftShader, as in an emulator started with `-gpu swiftshader`).
 +/// A training step takes seconds there and Burn's convolution backward pass fails, so Walk In trains small.
@@ -1432,6 +2080,22 @@ index 0000000..edfc7f8
 +/// The app's private files directory; Walk In keeps its scans under `walkin/`.
 +pub fn set_data_dir(path: PathBuf) {
 +    let _ = DATA_DIR.set(path);
++}
++
++/// Stop in the training notification: the shell stops the training on its next frame or background tick.
++pub fn on_stop_work() {
++    STOP_WORK_PENDING.store(true, Ordering::SeqCst);
++}
++
++/// The activity came on screen or went off it.
++pub fn set_visible(visible: bool) {
++    VISIBLE.store(visible, Ordering::SeqCst);
++    if visible {
++        SHOWN.fetch_add(1, Ordering::SeqCst);
++    }
++    if let Some(ctx) = EGUI_CTX.get() {
++        ctx.request_repaint();
++    }
 +}
 +
 +/// The Activity's back handler asks first; true means Walk In handled it.
@@ -1951,6 +2615,10 @@ index 0000000..edfc7f8
 +    /// The normal of a floor or table in a training scan's starting points, if one lies near the level found from
 +    /// its cameras.
 +    Levelled { id: String, up: Option<Vec3> },
++    /// `model.ply` of the scan [id] now holds the model at [step], after [seconds] of training.
++    ModelSaved { id: String, step: u32, seconds: u32 },
++    /// A save asked for when training paused or stopped has finished, written or not.
++    SaveDone,
 +    Notice(String),
 +}
 +
@@ -1961,6 +2629,25 @@ index 0000000..edfc7f8
 +    /// The first photo, which training shows: the camera goes back to it once the model turns.
 +    view: Option<brush_dataset::scene::SceneView>,
 +    reading: bool,
++}
++
++/// What the work notification shows.
++#[derive(Clone, PartialEq)]
++struct WorkNotice {
++    title: String,
++    text: String,
++    step: u32,
++    total: u32,
++    can_stop: bool,
++}
++
++/// While a video is read, its stage and fraction are in `progress.txt` in the scan's folder.
++fn import_progress(dir: &std::path::Path) -> Option<(String, f32)> {
++    let text = std::fs::read_to_string(dir.join("progress.txt")).ok()?;
++    let mut lines = text.lines();
++    let label = lines.next()?.to_owned();
++    let fraction = lines.next()?.trim().parse::<f32>().ok()?;
++    Some((label, fraction.clamp(0.0, 1.0)))
 +}
 +
 +#[derive(Clone)]
@@ -1979,6 +2666,10 @@ index 0000000..edfc7f8
 +    RecordScan(Quality),
 +    StopTraining,
 +    TrainAgain(String, Quality),
++    /// Continue a stopped or paused training from its last saved model.
++    Continue(String),
++    /// Train a finished scan this many steps more, from its model.
++    TrainMore(String, u32),
 +    Delete(String),
 +    Replay(String),
 +    Leave,
@@ -1989,6 +2680,14 @@ index 0000000..edfc7f8
 +    schedule: Vec<u32>,
 +    next: usize,
 +    last_save: Instant,
++    /// Step this run started at: 0, or the saved model's step it continues from.
++    start: u32,
++    /// Training seconds before [Self::start], added to the run's own.
++    base_seconds: u32,
++    /// Step of the newest model.ply this run wrote or asked to write.
++    saved: u32,
++    /// The newest model with its step and training seconds, to save when training pauses or stops between saves.
++    latest: Option<(u32, u32, Splats<MainBackend>)>,
 +}
 +
 +#[derive(Clone, Copy, PartialEq)]
@@ -2052,6 +2751,12 @@ index 0000000..edfc7f8
 +    new_scan: Option<Quality>,
 +    /// Scan whose Train again sheet is open, with the quality picked so far.
 +    retrain: Option<(String, Quality)>,
++    /// Scan whose Train more sheet is open, with the steps to add picked so far.
++    more: Option<(String, u32)>,
++    /// Steps the Train more sheet's Custom slider is at.
++    more_custom: u32,
++    /// Saves started when training paused or stopped, still being written: leaving waits for them.
++    saves_pending: usize,
 +    /// Folder of the scan being imported, which holds `progress.txt` while a video is read.
 +    importing: Option<PathBuf>,
 +    menu: Option<String>,
@@ -2063,8 +2768,14 @@ index 0000000..edfc7f8
 +    intro_shift: f32,
 +    /// When leaving began: the opening plays backwards before the activity closes.
 +    outro: Option<Instant>,
-+    /// The activity has been asked to close.
++    /// The activity has been asked to close, or to move behind the camera with a scan in progress.
 +    left: bool,
++    /// [SHOWN] when Walk In moved behind the camera with a scan in progress: a larger count means it was opened again.
++    left_shown: Option<u64>,
++    /// What the work notification shows, and when it was last updated.
++    work_shown: Option<(WorkNotice, Instant)>,
++    /// The scan whose training finished while Walk In was off screen, for the notification that it is ready.
++    finished_unseen: Option<String>,
 +    // Scene
 +    walk: bool,
 +    walk_start: Option<Camera>,
@@ -2123,10 +2834,16 @@ index 0000000..edfc7f8
 +            actions: vec![],
 +            new_scan: None,
 +            retrain: None,
++            more: None,
++            more_custom: 4_000,
++            saves_pending: 0,
 +            intro: None,
 +            intro_shift: 0.0,
 +            outro: None,
 +            left: false,
++            left_shown: None,
++            work_shown: None,
++            finished_unseen: None,
 +            importing: None,
 +            menu: None,
 +            confirm: None,
@@ -2233,10 +2950,16 @@ index 0000000..edfc7f8
 +        self.scene.on_message(message, process);
 +        match message {
 +            ProcessMessage::Dataset { dataset } => {
-+                let Some(id) = self.training.as_ref().map(|run| run.id.clone()) else { return };
++                let Some(run) = self.training.as_ref() else { return };
++                let (id, resumed) = (run.id.clone(), run.start > 0);
 +                let views = dataset.train.views.as_slice();
 +                let poses: Vec<(Vec3, Quat)> = views.iter().map(|v| (v.camera.position, v.camera.rotation)).collect();
-+                if let Some(up) = level_up(&poses) {
++                // A training that continues starts from its trained model, not from the dataset's points: keep the
++                // level found the first time.
++                let saved_up = if resumed { self.job(&id).and_then(|job| job.up()) } else { None };
++                if let Some(up) = saved_up {
++                    self.apply_up(&id, Vec3::from(up), process);
++                } else if let Some(up) = level_up(&poses) {
 +                    self.apply_up(&id, up, process);
 +                    // The dataset's starting points come next: a floor or table among them refines the level.
 +                    self.levelling = Some(Levelling { id: id.clone(), up, view: views.first().cloned(), reading: false });
@@ -2299,22 +3022,39 @@ index 0000000..edfc7f8
 +                if save_now {
 +                    run.last_save = Instant::now();
 +                }
++                let seconds = run.base_seconds + total_elapsed.as_secs() as u32;
++                run.latest = Some((*iter, seconds, (**splats).clone()));
++                // Between snapshots, the model is saved every MODEL_SAVE_EVERY steps.
++                let save_model = !snapshot && model_save_due(*iter, run.saved);
++                if snapshot || save_model {
++                    run.saved = *iter;
++                }
 +                let Some(mut job) = self.job(&id) else { return };
 +                job.step = *iter;
 +                job.splats = splats.num_splats();
-+                job.train_seconds = total_elapsed.as_secs() as u32;
++                job.train_seconds = seconds;
 +                let done = *iter >= job.total;
 +                if snapshot {
 +                    let splats = (**splats).clone();
 +                    self.live_frames.push((*iter, splats.clone()));
-+                    self.save_snapshot(&job, *iter, splats, done);
++                    self.save_snapshot(&job, *iter, seconds, splats, done);
++                } else if save_model && !done {
++                    self.save_model(&job, *iter, seconds, (**splats).clone(), false);
 +                }
 +                if done {
 +                    job.drop_previous();
++                    // Brush wrote the last model itself: a slower save of an earlier step must not replace it.
++                    reset_model_written(&job.id, job.total);
++                    job.saved_step = job.total;
++                    job.saved_seconds = seconds;
++                    job.extends = false;
 +                    job.status = JobStatus::Done;
 +                    self.training = None;
 +                    self.paused = false;
 +                    self.say(format!("{} is ready to walk", job.name));
++                    if !VISIBLE.load(Ordering::SeqCst) {
++                        self.finished_unseen = Some(job.name.clone());
++                    }
 +                }
 +                if save_now || done {
 +                    self.put(&job);
@@ -2362,9 +3102,10 @@ index 0000000..edfc7f8
 +        process.set_model_rotation(Quat::from_rotation_arc(up, Vec3::NEG_Y));
 +    }
 +
-+    fn save_snapshot(&self, job: &Job, step: u32, splats: Splats<MainBackend>, last: bool) {
++    fn save_snapshot(&self, job: &Job, step: u32, seconds: u32, splats: Splats<MainBackend>, last: bool) {
 +        let path = job.snapshot_path(step);
 +        let model = job.model();
++        let id = job.id.clone();
 +        let sender = self.events.0.clone();
 +        let run = TRAINING_RUN.load(Ordering::SeqCst);
 +        tokio_wasm::task::spawn(async move {
@@ -2379,8 +3120,11 @@ index 0000000..edfc7f8
 +                    }
 +                    let _ = write_atomic(&path, &data);
 +                    // Brush writes the final model itself; earlier snapshots keep model.ply current.
-+                    if !last {
-+                        let _ = write_atomic(&model, &data);
++                    if !last && write_model(&id, &model, step, &data) {
++                        let _ = sender.send(ShellEvent::ModelSaved { id, step, seconds });
++                        if let Some(ctx) = EGUI_CTX.get() {
++                            ctx.request_repaint();
++                        }
 +                    }
 +                }
 +                Err(e) => {
@@ -2390,10 +3134,49 @@ index 0000000..edfc7f8
 +        });
 +    }
 +
++    /// Writes [splats], the model at [step], to the scan's `model.ply`, so training can continue from there. While
++    /// training runs, a write that finishes after the training stopped is dropped; [last] marks the save made
++    /// when it pauses or stops, which is always written and which leaving waits for.
++    fn save_model(&mut self, job: &Job, step: u32, seconds: u32, splats: Splats<MainBackend>, last: bool) {
++        let model = job.model();
++        let id = job.id.clone();
++        let sender = self.events.0.clone();
++        let run = TRAINING_RUN.load(Ordering::SeqCst);
++        if last {
++            self.saves_pending += 1;
++        }
++        tokio_wasm::task::spawn(async move {
++            let started = Instant::now();
++            match brush_serde::splat_to_ply(splats).await {
++                Ok(data) => {
++                    let serialized = started.elapsed();
++                    if (last || TRAINING_RUN.load(Ordering::SeqCst) == run) && write_model(&id, &model, step, &data) {
++                        log::info!(
++                            "Saved the model at step {step}: {} bytes, {} ms to read and serialize, {} ms in all",
++                            data.len(),
++                            serialized.as_millis(),
++                            started.elapsed().as_millis()
++                        );
++                        let _ = sender.send(ShellEvent::ModelSaved { id, step, seconds });
++                    }
++                }
++                Err(e) => {
++                    let _ = sender.send(ShellEvent::Notice(format!("Could not save the model: {e}")));
++                }
++            }
++            if last {
++                let _ = sender.send(ShellEvent::SaveDone);
++            }
++            if let Some(ctx) = EGUI_CTX.get() {
++                ctx.request_repaint();
++            }
++        });
++    }
++
 +    // -----------------------------------------------------------------------------------------
 +    // Starting, opening and stopping
 +
-+    fn train_args(job: &Job) -> ProcessArgs {
++    fn train_args(job: &Job, start: u32) -> ProcessArgs {
 +        let mut args = ProcessArgs::default();
 +        let software = SOFTWARE_GPU.load(Ordering::SeqCst);
 +        let total = if software { job.total.max(10) } else { job.total.max(100) };
@@ -2413,39 +3196,75 @@ index 0000000..edfc7f8
 +        args.process_config.export_path = job.dir.to_string_lossy().into_owned();
 +        args.process_config.export_name = "model.ply".to_owned();
 +        args.process_config.export_every = 1_000_000;
++        if start > 0 {
++            // Continue from the model saved at [start]; training from the start uses the dataset's points only.
++            args.process_config.start_iter = start;
++            args.load_config.init_ply = Some(job.model().to_string_lossy().into_owned());
++        }
 +        args
 +    }
 +
++    /// Trains the scan [id] from the start.
 +    fn start_training(&mut self, process: &UiProcess, id: &str) {
++        self.run_training(process, id, 0);
++    }
++
++    /// Trains the scan [id] from step [start]: 0 trains from the dataset's points, a later step continues from the
++    /// model saved at that step.
++    fn run_training(&mut self, process: &UiProcess, id: &str, start: u32) {
 +        let Some(mut job) = self.job(id) else { return };
 +        if !job.has_dataset() {
 +            self.say("This scan has no dataset to train on");
 +            return;
 +        }
-+        let _ = std::fs::remove_dir_all(job.snapshot_dir());
++        if start == 0 {
++            let _ = std::fs::remove_dir_all(job.snapshot_dir());
++            // A model to start from inside the scan's folder belongs to a training that continued: from the start,
++            // only the dataset's points are used.
++            let _ = std::fs::remove_file(job.dir.join("init.ply"));
++            job.extends = false;
++            job.train_seconds = 0;
++            job.saved_seconds = 0;
++            job.splats = 0;
++        } else {
++            // Snapshots after the saved model belong to steps that are trained again now.
++            for (step, path) in job.snapshots() {
++                if step > start {
++                    let _ = std::fs::remove_file(path);
++                }
++            }
++            job.train_seconds = job.saved_seconds;
++        }
 +        let _ = std::fs::create_dir_all(job.snapshot_dir());
 +        if SOFTWARE_GPU.load(Ordering::SeqCst) {
 +            // A step takes about twenty seconds on a CPU Vulkan: keep test runs short.
-+            job.total = job.total.min(40);
++            job.total = job.total.min(start + 40);
 +        }
 +        job.status = JobStatus::Training;
-+        job.step = 0;
-+        job.splats = 0;
-+        job.train_seconds = 0;
++        job.step = start;
++        job.saved_step = start;
 +        job.error.clear();
 +        self.put(&job);
++        reset_model_written(&job.id, start);
 +        TRAINING_RUN.fetch_add(1, Ordering::SeqCst);
 +        let (sender, receiver) = tokio::sync::oneshot::channel();
 +        process.start_new_process(DataSource::Path(job.dataset().to_string_lossy().into_owned()), receiver);
 +        // The camera was just reset: drop the previous model now, so nothing is placed on it before this one loads.
 +        self.scene.clear_source();
 +        self.levelling = None;
-+        let _ = sender.send(Self::train_args(&job));
++        let _ = sender.send(Self::train_args(&job, start));
++        if start > 0 {
++            log::info!("Continuing {} at step {start} of {}", job.name, job.total);
++        }
 +        self.training = Some(TrainingRun {
 +            id: job.id.clone(),
-+            schedule: snapshot_steps(job.total),
++            schedule: snapshot_steps_after(job.total, start),
 +            next: 0,
 +            last_save: Instant::now(),
++            start,
++            base_seconds: job.train_seconds,
++            saved: start,
++            latest: None,
 +        });
 +        self.paused = false;
 +        self.live_frames.clear();
@@ -2454,12 +3273,13 @@ index 0000000..edfc7f8
 +
 +    fn open_model(&mut self, process: &UiProcess, id: &str) {
 +        let Some(job) = self.job(id) else { return };
-+        if !job.has_model() {
++        let model = job.view_model();
++        if !model.is_file() {
 +            self.say("This scan has no model yet");
 +            return;
 +        }
 +        let (sender, receiver) = tokio::sync::oneshot::channel();
-+        process.start_new_process(DataSource::Path(job.model().to_string_lossy().into_owned()), receiver);
++        process.start_new_process(DataSource::Path(model.to_string_lossy().into_owned()), receiver);
 +        self.scene.clear_source();
 +        self.levelling = None;
 +        let _ = sender.send(ProcessArgs::default());
@@ -2481,13 +3301,48 @@ index 0000000..edfc7f8
 +        self.last_touch = Instant::now();
 +    }
 +
++    /// Ends the training in progress and saves its newest model. With [pause] it can continue later as it was
++    /// (leaving Walk In); otherwise (Stop) a scan trained again from the start gets its finished model back, and
++    /// one trained more keeps the further trained model.
 +    fn stop_training(&mut self, process: &UiProcess) {
++        self.end_training(process, false);
++    }
++
++    fn end_training(&mut self, process: &UiProcess, pause: bool) {
 +        if let Some(run) = self.training.take() {
 +            process.stop_process();
 +            self.levelling = None;
 +            TRAINING_RUN.fetch_add(1, Ordering::SeqCst);
 +            self.paused = false;
 +            let Some(mut job) = self.job(&run.id) else { return };
++            // Training more starts from the finished model, so any step past it is a better model to keep.
++            let previous_step = job.previous_step();
++            let further = run.latest.as_ref().is_some_and(|(step, _, _)| previous_step.is_some_and(|p| *step > p));
++            let keep_new = pause || !job.has_previous() || (job.extends && further);
++            if keep_new {
++                if !pause {
++                    job.drop_previous();
++                    job.extends = false;
++                }
++                job.status = if pause { JobStatus::Paused } else { JobStatus::Stopped };
++                // Listed at the step saved so far, until the save of the newest model below finishes.
++                job.step = job.saved_step;
++                job.train_seconds = job.saved_seconds;
++                self.put(&job);
++                let mut at = job.step;
++                if let Some((step, seconds, splats)) = run.latest
++                    && step > job.saved_step
++                {
++                    at = step;
++                    self.save_model(&job, step, seconds, splats, true);
++                }
++                if pause {
++                    self.say(format!("Training paused at step {at}"));
++                } else {
++                    self.say("Training stopped · progress kept");
++                }
++                return;
++            }
 +            if let Some(previous) = job.restore_previous() {
 +                self.put(&previous);
 +                if self.showing.as_deref() == Some(run.id.as_str()) {
@@ -2513,7 +3368,7 @@ index 0000000..edfc7f8
 +        let Some(mut job) = self.job(id) else { return };
 +        if job.status == JobStatus::Done
 +            && job.has_model()
-+            && let Err(e) = job.keep_previous()
++            && let Err(e) = job.keep_previous(false)
 +        {
 +            if let Some(previous) = job.restore_previous() {
 +                self.put(&previous);
@@ -2524,6 +3379,47 @@ index 0000000..edfc7f8
 +        job.total = quality.steps();
 +        self.put(&job);
 +        self.start_training(process, id);
++    }
++
++    /// Continues a stopped or paused training of [id] from its last saved model, or from the start without one.
++    fn continue_training(&mut self, process: &UiProcess, id: &str) {
++        if self.training.as_ref().is_some_and(|run| run.id != id) {
++            self.stop_training(process);
++        }
++        let Some(job) = self.job(id) else { return };
++        let start = job.resume_step().unwrap_or(0);
++        if start == 0 && job.has_previous() {
++            // Nothing of the new training was saved: train from the start, keeping the finished model aside.
++            let mut job = job;
++            job.extends = false;
++            self.put(&job);
++        }
++        self.run_training(process, id, start);
++    }
++
++    /// Trains the finished scan [id] [more] steps further, from its model. Its model is kept aside until the new
++    /// steps are done.
++    fn train_more(&mut self, process: &UiProcess, id: &str, more: u32) {
++        if self.training.is_some() {
++            self.stop_training(process);
++        }
++        let Some(mut job) = self.job(id) else { return };
++        if !job.has_model() || !job.has_dataset() || job.total == 0 {
++            self.say("This scan cannot train more");
++            return;
++        }
++        if let Err(e) = job.keep_previous(true) {
++            let _ = std::fs::remove_dir_all(job.previous_dir());
++            self.say(format!("Could not keep the current model: {e}"));
++            return;
++        }
++        let start = job.step.min(job.total);
++        job.total = more_total(job.total, more);
++        job.extends = true;
++        job.saved_step = start;
++        job.saved_seconds = job.train_seconds;
++        self.put(&job);
++        self.run_training(process, id, start);
 +    }
 +
 +    /// Imports a chosen file, or with [record] a walk recorded now in CameraMate's camera.
@@ -2619,18 +3515,21 @@ index 0000000..edfc7f8
 +        let Some(id) = self.showing.clone() else { return };
 +        let Some(job) = self.job(&id) else { return };
 +        let live = self.training.as_ref().is_some_and(|run| run.id == id) || !self.live_frames.is_empty();
-+        let frames: Vec<ReplayFrame> = if live {
-+            self.live_frames.iter().map(|(step, s)| ReplayFrame { step: *step, splats: Some(s.clone()) }).collect()
-+        } else {
-+            job.snapshots().iter().map(|(step, _)| ReplayFrame { step: *step, splats: None }).collect()
-+        };
++        // A training that continued shows the snapshots saved before it, then its own.
++        let first_live = self.live_frames.first().map_or(u32::MAX, |(step, _)| *step);
++        let saved: Vec<(u32, PathBuf)> =
++            job.snapshots().into_iter().filter(|(step, _)| !live || *step < first_live).collect();
++        let mut frames: Vec<ReplayFrame> = saved.iter().map(|(step, _)| ReplayFrame { step: *step, splats: None }).collect();
++        if live {
++            frames.extend(self.live_frames.iter().map(|(step, s)| ReplayFrame { step: *step, splats: Some(s.clone()) }));
++        }
 +        if frames.is_empty() {
 +            self.say("No snapshots yet · they appear as training runs");
 +            return;
 +        }
-+        if !live && let Some(device) = process.burn_device() {
++        if !saved.is_empty() && let Some(device) = process.burn_device() {
 +            let sender = self.events.0.clone();
-+            let paths = job.snapshots();
++            let paths = saved;
 +            let id = id.clone();
 +            tokio_wasm::task::spawn(async move {
 +                for (index, (_, path)) in paths.into_iter().enumerate() {
@@ -2748,6 +3647,21 @@ index 0000000..edfc7f8
 +                        Self::save_view(&job, process);
 +                    }
 +                }
++                ShellEvent::ModelSaved { id, step, seconds } => {
++                    let Some(mut job) = self.job(&id) else { continue };
++                    if step < job.saved_step {
++                        continue;
++                    }
++                    job.saved_step = step;
++                    job.saved_seconds = seconds;
++                    if matches!(job.status, JobStatus::Paused | JobStatus::Stopped) {
++                        // Saved as training paused or stopped: it continues from here.
++                        job.step = step;
++                        job.train_seconds = seconds;
++                    }
++                    self.put(&job);
++                }
++                ShellEvent::SaveDone => self.saves_pending = self.saves_pending.saturating_sub(1),
 +                ShellEvent::Notice(text) => self.say(text),
 +            }
 +        }
@@ -2780,6 +3694,11 @@ index 0000000..edfc7f8
 +                    self.retrain = None;
 +                    self.train_again(process, &id, quality);
 +                }
++                Action::Continue(id) => self.continue_training(process, &id),
++                Action::TrainMore(id, more) => {
++                    self.more = None;
++                    self.train_more(process, &id, more);
++                }
 +                Action::Delete(id) => {
 +                    if self.training.as_ref().is_some_and(|run| run.id == id) {
 +                        self.stop_training(process);
@@ -2806,16 +3725,16 @@ index 0000000..edfc7f8
 +                    self.open_timeline(process);
 +                }
 +                Action::Leave => {
-+                    self.stop_training(process);
-+                    // The closing animation in draw_outro ends by closing the activity.
++                    // The closing animation in draw_outro ends by closing the activity, or, with a scan in progress,
++                    // by moving it behind the camera, where the scan carries on.
 +                    self.outro.get_or_insert_with(Instant::now);
 +                }
 +            }
 +        }
 +    }
 +
-+    /// A video is being read and placed, or a scan is training: leaving the activity ends its process and loses
-+    /// that work, so Walk In asks first.
++    /// A video is being read and placed, or a scan is training: leaving moves Walk In behind the camera, where
++    /// that work carries on, and Walk In says so first.
 +    fn scan_in_progress(&self) -> bool {
 +        self.training.is_some() || self.importing.is_some()
 +    }
@@ -2828,6 +3747,7 @@ index 0000000..edfc7f8
 +            || self.confirm.take().is_some()
 +            || self.new_scan.take().is_some()
 +            || self.retrain.take().is_some()
++            || self.more.take().is_some()
 +        {
 +            return;
 +        }
@@ -2851,7 +3771,18 @@ index 0000000..edfc7f8
 +    // Frame
 +
 +    pub(crate) fn ui(&mut self, ui: &mut Ui, process: &UiProcess) {
++        if let Some(shown) = self.left_shown
++            && SHOWN.load(Ordering::SeqCst) > shown
++        {
++            // Opened again after leaving with a scan in progress: the same session, from its opening.
++            self.left = false;
++            self.left_shown = None;
++            self.outro = None;
++            self.intro = None;
++            self.screen = Screen::Library;
++        }
 +        self.handle_events(process);
++        self.poll_work(process);
 +        if BACK_PENDING.swap(false, Ordering::SeqCst) {
 +            self.back();
 +        }
@@ -2868,6 +3799,89 @@ index 0000000..edfc7f8
 +        // Every Back goes through Walk In, so leaving plays the closing animation, until the activity is
 +        // asked to close.
 +        HANDLES_BACK.store(!self.left, Ordering::SeqCst);
++    }
++
++    /// Work done while the activity has no window (it is in the background), in place of [Self::ui]: the same
++    /// events and actions, without drawing. Returns how long eframe may wait before calling again.
++    pub(crate) fn background(&mut self, process: &UiProcess) -> Option<Duration> {
++        self.handle_events(process);
++        self.poll_work(process);
++        self.apply_actions(process);
++        if self.left && !self.scan_in_progress() && self.saves_pending == 0 && !VISIBLE.load(Ordering::SeqCst) {
++            // Left with a scan in progress, which is now done: close the activity and free its memory. Opening
++            // Walk In again starts a new one.
++            self.left_shown = None;
++            #[cfg(target_os = "android")]
++            rrfd::android::finish_activity();
++            self.left = false;
++            return None;
++        }
++        // Training hands over one message at a time, so it waits for each poll; it steps about 15 times a second.
++        Some(if self.scan_in_progress() { Duration::from_millis(15) } else { Duration::from_secs(1) })
++    }
++
++    /// Stop from the notification, and the notification itself: while a scan trains or a video is read, a
++    /// foreground service shows its progress and keeps the process running when Walk In is in the background.
++    fn poll_work(&mut self, process: &UiProcess) {
++        if STOP_WORK_PENDING.swap(false, Ordering::SeqCst) && self.training.is_some() {
++            self.confirm = None;
++            self.end_training(process, false);
++        }
++        let notice = self.work_notice();
++        let shown = self.work_shown.as_ref().map(|(notice, _)| notice);
++        if notice.as_ref() == shown {
++            return;
++        }
++        // Progress changes many times a second: once a second is enough for the notification.
++        let recent = self.work_shown.as_ref().is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(1));
++        if notice.is_some() && shown.is_some() && recent {
++            return;
++        }
++        match &notice {
++            Some(notice) => {
++                #[cfg(target_os = "android")]
++                if let Err(err) =
++                    rrfd::android::show_work(&notice.title, &notice.text, notice.step, notice.total, notice.can_stop)
++                {
++                    log::warn!("Could not show the training notification: {err}");
++                }
++                self.work_shown = Some((notice.clone(), Instant::now()));
++            }
++            None => {
++                let ready = self.finished_unseen.take();
++                #[cfg(target_os = "android")]
++                if let Err(err) = rrfd::android::end_work(
++                    ready.as_ref().map(|name| format!("{name} is ready")).as_deref(),
++                    "Tap to walk in.",
++                ) {
++                    log::warn!("Could not end the training notification: {err}");
++                }
++                #[cfg(not(target_os = "android"))]
++                let _ = ready;
++                self.work_shown = None;
++            }
++        }
++    }
++
++    fn work_notice(&self) -> Option<WorkNotice> {
++        if let Some(job) = self.training.as_ref().and_then(|run| self.job(&run.id)) {
++            return Some(WorkNotice {
++                title: format!("Training {} · {}/{}", job.name, group_digits(job.step), group_digits(job.total)),
++                text: "Training in the background. Tap to open Walk In.".to_owned(),
++                step: job.step,
++                total: job.total,
++                can_stop: true,
++            });
++        }
++        let dir = self.importing.as_ref()?;
++        let (label, fraction) = import_progress(dir).unwrap_or_else(|| ("Importing your file".to_owned(), 0.0));
++        Some(WorkNotice {
++            title: "Reading your video…".to_owned(),
++            text: label,
++            step: (fraction * 1000.0) as u32,
++            total: 1000,
++            can_stop: false,
++        })
 +    }
 +
 +    /// Thin bar above Brush's own panels, back to the scene.
@@ -3079,10 +4093,14 @@ index 0000000..edfc7f8
 +
 +    fn job_row(&mut self, ui: &mut Ui, job: &Job) {
 +        let showing = self.showing.as_deref() == Some(job.id.as_str());
++        let resumable = job.can_continue();
 +        let w = ui.available_width();
-+        let (rect, response) = ui.allocate_exact_size(vec2(w, 80.0), Sense::click());
-+        let more_rect = Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), vec2(40.0, 40.0));
++        let (rect, response) = ui.allocate_exact_size(vec2(w, if resumable { 112.0 } else { 80.0 }), Sense::click());
++        let more_rect = Rect::from_center_size(pos2(rect.right() - 26.0, rect.top() + 40.0), vec2(40.0, 40.0));
 +        let more = ui.interact(more_rect, ui.id().with(("more", &job.id)), Sense::click());
++        // A paused or stopped training continues from the row itself.
++        let continue_rect = Rect::from_min_size(pos2(rect.left() + 82.0, rect.top() + 66.0), vec2(150.0, 32.0));
++        let resume = resumable.then(|| ui.interact(continue_rect, ui.id().with(("continue", &job.id)), Sense::click()));
 +        let p = ui.painter();
 +        let fill = if response.is_pointer_button_down_on() { mix(CARD, Color32::WHITE, 0.06) } else { CARD };
 +        p.rect_filled(rect, radius(16.0), fill);
@@ -3094,7 +4112,8 @@ index 0000000..edfc7f8
 +        let name_rect = draw_text(p, pos2(x, rect.top() + 22.0), Align2::LEFT_CENTER, &job.name, 16.0, TEXT);
 +        let (chip, color) = match job.status {
 +            JobStatus::Done => ("Ready".to_owned(), CYAN),
-+            JobStatus::Stopped if job.total > 0 => (format!("Stopped {}/{}", job.step, job.total), AMBER),
++            JobStatus::Paused => (format!("Paused · {}/{}", job.step, job.total), AMBER),
++            JobStatus::Stopped if job.total > 0 => (format!("Stopped · {}/{}", job.step, job.total), AMBER),
 +            JobStatus::Stopped => ("Model".to_owned(), CYAN),
 +            JobStatus::Failed => ("Failed".to_owned(), DANGER),
 +            JobStatus::Training => ("Training".to_owned(), VIOLET),
@@ -3118,10 +4137,19 @@ index 0000000..edfc7f8
 +            draw_text(p, pos2(x, rect.top() + 65.0), Align2::LEFT_CENTER, &short, 11.0, DANGER.gamma_multiply(0.8));
 +        }
 +        icon_more(p, more_rect.center(), 18.0, MUTED);
++        if let Some(resume) = &resume {
++            let down = resume.is_pointer_button_down_on();
++            let time = ui.input(|i| i.time) as f32;
++            gradient_bar(p, continue_rect, 1.0, time * 0.05, if down { 0.75 } else { 1.0 }, false);
++            icon_play(p, continue_rect.left_center() + vec2(18.0, 0.0), 22.0, Color32::from_rgb(12, 14, 20));
++            draw_text(p, continue_rect.left_center() + vec2(32.0, 0.0), Align2::LEFT_CENTER, "Continue training", 13.0, Color32::from_rgb(12, 14, 20));
++        }
 +        if more.clicked() {
 +            self.menu = Some(job.id.clone());
++        } else if resume.as_ref().is_some_and(Response::clicked) {
++            self.actions.push(Action::Continue(job.id.clone()));
 +        } else if response.clicked() {
-+            if job.has_model() {
++            if job.view_model().is_file() {
 +                self.actions.push(Action::Open(job.id.clone()));
 +            } else {
 +                self.menu = Some(job.id.clone());
@@ -3267,14 +4295,95 @@ index 0000000..edfc7f8
 +            }
 +        }
 +
-+        if let Some(dir) = &self.importing {
-+            // While a video is read, its stage and fraction are in progress.txt.
-+            let progress = std::fs::read_to_string(dir.join("progress.txt")).ok().and_then(|text| {
-+                let mut lines = text.lines();
-+                let label = lines.next()?.to_owned();
-+                let fraction = lines.next()?.trim().parse::<f32>().ok()?;
-+                Some((label, fraction.clamp(0.0, 1.0)))
++        if let Some((id, more)) = self.more.clone() {
++            let Some(job) = self.job(&id) else {
++                self.more = None;
++                return;
++            };
++            let mut choice = more;
++            let mut custom = self.more_custom;
++            let mut close = false;
++            let room = Quality::MAX_STEPS.saturating_sub(job.total).max(Quality::MIN_STEPS);
++            // Seconds a step took so far, to say how long the added steps take.
++            let per_step = (job.step > 0 && job.train_seconds > 0).then(|| job.train_seconds as f32 / job.step as f32);
++            let modal = egui::Modal::new(Id::new("walk_more")).frame(Self::modal_frame()).show(ctx, |ui| {
++                ui.set_width(width);
++                ui.label(RichText::new(format!("Train {} more", job.name)).size(21.0).strong().color(TEXT));
++                ui.add_space(4.0);
++                ui.label(
++                    RichText::new(format!(
++                        "Carries on from its model at step {}. The current model stays until the new steps are done; stopping early keeps the model trained further.",
++                        group_digits(job.step)
++                    ))
++                    .size(13.0)
++                    .color(MUTED),
++                );
++                ui.add_space(14.0);
++                section_label(ui, "Add steps");
++                let custom_on = !MORE_STEPS.contains(&choice);
++                for option in MORE_STEPS.into_iter().map(Some).chain([None]) {
++                    let steps = option.unwrap_or(custom);
++                    let selected = option.map_or(custom_on, |o| o == choice && !custom_on);
++                    let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
++                    let p = ui.painter();
++                    p.rect_filled(rect, radius(14.0), if selected { VIOLET.gamma_multiply(0.22) } else { Color32::from_white_alpha(10) });
++                    if selected {
++                        p.rect_stroke(rect, radius(14.0), Stroke::new(1.5, VIOLET), StrokeKind::Inside);
++                        p.circle_filled(rect.right_center() - vec2(20.0, 0.0), 6.0, VIOLET);
++                    }
++                    let label = option.map_or_else(|| "Custom".to_owned(), |o| format!("+{}", group_digits(o)));
++                    let duration = per_step.map_or_else(String::new, |per| format!(" · about {}", clock((per * steps as f32) as u32)));
++                    let hint = format!("to {} steps{duration}", group_digits(more_total(job.total, steps)));
++                    draw_text(p, rect.left_center() + vec2(14.0, -9.0), Align2::LEFT_CENTER, &label, 15.0, TEXT);
++                    draw_text(p, rect.left_center() + vec2(14.0, 11.0), Align2::LEFT_CENTER, &hint, 12.0, MUTED);
++                    if response.clicked() {
++                        choice = steps;
++                    }
++                    ui.add_space(6.0);
++                }
++                if !MORE_STEPS.contains(&choice) {
++                    let mut value = choice.clamp(Quality::MIN_STEPS, room);
++                    ui.horizontal(|ui| {
++                        ui.spacing_mut().slider_width = width - 96.0;
++                        let slider = egui::Slider::new(&mut value, Quality::MIN_STEPS..=room)
++                            .logarithmic(true)
++                            .show_value(false)
++                            .trailing_fill(true);
++                        ui.add(slider);
++                        ui.label(RichText::new(format!("+{}", group_digits(value))).size(13.0).color(TEXT));
++                    });
++                    let round = if value < 1_000 { 10 } else { 100 };
++                    value = ((value + round / 2) / round * round).clamp(Quality::MIN_STEPS, room);
++                    // A custom number equal to a preset would read as that preset: move it off.
++                    if MORE_STEPS.contains(&value) {
++                        value += round;
++                    }
++                    choice = value;
++                    custom = value;
++                    ui.add_space(6.0);
++                }
++                ui.add_space(10.0);
++                ui.horizontal(|ui| {
++                    let to = group_digits(more_total(job.total, choice));
++                    if pill(ui, &format!("Train to {to}"), PillKind::Primary, time * 0.05).clicked() {
++                        self.actions.push(Action::TrainMore(id.clone(), choice));
++                        close = true;
++                    }
++                    if pill(ui, "Cancel", PillKind::Plain, 0.0).clicked() {
++                        close = true;
++                    }
++                });
 +            });
++            self.more_custom = custom;
++            if close || modal.should_close() {
++                self.more = None;
++            } else if self.more.is_some() {
++                self.more = Some((id, choice));
++            }
++        }
++
++        if let Some(dir) = &self.importing {
++            let progress = import_progress(dir);
 +            egui::Modal::new(Id::new("walk_importing")).frame(Self::modal_frame()).show(ctx, |ui| {
 +                ui.set_width(width * 0.8);
 +                ui.horizontal(|ui| {
@@ -3323,6 +4432,24 @@ index 0000000..edfc7f8
 +                    self.actions.push(Action::Replay(id.clone()));
 +                    close = true;
 +                }
++                if job.can_continue()
++                    && !training_this
++                    && row(ui, &format!("Continue training · {} / {}", group_digits(job.step), group_digits(job.total)), CYAN)
++                {
++                    self.actions.push(Action::Continue(id.clone()));
++                    close = true;
++                }
++                if job.status == JobStatus::Done
++                    && job.has_model()
++                    && job.has_dataset()
++                    && job.total > 0
++                    && job.total < Quality::MAX_STEPS
++                    && !training_this
++                    && row(ui, "Train more", TEXT)
++                {
++                    self.more = Some((id.clone(), MORE_STEPS[1]));
++                    close = true;
++                }
 +                if job.has_dataset() && !training_this && row(ui, "Train again", TEXT) {
 +                    let quality = if job.total == 0 { Quality::Standard } else { Quality::from_steps(job.total) };
 +                    self.retrain = Some((id.clone(), quality));
@@ -3338,10 +4465,21 @@ index 0000000..edfc7f8
 +            }
 +        }
 +
++        // A training that finishes while Stop training? is open leaves nothing to stop.
++        if matches!(self.confirm, Some(Confirm::StopTraining)) && self.training.is_none() {
++            self.confirm = None;
++        }
 +        if let Some(confirm) = self.confirm.clone() {
-+            // A scan trained again goes back to its previous model when that training stops.
-+            let previous = self.training.as_ref().and_then(|run| self.job(&run.id)).is_some_and(|job| job.has_previous());
-+            let kept = if previous { "The scan keeps its previous model." } else { "The model so far is kept." };
++            // A scan trained again from the start goes back to its previous model when that training stops; one
++            // trained more keeps the model trained further.
++            let training_job = self.training.as_ref().and_then(|run| self.job(&run.id));
++            let previous = training_job.as_ref().is_some_and(|job| job.has_previous() && !job.extends);
++            let kept = if previous {
++                "The scan keeps its previous model."
++            } else {
++                "The model so far is kept, and training can continue from it later."
++            };
++            let leaving_training = matches!(confirm, Confirm::Leave) && self.importing.is_none() && training_job.is_some();
 +            let (title, body, yes, danger) = match &confirm {
 +                Confirm::Delete(id) => (
 +                    format!("Delete {}?", self.job(id).map_or_else(String::new, |j| j.name)),
@@ -3349,40 +4487,58 @@ index 0000000..edfc7f8
 +                    "Delete",
 +                    true,
 +                ),
-+                Confirm::StopTraining => (
-+                    "Stop training?".to_owned(),
-+                    if previous {
-+                        kept.to_owned()
-+                    } else {
-+                        "The model so far is kept, and you can train it again later.".to_owned()
-+                    },
-+                    "Stop",
-+                    true,
-+                ),
++                Confirm::StopTraining => ("Stop training?".to_owned(), kept.to_owned(), "Stop", true),
 +                Confirm::SwitchTo(_) => (
 +                    "Stop training to open this scan?".to_owned(),
 +                    format!("Only one scan can be loaded at a time. {kept}"),
 +                    "Stop and open",
 +                    false,
 +                ),
++                Confirm::Leave if leaving_training => {
++                    let job = training_job.as_ref().expect("training job");
++                    (
++                        "Leave Walk In?".to_owned(),
++                        format!(
++                            "{} keeps training in the background while the phone allows it; the notification shows how far it is and can stop it. If the phone pauses it, training carries on from there when you open Walk In again.",
++                            job.name
++                        ),
++                        "Leave",
++                        false,
++                    )
++                }
 +                Confirm::Leave => (
 +                    "Leave Walk In?".to_owned(),
-+                    if self.importing.is_some() {
-+                        // The video is still being read and placed; nothing of the scan is kept yet.
-+                        "The scan in progress will stop.".to_owned()
-+                    } else {
-+                        format!("The scan in progress will stop. Training runs only while Walk In is open. {kept}")
-+                    },
-+                    "Stop and leave",
-+                    true,
++                    "Your video keeps being read and placed in the background while the phone allows it, and then the scan trains; the notification shows how far it is. If the phone pauses it, it carries on when you open Walk In again.".to_owned(),
++                    "Leave",
++                    false,
 +                ),
 +            };
++            let progress = training_job.as_ref().filter(|_| leaving_training || matches!(confirm, Confirm::StopTraining));
 +            let mut answer = None;
 +            let modal = egui::Modal::new(Id::new("walk_confirm")).frame(Self::modal_frame()).show(ctx, |ui| {
 +                ui.set_width(width);
++                // Walk In's accent over the title, as on its cards; red for what cannot be undone.
++                let (accent, _) = ui.allocate_exact_size(vec2(44.0, 4.0), Sense::hover());
++                if danger {
++                    ui.painter().rect_filled(accent, radius(2.0), DANGER);
++                } else {
++                    gradient_bar(ui.painter(), accent, 1.0, time * 0.05, 1.0, false);
++                }
++                ui.add_space(12.0);
 +                ui.label(RichText::new(title).size(19.0).strong().color(TEXT));
 +                ui.add_space(6.0);
 +                ui.label(RichText::new(body).size(13.5).color(MUTED));
++                if let Some(job) = progress {
++                    ui.add_space(12.0);
++                    let (bar, _) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
++                    gradient_bar(ui.painter(), bar, job.progress().max(0.02), time * 0.12, 1.0, true);
++                    ui.add_space(4.0);
++                    ui.label(
++                        RichText::new(format!("Step {} / {}", group_digits(job.step), group_digits(job.total)))
++                            .size(12.0)
++                            .color(MUTED),
++                    );
++                }
 +                ui.add_space(16.0);
 +                ui.horizontal(|ui| {
 +                    let kind = if danger { PillKind::Danger } else { PillKind::Primary };
@@ -3456,11 +4612,20 @@ index 0000000..edfc7f8
 +        let name = ease_out(between(0.55, 0.78));
 +        self.draw_portal(ctx, open, cover, name, 0.0, started);
 +        ctx.request_repaint();
-+        if t >= 1.0 && !self.left {
++        // A model being saved must be on disk before the process ends with the activity.
++        let saving = self.saves_pending > 0 && started.elapsed() < Duration::from_secs(15);
++        if t >= 1.0 && !self.left && !saving {
 +            self.left = true;
 +            HANDLES_BACK.store(false, Ordering::SeqCst);
-+            #[cfg(target_os = "android")]
-+            rrfd::android::finish_activity();
++            if self.scan_in_progress() {
++                // The scan carries on behind the camera; opening Walk In again comes back to it.
++                self.left_shown = Some(SHOWN.load(Ordering::SeqCst));
++                #[cfg(target_os = "android")]
++                rrfd::android::move_to_back();
++            } else {
++                #[cfg(target_os = "android")]
++                rrfd::android::finish_activity();
++            }
 +        }
 +    }
 +
@@ -4474,7 +5639,7 @@ index 67eab51..66329f7 100644
  lazy_static = "1.5.0"
  
 diff --git a/crates/rrfd/src/android.rs b/crates/rrfd/src/android.rs
-index 30494db..364273e 100644
+index 30494db..d9f894a 100644
 --- a/crates/rrfd/src/android.rs
 +++ b/crates/rrfd/src/android.rs
 @@ -1,9 +1,8 @@
@@ -4497,7 +5662,7 @@ index 30494db..364273e 100644
      static ref FILE_PICKER_CLASS: RwLock<Option<GlobalRef>> = RwLock::new(None);
  }
  
-@@ -20,80 +18,145 @@ lazy_static! {
+@@ -20,80 +18,210 @@ lazy_static! {
  pub fn jni_initialize(vm: Arc<jni::JavaVM>) {
      let mut env = vm.get_env().expect("Cannot get reference to the JNIEnv");
      let class = env.find_class("com/splats/app/FilePicker").unwrap();
@@ -4527,6 +5692,71 @@ index 30494db..364273e 100644
 +    };
 +    // Without the bridge there is nothing to close; the system back button still works.
 +    let _ = finish();
++}
++
++/// Moves the hosting activity behind the camera without closing it, through `FilePicker.moveToBack()`, so a
++/// scan in progress carries on.
++pub fn move_to_back() {
++    let call = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        env.call_static_method(class, "moveToBack", "()V", &[])?;
++        Ok(())
++    };
++    let _ = call();
++}
++
++/// Shows the progress of the scan in progress in a notification, through `FilePicker.showWork`, whose foreground
++/// service keeps the process running in the background.
++pub fn show_work(title: &str, text: &str, step: u32, total: u32, can_stop: bool) -> Result<(), String> {
++    let call = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        let title = JObject::from(env.new_string(title)?);
++        let text = JObject::from(env.new_string(text)?);
++        env.call_static_method(
++            class,
++            "showWork",
++            "(Ljava/lang/String;Ljava/lang/String;IIZ)V",
++            &[
++                JValue::Object(&title),
++                JValue::Object(&text),
++                JValue::Int(step as i32),
++                JValue::Int(total as i32),
++                JValue::Bool(u8::from(can_stop)),
++            ],
++        )?;
++        Ok(())
++    };
++    call().map_err(|err| err.to_string())
++}
++
++/// Ends the work notification and its service, through `FilePicker.endWork`; [ready_title], when given, stays as a
++/// notification that opens Walk In.
++pub fn end_work(ready_title: Option<&str>, ready_text: &str) -> Result<(), String> {
++    let call = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        let title = match ready_title {
++            Some(title) => JObject::from(env.new_string(title)?),
++            None => JObject::null(),
++        };
++        let text = JObject::from(env.new_string(ready_text)?);
++        env.call_static_method(
++            class,
++            "endWork",
++            "(Ljava/lang/String;Ljava/lang/String;)V",
++            &[JValue::Object(&title), JValue::Object(&text)],
++        )?;
++        Ok(())
++    };
++    call().map_err(|err| err.to_string())
 +}
 +
 +/// Tells the hosting activity that the first frame is drawn, through `FilePicker.firstFrameDrawn()`, so it
@@ -4610,7 +5840,7 @@ index 30494db..364273e 100644
 +            return Err(std::io::Error::other("A document picker is already open"));
          }
 +        *channel = Some(sender);
-     }
++    }
 +    let launch = || -> jni::errors::Result<()> {
 +        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
 +        let mut env = vm.attach_current_thread()?;
@@ -4622,7 +5852,7 @@ index 30494db..364273e 100644
 +    if let Err(err) = launch() {
 +        CHANNEL.write().unwrap().take();
 +        return Err(std::io::Error::other(err));
-+    }
+     }
 +    receiver
 +        .recv()
 +        .await
@@ -4704,7 +5934,7 @@ index 30494db..364273e 100644
  }
  
  #[unsafe(no_mangle)]
-@@ -105,17 +168,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
+@@ -105,17 +233,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
      let file = if fd < 0 {
          None
      } else {
