@@ -55,7 +55,8 @@ public final class WalkInActivity extends GameActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                // Walk In goes back through its own screens first, and asks before stopping training.
+                // Walk In goes back through its own screens first and plays its closing animation; a scan in
+                // progress keeps going in the background.
                 if (!nativeBack()) finish();
             }
         });
@@ -102,6 +103,28 @@ public final class WalkInActivity extends GameActivity {
     }
 
     private static native boolean nativeBack();
+
+    /** T-40: Stop in the training notification. */
+    private static native void nativeStopWork();
+
+    /** T-40: whether Walk In is on screen; native code trains on while it is not. */
+    private static native void nativeVisible(boolean visible);
+
+    static void stopWork() {
+        nativeStopWork();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        nativeVisible(true);
+    }
+
+    @Override
+    protected void onStop() {
+        nativeVisible(false);
+        super.onStop();
+    }
 
     @Override
     @SuppressWarnings("deprecation")

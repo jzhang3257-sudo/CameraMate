@@ -1,5 +1,5 @@
 diff --git a/crates/brush-app/src/lib.rs b/crates/brush-app/src/lib.rs
-index e743c32..5d8fc8c 100644
+index e743c32..157a691 100644
 --- a/crates/brush-app/src/lib.rs
 +++ b/crates/brush-app/src/lib.rs
 @@ -1,10 +1,9 @@
@@ -14,7 +14,7 @@ index e743c32..5d8fc8c 100644
  use std::os::raw::c_void;
  use std::sync::Arc;
  
-@@ -16,11 +15,31 @@ pub extern "system" fn JNI_OnLoad(vm: jni::JavaVM, _: *mut c_void) -> jint {
+@@ -16,11 +15,52 @@ pub extern "system" fn JNI_OnLoad(vm: jni::JavaVM, _: *mut c_void) -> jint {
      JNI_VERSION_1_6
  }
  
@@ -26,6 +26,27 @@ index e743c32..5d8fc8c 100644
 +    _class: jni::objects::JClass,
 +) -> jboolean {
 +    if brush_ui::walk_shell::on_system_back() { JNI_TRUE } else { JNI_FALSE }
++}
++
++/// Stop in Walk In's training notification (T-40).
++#[allow(non_snake_case)]
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_com_splats_app_WalkInActivity_nativeStopWork(
++    _env: jni::JNIEnv,
++    _class: jni::objects::JClass,
++) {
++    brush_ui::walk_shell::on_stop_work();
++}
++
++/// Walk In's activity came on screen or went off it (T-40).
++#[allow(non_snake_case)]
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_com_splats_app_WalkInActivity_nativeVisible(
++    _env: jni::JNIEnv,
++    _class: jni::objects::JClass,
++    visible: jboolean,
++) {
++    brush_ui::walk_shell::set_visible(visible != JNI_FALSE);
 +}
 +
  #[unsafe(no_mangle)]
@@ -47,7 +68,7 @@ index e743c32..5d8fc8c 100644
      let runtime = tokio::runtime::Builder::new_multi_thread()
          .enable_all()
          .build()
-@@ -44,3 +63,13 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
+@@ -44,3 +84,13 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
          .unwrap();
      });
  }
@@ -422,7 +443,7 @@ index 47aa071..eba1d4b 100644
 +    }
 +}
 diff --git a/crates/brush-ui/src/app.rs b/crates/brush-ui/src/app.rs
-index fcb94e7..f1540d3 100644
+index fcb94e7..6208a3f 100644
 --- a/crates/brush-ui/src/app.rs
 +++ b/crates/brush-ui/src/app.rs
 @@ -1,6 +1,7 @@
@@ -532,7 +553,22 @@ index fcb94e7..f1540d3 100644
                      for (_, pane) in self.tree.tiles.iter_mut() {
                          match pane {
                              Tile::Pane(pane) => {
-@@ -216,6 +242,18 @@ impl eframe::App for App {
+@@ -164,6 +190,14 @@ impl App {
+ }
+ 
+ impl eframe::App for App {
++    /// With no window (Walk In's activity in the background) there are no frames: drain the process's messages
++    /// here, so a scan keeps training, and let Walk In do its frame's work without drawing.
++    fn background(&mut self, _ctx: &egui::Context) -> Option<std::time::Duration> {
++        self.receive_messages();
++        let process = self.tree_ctx.process.clone();
++        self.shell.as_mut()?.background(&process).map(|wait| std::time::Duration::from_millis(wait.as_millis() as u64))
++    }
++
+     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+         let _span = trace_span!("Update UI").entered();
+ 
+@@ -216,6 +250,18 @@ impl eframe::App for App {
              );
          }
  
@@ -1959,14 +1995,15 @@ index 0000000..87a1f63
 +}
 diff --git a/crates/brush-ui/src/walk_shell.rs b/crates/brush-ui/src/walk_shell.rs
 new file mode 100644
-index 0000000..e55aa32
+index 0000000..f4660fb
 --- /dev/null
 +++ b/crates/brush-ui/src/walk_shell.rs
-@@ -0,0 +1,3477 @@
+@@ -0,0 +1,3622 @@
 +//! Walk In on Android: a library of scans, a full-screen first-person scene and a training replay.
 +//!
 +//! The shell lives in the Brush process because training only advances while this UI drains its
-+//! messages. Brush's own panels stay reachable under "Stats & dataset".
++//! messages; with the activity in the background, eframe's background hook drains them instead
++//! ([`WalkShell::background`]). Brush's own panels stay reachable under "Stats & dataset".
 +
 +#![allow(float_literal_f32_fallback)]
 +
@@ -2002,6 +2039,12 @@ index 0000000..e55aa32
 +static HANDLES_BACK: AtomicBool = AtomicBool::new(false);
 +static BACK_PENDING: AtomicBool = AtomicBool::new(false);
 +static SOFTWARE_GPU: AtomicBool = AtomicBool::new(false);
++/// Stop was tapped in the training notification.
++static STOP_WORK_PENDING: AtomicBool = AtomicBool::new(false);
++/// Whether the activity is on screen; it starts so.
++static VISIBLE: AtomicBool = AtomicBool::new(true);
++/// Counts the times the activity came on screen, to tell when Walk In is opened again after leaving.
++static SHOWN: AtomicU64 = AtomicU64::new(0);
 +/// Changes whenever training starts or stops, so a snapshot still being written for an older run is dropped.
 +static TRAINING_RUN: AtomicU64 = AtomicU64::new(0);
 +/// The step of the newest model written to each scan's `model.ply`, by scan id: a slower write of an older step
@@ -2037,6 +2080,22 @@ index 0000000..e55aa32
 +/// The app's private files directory; Walk In keeps its scans under `walkin/`.
 +pub fn set_data_dir(path: PathBuf) {
 +    let _ = DATA_DIR.set(path);
++}
++
++/// Stop in the training notification: the shell stops the training on its next frame or background tick.
++pub fn on_stop_work() {
++    STOP_WORK_PENDING.store(true, Ordering::SeqCst);
++}
++
++/// The activity came on screen or went off it.
++pub fn set_visible(visible: bool) {
++    VISIBLE.store(visible, Ordering::SeqCst);
++    if visible {
++        SHOWN.fetch_add(1, Ordering::SeqCst);
++    }
++    if let Some(ctx) = EGUI_CTX.get() {
++        ctx.request_repaint();
++    }
 +}
 +
 +/// The Activity's back handler asks first; true means Walk In handled it.
@@ -2572,6 +2631,25 @@ index 0000000..e55aa32
 +    reading: bool,
 +}
 +
++/// What the work notification shows.
++#[derive(Clone, PartialEq)]
++struct WorkNotice {
++    title: String,
++    text: String,
++    step: u32,
++    total: u32,
++    can_stop: bool,
++}
++
++/// While a video is read, its stage and fraction are in `progress.txt` in the scan's folder.
++fn import_progress(dir: &std::path::Path) -> Option<(String, f32)> {
++    let text = std::fs::read_to_string(dir.join("progress.txt")).ok()?;
++    let mut lines = text.lines();
++    let label = lines.next()?.to_owned();
++    let fraction = lines.next()?.trim().parse::<f32>().ok()?;
++    Some((label, fraction.clamp(0.0, 1.0)))
++}
++
 +#[derive(Clone)]
 +enum Confirm {
 +    Delete(String),
@@ -2690,8 +2768,14 @@ index 0000000..e55aa32
 +    intro_shift: f32,
 +    /// When leaving began: the opening plays backwards before the activity closes.
 +    outro: Option<Instant>,
-+    /// The activity has been asked to close.
++    /// The activity has been asked to close, or to move behind the camera with a scan in progress.
 +    left: bool,
++    /// [SHOWN] when Walk In moved behind the camera with a scan in progress: a larger count means it was opened again.
++    left_shown: Option<u64>,
++    /// What the work notification shows, and when it was last updated.
++    work_shown: Option<(WorkNotice, Instant)>,
++    /// The scan whose training finished while Walk In was off screen, for the notification that it is ready.
++    finished_unseen: Option<String>,
 +    // Scene
 +    walk: bool,
 +    walk_start: Option<Camera>,
@@ -2757,6 +2841,9 @@ index 0000000..e55aa32
 +            intro_shift: 0.0,
 +            outro: None,
 +            left: false,
++            left_shown: None,
++            work_shown: None,
++            finished_unseen: None,
 +            importing: None,
 +            menu: None,
 +            confirm: None,
@@ -2965,6 +3052,9 @@ index 0000000..e55aa32
 +                    self.training = None;
 +                    self.paused = false;
 +                    self.say(format!("{} is ready to walk", job.name));
++                    if !VISIBLE.load(Ordering::SeqCst) {
++                        self.finished_unseen = Some(job.name.clone());
++                    }
 +                }
 +                if save_now || done {
 +                    self.put(&job);
@@ -3635,17 +3725,16 @@ index 0000000..e55aa32
 +                    self.open_timeline(process);
 +                }
 +                Action::Leave => {
-+                    // Training only runs while Walk In is open: pause it, saving its newest model, to continue later.
-+                    self.end_training(process, true);
-+                    // The closing animation in draw_outro ends by closing the activity, once that model is saved.
++                    // The closing animation in draw_outro ends by closing the activity, or, with a scan in progress,
++                    // by moving it behind the camera, where the scan carries on.
 +                    self.outro.get_or_insert_with(Instant::now);
 +                }
 +            }
 +        }
 +    }
 +
-+    /// A video is being read and placed, or a scan is training: leaving the activity ends its process and loses
-+    /// that work, so Walk In asks first.
++    /// A video is being read and placed, or a scan is training: leaving moves Walk In behind the camera, where
++    /// that work carries on, and Walk In says so first.
 +    fn scan_in_progress(&self) -> bool {
 +        self.training.is_some() || self.importing.is_some()
 +    }
@@ -3682,7 +3771,18 @@ index 0000000..e55aa32
 +    // Frame
 +
 +    pub(crate) fn ui(&mut self, ui: &mut Ui, process: &UiProcess) {
++        if let Some(shown) = self.left_shown
++            && SHOWN.load(Ordering::SeqCst) > shown
++        {
++            // Opened again after leaving with a scan in progress: the same session, from its opening.
++            self.left = false;
++            self.left_shown = None;
++            self.outro = None;
++            self.intro = None;
++            self.screen = Screen::Library;
++        }
 +        self.handle_events(process);
++        self.poll_work(process);
 +        if BACK_PENDING.swap(false, Ordering::SeqCst) {
 +            self.back();
 +        }
@@ -3699,6 +3799,89 @@ index 0000000..e55aa32
 +        // Every Back goes through Walk In, so leaving plays the closing animation, until the activity is
 +        // asked to close.
 +        HANDLES_BACK.store(!self.left, Ordering::SeqCst);
++    }
++
++    /// Work done while the activity has no window (it is in the background), in place of [Self::ui]: the same
++    /// events and actions, without drawing. Returns how long eframe may wait before calling again.
++    pub(crate) fn background(&mut self, process: &UiProcess) -> Option<Duration> {
++        self.handle_events(process);
++        self.poll_work(process);
++        self.apply_actions(process);
++        if self.left && !self.scan_in_progress() && self.saves_pending == 0 && !VISIBLE.load(Ordering::SeqCst) {
++            // Left with a scan in progress, which is now done: close the activity and free its memory. Opening
++            // Walk In again starts a new one.
++            self.left_shown = None;
++            #[cfg(target_os = "android")]
++            rrfd::android::finish_activity();
++            self.left = false;
++            return None;
++        }
++        // Training hands over one message at a time, so it waits for each poll; it steps about 15 times a second.
++        Some(if self.scan_in_progress() { Duration::from_millis(15) } else { Duration::from_secs(1) })
++    }
++
++    /// Stop from the notification, and the notification itself: while a scan trains or a video is read, a
++    /// foreground service shows its progress and keeps the process running when Walk In is in the background.
++    fn poll_work(&mut self, process: &UiProcess) {
++        if STOP_WORK_PENDING.swap(false, Ordering::SeqCst) && self.training.is_some() {
++            self.confirm = None;
++            self.end_training(process, false);
++        }
++        let notice = self.work_notice();
++        let shown = self.work_shown.as_ref().map(|(notice, _)| notice);
++        if notice.as_ref() == shown {
++            return;
++        }
++        // Progress changes many times a second: once a second is enough for the notification.
++        let recent = self.work_shown.as_ref().is_some_and(|(_, at)| at.elapsed() < Duration::from_secs(1));
++        if notice.is_some() && shown.is_some() && recent {
++            return;
++        }
++        match &notice {
++            Some(notice) => {
++                #[cfg(target_os = "android")]
++                if let Err(err) =
++                    rrfd::android::show_work(&notice.title, &notice.text, notice.step, notice.total, notice.can_stop)
++                {
++                    log::warn!("Could not show the training notification: {err}");
++                }
++                self.work_shown = Some((notice.clone(), Instant::now()));
++            }
++            None => {
++                let ready = self.finished_unseen.take();
++                #[cfg(target_os = "android")]
++                if let Err(err) = rrfd::android::end_work(
++                    ready.as_ref().map(|name| format!("{name} is ready")).as_deref(),
++                    "Tap to walk in.",
++                ) {
++                    log::warn!("Could not end the training notification: {err}");
++                }
++                #[cfg(not(target_os = "android"))]
++                let _ = ready;
++                self.work_shown = None;
++            }
++        }
++    }
++
++    fn work_notice(&self) -> Option<WorkNotice> {
++        if let Some(job) = self.training.as_ref().and_then(|run| self.job(&run.id)) {
++            return Some(WorkNotice {
++                title: format!("Training {} · {}/{}", job.name, group_digits(job.step), group_digits(job.total)),
++                text: "Training in the background. Tap to open Walk In.".to_owned(),
++                step: job.step,
++                total: job.total,
++                can_stop: true,
++            });
++        }
++        let dir = self.importing.as_ref()?;
++        let (label, fraction) = import_progress(dir).unwrap_or_else(|| ("Importing your file".to_owned(), 0.0));
++        Some(WorkNotice {
++            title: "Reading your video…".to_owned(),
++            text: label,
++            step: (fraction * 1000.0) as u32,
++            total: 1000,
++            can_stop: false,
++        })
 +    }
 +
 +    /// Thin bar above Brush's own panels, back to the scene.
@@ -4200,13 +4383,7 @@ index 0000000..e55aa32
 +        }
 +
 +        if let Some(dir) = &self.importing {
-+            // While a video is read, its stage and fraction are in progress.txt.
-+            let progress = std::fs::read_to_string(dir.join("progress.txt")).ok().and_then(|text| {
-+                let mut lines = text.lines();
-+                let label = lines.next()?.to_owned();
-+                let fraction = lines.next()?.trim().parse::<f32>().ok()?;
-+                Some((label, fraction.clamp(0.0, 1.0)))
-+            });
++            let progress = import_progress(dir);
 +            egui::Modal::new(Id::new("walk_importing")).frame(Self::modal_frame()).show(ctx, |ui| {
 +                ui.set_width(width * 0.8);
 +                ui.horizontal(|ui| {
@@ -4320,23 +4497,20 @@ index 0000000..e55aa32
 +                Confirm::Leave if leaving_training => {
 +                    let job = training_job.as_ref().expect("training job");
 +                    (
-+                        "Pause training and leave?".to_owned(),
++                        "Leave Walk In?".to_owned(),
 +                        format!(
-+                            "Training runs only while Walk In is open. {} pauses at step {} of {}, and Continue training picks it up from there.",
-+                            job.name,
-+                            group_digits(job.step),
-+                            group_digits(job.total)
++                            "{} keeps training in the background while the phone allows it; the notification shows how far it is and can stop it. If the phone pauses it, training carries on from there when you open Walk In again.",
++                            job.name
 +                        ),
-+                        "Pause and leave",
++                        "Leave",
 +                        false,
 +                    )
 +                }
 +                Confirm::Leave => (
 +                    "Leave Walk In?".to_owned(),
-+                    // The video is still being read and placed; nothing of the scan is kept yet.
-+                    "The scan in progress will stop.".to_owned(),
-+                    "Stop and leave",
-+                    true,
++                    "Your video keeps being read and placed in the background while the phone allows it, and then the scan trains; the notification shows how far it is. If the phone pauses it, it carries on when you open Walk In again.".to_owned(),
++                    "Leave",
++                    false,
 +                ),
 +            };
 +            let progress = training_job.as_ref().filter(|_| leaving_training || matches!(confirm, Confirm::StopTraining));
@@ -4438,13 +4612,20 @@ index 0000000..e55aa32
 +        let name = ease_out(between(0.55, 0.78));
 +        self.draw_portal(ctx, open, cover, name, 0.0, started);
 +        ctx.request_repaint();
-+        // The model saved as training paused must be on disk before the process ends with the activity.
++        // A model being saved must be on disk before the process ends with the activity.
 +        let saving = self.saves_pending > 0 && started.elapsed() < Duration::from_secs(15);
 +        if t >= 1.0 && !self.left && !saving {
 +            self.left = true;
 +            HANDLES_BACK.store(false, Ordering::SeqCst);
-+            #[cfg(target_os = "android")]
-+            rrfd::android::finish_activity();
++            if self.scan_in_progress() {
++                // The scan carries on behind the camera; opening Walk In again comes back to it.
++                self.left_shown = Some(SHOWN.load(Ordering::SeqCst));
++                #[cfg(target_os = "android")]
++                rrfd::android::move_to_back();
++            } else {
++                #[cfg(target_os = "android")]
++                rrfd::android::finish_activity();
++            }
 +        }
 +    }
 +
@@ -5458,7 +5639,7 @@ index 67eab51..66329f7 100644
  lazy_static = "1.5.0"
  
 diff --git a/crates/rrfd/src/android.rs b/crates/rrfd/src/android.rs
-index 30494db..364273e 100644
+index 30494db..d9f894a 100644
 --- a/crates/rrfd/src/android.rs
 +++ b/crates/rrfd/src/android.rs
 @@ -1,9 +1,8 @@
@@ -5481,7 +5662,7 @@ index 30494db..364273e 100644
      static ref FILE_PICKER_CLASS: RwLock<Option<GlobalRef>> = RwLock::new(None);
  }
  
-@@ -20,80 +18,145 @@ lazy_static! {
+@@ -20,80 +18,210 @@ lazy_static! {
  pub fn jni_initialize(vm: Arc<jni::JavaVM>) {
      let mut env = vm.get_env().expect("Cannot get reference to the JNIEnv");
      let class = env.find_class("com/splats/app/FilePicker").unwrap();
@@ -5511,6 +5692,71 @@ index 30494db..364273e 100644
 +    };
 +    // Without the bridge there is nothing to close; the system back button still works.
 +    let _ = finish();
++}
++
++/// Moves the hosting activity behind the camera without closing it, through `FilePicker.moveToBack()`, so a
++/// scan in progress carries on.
++pub fn move_to_back() {
++    let call = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        env.call_static_method(class, "moveToBack", "()V", &[])?;
++        Ok(())
++    };
++    let _ = call();
++}
++
++/// Shows the progress of the scan in progress in a notification, through `FilePicker.showWork`, whose foreground
++/// service keeps the process running in the background.
++pub fn show_work(title: &str, text: &str, step: u32, total: u32, can_stop: bool) -> Result<(), String> {
++    let call = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        let title = JObject::from(env.new_string(title)?);
++        let text = JObject::from(env.new_string(text)?);
++        env.call_static_method(
++            class,
++            "showWork",
++            "(Ljava/lang/String;Ljava/lang/String;IIZ)V",
++            &[
++                JValue::Object(&title),
++                JValue::Object(&text),
++                JValue::Int(step as i32),
++                JValue::Int(total as i32),
++                JValue::Bool(u8::from(can_stop)),
++            ],
++        )?;
++        Ok(())
++    };
++    call().map_err(|err| err.to_string())
++}
++
++/// Ends the work notification and its service, through `FilePicker.endWork`; [ready_title], when given, stays as a
++/// notification that opens Walk In.
++pub fn end_work(ready_title: Option<&str>, ready_text: &str) -> Result<(), String> {
++    let call = || -> jni::errors::Result<()> {
++        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
++        let mut env = vm.attach_current_thread()?;
++        let class = FILE_PICKER_CLASS.read().unwrap().clone().expect("JNI not initialized");
++        let class: &JClass<'_> = class.as_obj().into();
++        let title = match ready_title {
++            Some(title) => JObject::from(env.new_string(title)?),
++            None => JObject::null(),
++        };
++        let text = JObject::from(env.new_string(ready_text)?);
++        env.call_static_method(
++            class,
++            "endWork",
++            "(Ljava/lang/String;Ljava/lang/String;)V",
++            &[JValue::Object(&title), JValue::Object(&text)],
++        )?;
++        Ok(())
++    };
++    call().map_err(|err| err.to_string())
 +}
 +
 +/// Tells the hosting activity that the first frame is drawn, through `FilePicker.firstFrameDrawn()`, so it
@@ -5594,7 +5840,7 @@ index 30494db..364273e 100644
 +            return Err(std::io::Error::other("A document picker is already open"));
          }
 +        *channel = Some(sender);
-     }
++    }
 +    let launch = || -> jni::errors::Result<()> {
 +        let vm = VM.read().unwrap().clone().expect("JNI not initialized");
 +        let mut env = vm.attach_current_thread()?;
@@ -5606,7 +5852,7 @@ index 30494db..364273e 100644
 +    if let Err(err) = launch() {
 +        CHANNEL.write().unwrap().take();
 +        return Err(std::io::Error::other(err));
-+    }
+     }
 +    receiver
 +        .recv()
 +        .await
@@ -5688,7 +5934,7 @@ index 30494db..364273e 100644
  }
  
  #[unsafe(no_mangle)]
-@@ -105,17 +168,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
+@@ -105,17 +233,11 @@ extern "system" fn Java_com_splats_app_FilePicker_onFilePickerResult<'local>(
      let file = if fd < 0 {
          None
      } else {

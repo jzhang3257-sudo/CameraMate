@@ -15,6 +15,7 @@ public final class FilePicker {
     static final int REQUEST_OPEN = 41;
     static final int REQUEST_SAVE = 42;
     static final int REQUEST_RECORD = 43;
+    static final int REQUEST_NOTIFICATIONS = 44;
 
     /** {@code adb shell setprop debug.walkin.keep_recording 1} keeps recorded scans after their import. */
     private static final String KEEP_RECORDING_PROPERTY = "debug.walkin.keep_recording";
@@ -122,6 +123,35 @@ public final class FilePicker {
     public static void finishActivity() {
         Activity activity = currentActivity.get();
         if (activity != null) activity.runOnUiThread(activity::finish);
+    }
+
+    /** T-40: leaves for the camera with a scan in progress, keeping the activity and its process running. */
+    public static void moveToBack() {
+        Activity activity = currentActivity.get();
+        if (activity != null) activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+    }
+
+    private static volatile boolean askedNotifications;
+
+    /** T-40: the progress notification of the scan in progress, which keeps the process running in the background. */
+    public static void showWork(String title, String text, int step, int total, boolean canStop) {
+        Context context = appContext;
+        if (context == null) return;
+        Activity activity = currentActivity.get();
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU && activity != null && !askedNotifications
+                && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            askedNotifications = true;
+            activity.runOnUiThread(() -> androidx.core.app.ActivityCompat.requestPermissions(activity,
+                new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS));
+        }
+        WalkInTrainingService.show(context, title, text, step, total, canStop);
+    }
+
+    /** T-40: nothing is in progress any more; [readyTitle], when not null, is left as a notification. */
+    public static void endWork(String readyTitle, String readyText) {
+        Context context = appContext;
+        if (context != null) WalkInTrainingService.end(context, readyTitle, readyText);
     }
 
     /** How far the window's centre lies below the centre of Walk In's drawing area, in pixels. */

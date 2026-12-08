@@ -11,6 +11,7 @@ $source = Join-Path $build 'brush'
 $revision = '3edecbb2fe79d3e2c87eeab85b15e0b1dd10d486'
 $wgpuRevision = 'bdf430c352130166dd8b36491c7e84829ebdc852'
 $cubeclRevision = '43580a8c294f3a8140921c26f6378a12aef82881'
+$eguiRevision = 'eb6e93d484f15e40761ffa2c97e99dd3e6cd3be7'
 if (-not $SdkRoot) { throw 'Set -SdkRoot to the Android SDK path.' }
 $ndkBin = Join-Path $SdkRoot 'ndk/27.0.12077973/toolchains/llvm/prebuilt/windows-x86_64/bin'
 if (-not (Test-Path -LiteralPath $ndkBin -PathType Container)) {
@@ -95,6 +96,10 @@ try {
     }
     if (Install-Patch (Get-CargoCheckout 'cubecl' $cubeclRevision) (Join-Path $PSScriptRoot 'cubecl-workgroup.patch')) {
         $changed += 'cubecl-reduce', 'cubecl-wgpu'
+    }
+    # eframe's background hook lets Walk In keep training while its activity is in the background.
+    if (Install-Patch (Get-CargoCheckout 'egui' $eguiRevision) (Join-Path $PSScriptRoot 'eframe-background.patch')) {
+        $changed += 'eframe'
     }
     foreach ($target in $targets.Values) {
         foreach ($crate in $changed) {
