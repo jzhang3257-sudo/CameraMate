@@ -38,7 +38,7 @@ code/     App source code
 | Target platform | Android 10 (API 29) or higher, emulator or physical device |
 | Native 360° features and blending | NDK 27 and CMake 3.22.1, installed by Gradle if missing; the first build downloads the OpenCV 4.14.0 Android SDK (about 320 MB) into `code/.opencv/` and needs network access once |
 
-1. Clone this repository, using the **Clone** button on its GitLab page to copy the URL: `git clone https://git.doit.wisc.edu/cdis/cs/courses/cs407/fa2026/teams/T_30/T_30-project.git`
+1. Clone this repository, using the **Code** button on its GitHub page to copy the URL: `git clone https://github.com/jzhang3257-sudo/T_30-project.git`
 2. Open the `code/` folder (not the repository root) in Android Studio, configure the Android SDK, and select JDK 21 as the Gradle JDK before syncing.
 3. Camera controls and on-device scoring run without a network (the model ships in the APK; it runs on arm64 phones and the x86_64 emulator). AI Compose requires network access and a configured service or demo credential. See [code/README.md](./code/README.md).
 4. Select an emulator or connected Android device and click **Run** for the `app` configuration.
