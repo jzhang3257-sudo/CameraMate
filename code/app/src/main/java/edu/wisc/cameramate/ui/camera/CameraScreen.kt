@@ -14,6 +14,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.DragEvent
 import android.view.Gravity
@@ -62,7 +63,8 @@ class CameraScreen(context: Context) : LinearLayout(context) {
     private val heading = label("CameraMate", 18).apply {
         setTypeface(typeface, Typeface.BOLD)
         maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
+        // Shrink instead of truncating when a narrow screen or a large system font leaves too little room.
+        setAutoSizeTextTypeUniformWithConfiguration(10, 18, 1, TypedValue.COMPLEX_UNIT_SP)
     }
     private val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
 

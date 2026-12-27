@@ -74,7 +74,9 @@ class CameraControls(context: Context) : LinearLayout(context) {
             button.isEnabled = enabled
             button.alpha = if (enabled) 1f else 0.4f
             button.setOnClickListener { action() }
-            // Six tools since T-34: 40 dp each keeps the CameraMate title readable on 360 dp phones.
-            addView(button, LayoutParams((40 * resources.displayMetrics.density).toInt(), (42 * resources.displayMetrics.density).toInt()))
+            // Six tools since T-34: narrower ones below 400 dp leave room for the CameraMate title.
+            val width = if (resources.configuration.screenWidthDp < 400) 36 else 40
+            button.setPadding(0, 0, 0, 0)
+            addView(button, LayoutParams((width * resources.displayMetrics.density).toInt(), (42 * resources.displayMetrics.density).toInt()))
         }
 }
